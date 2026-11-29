@@ -145,11 +145,11 @@ const defaultHeartbeatInterval = 15000;
 const defaultHeartbeatTimeout = 45000;
 
 function assertHops(ttl: number) {
-  if (!Number.isSafeInteger(ttl) || ttl < 1) {
+  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > maxHopsLimit) {
     throw new SwarmError(
       "rejected",
       "INVALID_HOPS",
-      `invalid ttl: ${ttl}`,
+      `ttl must be between 1 and ${maxHopsLimit}`,
       false,
     );
   }
@@ -255,7 +255,7 @@ export class Node implements Provider {
     ) {
       throw new SwarmError(
         "rejected",
-        "REJECTED",
+        "INVALID_HOPS",
         `maxHops must be between 1 and ${maxHopsLimit}`,
       );
     }
@@ -461,8 +461,16 @@ export class Node implements Provider {
     return this.closed;
   }
 
+  get isOpen() {
+    return !this.closed && !this.draining;
+  }
+
   registrations() {
     return this.watcher.instances();
+  }
+
+  has(service: string) {
+    return this.nodeLocal.has(service);
   }
 
   private linkInfo(nodeLink: NodeLink): NodeLinkInfo {
@@ -510,6 +518,14 @@ export class Node implements Provider {
   register(service: string, methods: Methods, meta?: MetaData) {
     this.checkOpen();
 
+    if (typeof service !== "string") {
+      throw new SwarmError("rejected", "REJECTED", "service must be a string");
+    }
+
+    if (typeof methods !== "object" || methods === null) {
+      throw new SwarmError("rejected", "REJECTED", "methods must be an object");
+    }
+
     let ownedMeta = meta;
 
     if (meta !== undefined) {
@@ -540,7 +556,7 @@ export class Node implements Provider {
   }
 
   unregister(service: string) {
-    this.checkOpen();
+    this.checkNotClosed();
     this.nodeLocal.unregister(service);
 
     return this;
@@ -954,12 +970,16 @@ export class Node implements Provider {
   }
 
   private checkOpen() {
-    if (this.closed) {
-      throw new SwarmError("rejected", "CLOSED", "node is closed", false);
-    }
+    this.checkNotClosed();
 
     if (this.draining) {
       throw new SwarmError("rejected", "CLOSED", "node is draining", false);
+    }
+  }
+
+  private checkNotClosed() {
+    if (this.closed) {
+      throw new SwarmError("rejected", "CLOSED", "node is closed", false);
     }
   }
 

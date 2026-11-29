@@ -10,6 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
+import { isTimeout } from "./timeout.ts";
 import { LinkStream } from "./linkstream.ts";
 import type { Link } from "./link.ts";
 import type { PeerEntry } from "./envelope.ts";
@@ -62,6 +63,10 @@ export class Discovery {
         : options.discovery === true
           ? {}
           : options.discovery;
+
+    assertInterval("multicast.interval", this.multicastConfig?.interval);
+    assertInterval("discovery.interval", this.config?.interval);
+
     this.learn = options.learn;
     this.self = options.self;
     this.join = options.join;
@@ -200,5 +205,15 @@ export class Discovery {
         );
       }
     }
+  }
+}
+
+function assertInterval(name: string, interval: number | undefined) {
+  if (interval !== undefined && !isTimeout(interval)) {
+    throw new SwarmError(
+      "rejected",
+      "INVALID_TIMEOUT",
+      `${name} must be a positive number`,
+    );
   }
 }

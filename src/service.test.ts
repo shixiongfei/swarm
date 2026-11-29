@@ -544,18 +544,60 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(service.state, "idle");
   });
 
-  test("attach twice is rejected", async (t) => {
+  test("rejects attach to a closed or draining node, a taken name, or twice", async (t) => {
     const node = new Node({ cluster: "service" });
-    const db = createService({ name: "db", setup: () => ({ get: () => 1 }) });
+    const closed = new Node({ cluster: "service" });
+    const draining = new Node({ cluster: "service" });
+    const db = createService({
+      name: "db",
+      requires: ["cache"],
+      setup: () => ({ get: () => 1 }),
+    });
+    const first = createService({
+      name: "math",
+      setup: () => ({ add: () => 1 }),
+    });
+    const second = createService({
+      name: "math",
+      setup: () => ({ add: () => 2 }),
+    });
 
-    t.after(() => node.close());
+    t.after(() => {
+      node.close();
+      closed.close();
+    });
 
-    await db.attach(node);
+    closed.close();
 
     await assert.rejects(
-      db.attach(node),
+      db.attach(closed),
+      (err: SwarmError) => err.code === "CLOSED",
+    );
+    assert.equal(db.state, "idle");
+
+    const closing = draining.close({ drain: 1000 });
+
+    await assert.rejects(
+      db.attach(draining),
+      (err: SwarmError) => err.code === "CLOSED",
+    );
+    assert.equal(db.node, undefined);
+    assert.equal(db.state, "idle");
+
+    await closing;
+
+    await first.attach(node);
+
+    await assert.rejects(
+      first.attach(node),
       (err: SwarmError) => err.code === "SERVICE_ATTACHED",
     );
+
+    await assert.rejects(second.attach(node), (err: SwarmError) => {
+      return err.kind === "rejected" && err.code === "SERVICE_DUPLICATE";
+    });
+    assert.equal(second.state, "idle");
+    assert.equal(await node.call("math", "add"), 1);
   });
 
   test("rejects attach when setup fails", async (t) => {

@@ -43,6 +43,15 @@ function duplicate(service: Service) {
   );
 }
 
+function attached(service: Service) {
+  return new SwarmError(
+    "rejected",
+    "SERVICE_ATTACHED",
+    `service ${service.name} is attached to another node`,
+    false,
+  );
+}
+
 function addressOf(url: string | URL, host: string, port: number) {
   const parsed = new URL(String(url));
 
@@ -79,6 +88,10 @@ class AppImpl implements App {
     const names = new Set<string>();
 
     for (const service of this.services) {
+      if (service.node !== undefined) {
+        throw attached(service);
+      }
+
       if (names.has(service.name)) {
         throw duplicate(service);
       }
@@ -151,6 +164,12 @@ class AppImpl implements App {
         }
       }
 
+      const pending = this.services.find((item) => item.node !== this.node);
+
+      if (pending !== undefined) {
+        throw attached(pending);
+      }
+
       this.started = true;
 
       return this;
@@ -176,6 +195,10 @@ class AppImpl implements App {
       throw duplicate(service);
     }
 
+    if (service.node !== undefined) {
+      throw attached(service);
+    }
+
     this.services.push(service);
     this.subscribe(service);
 
@@ -193,9 +216,13 @@ class AppImpl implements App {
   }
 
   remove(service: Service) {
-    if (this.unsubscribe(service)) {
+    if (service.node === this.node) {
       service.detach();
+
+      return;
     }
+
+    this.unsubscribe(service);
   }
 
   stop() {
@@ -213,10 +240,6 @@ class AppImpl implements App {
       this.node.close();
     } else {
       await this.node.close({ drain: this.drain });
-    }
-
-    for (const service of [...this.services]) {
-      service.detach();
     }
 
     for (const unsubscribe of [...this.unsubscribes.values()]) {
@@ -246,8 +269,6 @@ class AppImpl implements App {
 
     this.unsubscribes.get(service)?.();
     this.unsubscribes.delete(service);
-
-    return index >= 0;
   }
 }
 

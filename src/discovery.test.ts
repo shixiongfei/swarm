@@ -16,9 +16,14 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Discovery } from "./discovery.ts";
+import { SwarmError } from "./errors.ts";
 import type { DiscoveryOptions } from "./discovery.ts";
+import type { MulticastOptions } from "./multicast.ts";
 
-function makeDiscovery(discovery?: boolean | DiscoveryOptions) {
+function makeDiscovery(
+  discovery?: boolean | DiscoveryOptions,
+  multicast?: MulticastOptions,
+) {
   const errors: Error[] = [];
   const ready: string[] = [];
 
@@ -26,6 +31,7 @@ function makeDiscovery(discovery?: boolean | DiscoveryOptions) {
     nodeId: "self",
     cluster: `discovery-${randomUUID()}`,
     secret: "",
+    multicast,
     discovery,
     learn: () => {},
     self: () => [],
@@ -54,6 +60,19 @@ describe("Discovery", () => {
     assert.equal(discovery.multicastActive, false);
 
     discovery.close();
+  });
+
+  test("rejects a non-positive interval", () => {
+    for (const interval of [0, -1, NaN, Infinity]) {
+      assert.throws(
+        () => makeDiscovery({ interval }),
+        (err: SwarmError) => err.code === "INVALID_TIMEOUT",
+      );
+      assert.throws(
+        () => makeDiscovery(true, { interval }),
+        (err: SwarmError) => err.code === "INVALID_TIMEOUT",
+      );
+    }
   });
 
   test("reports the directory once the unix socket is listening", async (t) => {

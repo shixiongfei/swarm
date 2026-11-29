@@ -36,6 +36,7 @@ export type ServiceOptions<M extends Methods> = {
 
 export type Service<M extends Methods = Methods> = {
   readonly name: string;
+  readonly node: Node | undefined;
   readonly state: ServiceState;
   readonly events: EventLite<ServiceEvents>;
   attach(node: Node): Promise<Service<M>>;
@@ -52,7 +53,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   private readonly setup: ServiceOptions<M>["setup"];
   private readonly providers = new Map<string, Set<string>>();
   private readonly unsubscribes: Array<() => void> = [];
-  private node: Node | undefined;
+  private host: Node | undefined;
   private methods: M | undefined;
   private current: ServiceState = "idle";
   private registered = false;
@@ -70,12 +71,25 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     }
   }
 
+  get node() {
+    return this.host;
+  }
+
   get state() {
     return this.current;
   }
 
   async attach(node: Node) {
-    if (this.node !== undefined) {
+    if (!node.isOpen) {
+      throw new SwarmError(
+        "rejected",
+        "CLOSED",
+        node.isClosed ? "node is closed" : "node is draining",
+        false,
+      );
+    }
+
+    if (this.host !== undefined) {
       throw new SwarmError(
         "rejected",
         "SERVICE_ATTACHED",
@@ -84,7 +98,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       );
     }
 
-    this.node = node;
+    this.host = node;
     this.generation += 1;
     this.current = "waiting";
 
@@ -123,7 +137,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   detach() {
-    const node = this.node;
+    const node = this.host;
     const methods = this.methods;
     const registered = this.registered;
 
@@ -135,7 +149,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       return;
     }
 
-    this.node = undefined;
+    this.host = undefined;
     this.registered = false;
 
     if (registered && !node.isClosed) {
@@ -183,7 +197,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private evaluate() {
-    const node = this.node;
+    const node = this.host;
 
     if (node === undefined) {
       return undefined;
@@ -204,7 +218,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private withdraw() {
-    const node = this.node;
+    const node = this.host;
 
     if (this.current !== "idle") {
       this.current = "waiting";
@@ -222,7 +236,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private async serve() {
-    const node = this.node;
+    const node = this.host;
 
     if (node === undefined || this.registered || this.preparing) {
       return undefined;
@@ -247,10 +261,19 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       }
 
       if (this.generation === generation && this.present()) {
+        if (node.has(this.name)) {
+          throw new SwarmError(
+            "rejected",
+            "SERVICE_DUPLICATE",
+            `service ${this.name} is already registered`,
+            false,
+          );
+        }
+
         node.register(this.name, methods);
         this.registered = true;
         this.current = "ready";
-      } else if (this.node !== undefined) {
+      } else if (this.host !== undefined) {
         this.current = "waiting";
       }
     } catch (err) {
@@ -261,7 +284,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       this.preparing = false;
     }
 
-    if (!this.registered && this.node !== undefined) {
+    if (!this.registered && this.host !== undefined) {
       void this.evaluate();
     }
 

@@ -94,16 +94,7 @@ describe("App", () => {
     await assert.rejects(app.add(late), { code: "APP_CLOSED" });
   });
 
-  test("start is idempotent", async (t) => {
-    const app = createApp({ node: { cluster: "app" } });
-
-    t.after(() => app.stop());
-
-    assert.equal(await app.start(), app);
-    assert.equal(await app.start(), app);
-  });
-
-  test("rejects a second service with the same name", async (t) => {
+  test("rejects services it cannot mount", async (t) => {
     const make = (name: string) =>
       createService({ name, setup: () => ({ ping: () => name }) });
 
@@ -115,15 +106,55 @@ describe("App", () => {
       { code: "SERVICE_DUPLICATE" },
     );
 
+    const other = new Node({ cluster: "app-other" });
+    const taken = make("taken");
+
+    t.after(() => other.close());
+
+    await taken.attach(other);
+
+    assert.throws(
+      () => createApp({ node: { cluster: "app" }, services: [taken] }),
+      { code: "SERVICE_ATTACHED" },
+    );
+
     const app = createApp({ node: { cluster: "app" }, services: [first] });
 
     t.after(() => app.stop());
+
+    await assert.rejects(app.add(taken), { code: "SERVICE_ATTACHED" });
 
     await app.start();
 
     await assert.rejects(app.add(second), { code: "SERVICE_DUPLICATE" });
     assert.equal(second.state, "idle");
+    assert.equal(taken.state, "ready");
     assert.equal(await app.node.call("math", "ping"), "math");
+  });
+
+  test("does not detach a service that belongs to another node", async (t) => {
+    const other = new Node({ cluster: "app-other" });
+    const math = createService({
+      name: "math",
+      setup: () => ({ add: (_ctx, a: number, b: number) => a + b }),
+    });
+    const app = createApp({ node: { cluster: "app" }, services: [math] });
+
+    t.after(() => {
+      other.close();
+      return app.stop();
+    });
+
+    await math.attach(other);
+
+    await assert.rejects(app.start(), { code: "SERVICE_ATTACHED" });
+
+    await app.stop();
+
+    app.remove(math);
+
+    assert.equal(math.state, "ready");
+    assert.equal(await other.call("math", "add", [1, 2]), 3);
   });
 
   test("rejects an invalid drain at construction", async (t) => {
@@ -142,7 +173,7 @@ describe("App", () => {
     assert.equal(app.node.isClosed, true);
   });
 
-  test("concurrent start waits for the same boot", async (t) => {
+  test("start runs a single boot and is idempotent", async (t) => {
     const port = await freePort();
     let entered!: () => void;
     let release!: () => void;
@@ -195,6 +226,7 @@ describe("App", () => {
 
     assert.equal(await first, app);
     assert.equal(await second, app);
+    assert.equal(await app.start(), app);
     assert.equal(await added, late);
     assert.equal(await readded, gone);
 
@@ -284,11 +316,18 @@ describe("App", () => {
         [Symbol.dispose]: () => events.push("dispose"),
       }),
     });
+    const aside = createService({
+      name: "aside",
+      setup: () => ({
+        ping: () => "aside",
+        [Symbol.dispose]: () => events.push("dispose:aside"),
+      }),
+    });
 
     const app = createApp({
       node: { cluster: "app", callTimeout: 5000 },
       listen: [`tcp://127.0.0.1:${port}`],
-      services: [slow],
+      services: [slow, aside],
       drain: 2000,
     });
     const peer = new Node({ cluster: "app", callTimeout: 5000 });
@@ -309,10 +348,18 @@ describe("App", () => {
     const second = app.stop();
 
     assert.equal(first, second);
+
+    app.remove(aside);
+
+    assert.deepEqual(
+      app.node.registrations().map((instance) => instance.service),
+      ["slow"],
+    );
+
     await second;
 
     assert.equal(await pending, "done");
-    assert.deepEqual(events, ["work", "dispose"]);
+    assert.deepEqual(events, ["dispose:aside", "work", "dispose"]);
     assert.equal(app.node.isClosed, true);
   });
 
@@ -361,32 +408,25 @@ describe("App", () => {
     assert.equal(app.node.snapshot().services.length, 0);
   });
 
-  test("stop before start is idempotent and leaves the node closed", async (t) => {
-    const app = createApp({ node: { cluster: "app" } });
+  test("stop is idempotent and terminal", async (t) => {
+    const fresh = createApp({ node: { cluster: "app" } });
+    const used = createApp({ node: { cluster: "app" } });
 
-    t.after(() => app.stop());
+    t.after(() => Promise.all([fresh.stop(), used.stop()]));
 
-    await app.stop();
-    await app.stop();
+    await fresh.stop();
+    await fresh.stop();
 
-    assert.equal(app.node.isClosed, true);
+    assert.equal(fresh.node.isClosed, true);
 
-    await assert.rejects(app.start(), (err: SwarmError) => {
-      return err.code === "APP_CLOSED";
-    });
-  });
+    await used.start();
+    await used.stop();
 
-  test("start after stop is rejected", async (t) => {
-    const app = createApp({ node: { cluster: "app" } });
-
-    t.after(() => app.stop());
-
-    await app.start();
-    await app.stop();
-
-    await assert.rejects(app.start(), (err: SwarmError) => {
-      return err.code === "APP_CLOSED";
-    });
+    for (const app of [fresh, used]) {
+      await assert.rejects(app.start(), (err: SwarmError) => {
+        return err.code === "APP_CLOSED";
+      });
+    }
   });
 
   test("closing the node directly stops the app", async (t) => {

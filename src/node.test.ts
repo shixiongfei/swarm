@@ -839,7 +839,7 @@ setTimeout(() => console.log("survived"), 500);
     assert.doesNotMatch(result.stdout, /survived/);
   });
 
-  test("register rejects metadata that cannot be encoded", async () => {
+  test("register rejects invalid input", async () => {
     const node = makeNode();
 
     const cyclic: MetaData = { build: 1 };
@@ -859,15 +859,6 @@ setTimeout(() => console.log("survived"), 500);
       );
     }
 
-    await assert.rejects(
-      node.call("math", "add"),
-      (err: SwarmError) => err.kind === "not-found",
-    );
-  });
-
-  test("register rejects metadata that is not a plain object", async () => {
-    const node = makeNode();
-
     assert.throws(
       () =>
         node.register(
@@ -878,6 +869,20 @@ setTimeout(() => console.log("survived"), 500);
       (err: SwarmError) =>
         err.kind === "rejected" && err.message === "meta is not a plain object",
     );
+
+    assert.throws(
+      () => node.register(123 as unknown as string, { add: () => 0 }),
+      (err: SwarmError) =>
+        err.kind === "rejected" && err.message === "service must be a string",
+    );
+
+    assert.throws(
+      () => node.register("math", null as never),
+      (err: SwarmError) =>
+        err.kind === "rejected" && err.message === "methods must be an object",
+    );
+
+    assert.deepEqual(node.registrations(), []);
 
     await assert.rejects(
       node.call("math", "add"),
@@ -1771,6 +1776,10 @@ setTimeout(() => console.log("survived"), 500);
       () => hub.register("other", { ping: () => 1 }),
       (err: SwarmError) => err.code === "CLOSED",
     );
+
+    hub.unregister("slow");
+
+    assert.equal(hub.has("slow"), false);
 
     await closing;
 
@@ -4288,7 +4297,7 @@ describe("Node transport and mesh", () => {
 
     node.register("math", { add: () => 1 });
 
-    for (const ttl of [0, -1, 1.5, NaN, Infinity]) {
+    for (const ttl of [0, -1, 1.5, NaN, Infinity, 65, 1000]) {
       await assert.rejects(
         () => node.call("math", "add", [], { ttl }),
         (err: SwarmError) =>
@@ -5693,7 +5702,8 @@ setTimeout(() => console.log("survived"), 500);
     for (const maxHops of [0, -1, 1.5, NaN, Infinity, 65]) {
       assert.throws(
         () => new Node({ cluster: "node", maxHops }),
-        (err: SwarmError) => err.kind === "rejected" && err.code === "REJECTED",
+        (err: SwarmError) =>
+          err.kind === "rejected" && err.code === "INVALID_HOPS",
       );
     }
 
