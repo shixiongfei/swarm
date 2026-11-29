@@ -92,6 +92,7 @@ describe("Service", () => {
   test("runs setup once across dependency flaps", async (t) => {
     const node = new Node({ cluster: "service" });
     let calls = 0;
+    let closed = false;
 
     const db = createService({ name: "db", setup: () => ({ get: () => 1 }) });
     const api = createService({
@@ -100,7 +101,18 @@ describe("Service", () => {
       setup: () => {
         calls++;
 
-        return { ping: () => "pong" };
+        return {
+          ping: () => {
+            if (closed) {
+              throw new Error("closed");
+            }
+
+            return "pong";
+          },
+          [Symbol.dispose]: () => {
+            closed = true;
+          },
+        };
       },
     });
 
@@ -114,10 +126,13 @@ describe("Service", () => {
     db.detach();
     await waitFor(() => api.state === "waiting");
 
+    assert.equal(closed, false);
+
     db.attach(node);
     await waitFor(() => api.state === "ready");
 
     assert.equal(calls, 1);
+    assert.equal(await node.call("api", "ping"), "pong");
   });
 
   test("runs setup again after detaching and reattaching", async (t) => {
@@ -150,6 +165,7 @@ describe("Service", () => {
     const source = new Node({ cluster: "service" });
     const target = new Node({ cluster: "service" });
     let calls = 0;
+    let disposed = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const db = createService({
@@ -161,7 +177,12 @@ describe("Service", () => {
           await gate;
         }
 
-        return { self: () => node.nodeId };
+        return {
+          self: () => node.nodeId,
+          [Symbol.dispose]: () => {
+            disposed += 1;
+          },
+        };
       },
     });
 
@@ -181,6 +202,7 @@ describe("Service", () => {
     await waitFor(() => db.state === "ready");
 
     assert.equal(calls, 2);
+    assert.equal(disposed, 1);
     assert.equal(registered(target, "db"), true);
     assert.equal(registered(source, "db"), false);
   });
@@ -268,7 +290,7 @@ describe("Service", () => {
     assert.equal(await target.call("db", "self"), target.nodeId);
   });
 
-  test("a setup failure crashes the process when nobody listens", () => {
+  test("an unawaited attach failure crashes the process", () => {
     const script = `
 import { Node } from "./node.ts";
 import { createService } from "./service.ts";
@@ -346,6 +368,44 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(registered(node, "db"), false);
   });
 
+  test("disposes the methods it created exactly once", async (t) => {
+    const node = new Node({ cluster: "service" });
+    const disposed: string[] = [];
+    const make = (name: string, requires?: string[]) =>
+      createService({
+        name,
+        requires,
+        setup: () => ({
+          get: () => 1,
+          [Symbol.dispose]: () => {
+            disposed.push(name);
+          },
+        }),
+      });
+    const kept = make("kept");
+    const dropped = make("dropped");
+    const dep = make("dep");
+    const flapped = make("flapped", ["dep"]);
+
+    t.after(() => node.close());
+
+    await kept.attach(node);
+    await dropped.attach(node);
+    await dep.attach(node);
+    await flapped.attach(node);
+
+    dropped.detach();
+    dep.detach();
+
+    await waitFor(() => flapped.state === "waiting");
+
+    assert.deepEqual(disposed, ["dropped", "dep"]);
+
+    node.close();
+
+    assert.deepEqual(disposed, ["dropped", "dep", "flapped", "kept"]);
+  });
+
   test("reattaching does not reuse providers from the previous node", async (t) => {
     const source = new Node({ cluster: "service" });
     const target = new Node({ cluster: "service" });
@@ -408,24 +468,44 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(service.state, "idle");
   });
 
-  test("attach twice is rejected", (t) => {
+  test("attach twice is rejected", async (t) => {
     const node = new Node({ cluster: "service" });
     const db = createService({ name: "db", setup: () => ({ get: () => 1 }) });
 
     t.after(() => node.close());
 
-    db.attach(node);
+    await db.attach(node);
 
-    assert.throws(
-      () => db.attach(node),
+    await assert.rejects(
+      db.attach(node),
       (err: SwarmError) => err.code === "SERVICE_ATTACHED",
     );
   });
 
-  test("reports a failing setup through the node error event", async (t) => {
+  test("rejects attach when setup fails", async (t) => {
     const node = new Node({ cluster: "service" });
     const broken = createService({
       name: "broken",
+      setup: () => {
+        throw new Error("boom");
+      },
+    });
+
+    t.after(() => node.close());
+
+    await assert.rejects(broken.attach(node), (err: SwarmError) => {
+      return err.code === "SETUP_FAILED" && err.message === "boom";
+    });
+
+    assert.equal(broken.state, "idle");
+    assert.equal(registered(node, "broken"), false);
+  });
+
+  test("reports a setup failure that happens after attach", async (t) => {
+    const node = new Node({ cluster: "service" });
+    const api = createService({
+      name: "api",
+      requires: ["db"],
       setup: () => {
         throw new Error("boom");
       },
@@ -437,14 +517,15 @@ setTimeout(() => console.log("survived"), 500);
       node.events.once("error", resolve),
     );
 
-    broken.attach(node);
+    await api.attach(node);
+
+    node.register("db", { get: () => 1 });
 
     const err = (await raised) as SwarmError;
 
     assert.equal(err.code, "SETUP_FAILED");
     assert.equal(err.message, "boom");
-    assert.equal(broken.state, "idle");
-    assert.equal(registered(node, "broken"), false);
+    assert.equal(api.state, "idle");
   });
 
   test("closing the node resets the service", async (t) => {

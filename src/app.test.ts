@@ -24,9 +24,11 @@ describe("App", () => {
     const port = await freePort();
     const math = createService({
       name: "math",
-      setup: () => ({
-        add: (_ctx, a: number, b: number) => a + b,
-      }),
+      setup: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        return { add: (_ctx, a: number, b: number) => a + b };
+      },
     });
 
     const app = createApp({
@@ -39,8 +41,7 @@ describe("App", () => {
 
     assert.equal(await app.start(), app);
 
-    await waitFor(() => math.state === "ready");
-
+    assert.equal(math.state, "ready");
     assert.equal(await app.node.call("math", "add", [1, 2]), 3);
   });
 
@@ -74,6 +75,83 @@ describe("App", () => {
     assert.equal(await second, app);
 
     assert.equal(await peer.connect(`tcp://127.0.0.1:${port}`), peer);
+  });
+
+  test("a failing setup rejects start and closes the node", async (t) => {
+    const broken = createService({
+      name: "broken",
+      setup: () => {
+        throw new Error("db is down");
+      },
+    });
+
+    const app = createApp({ node: { cluster: "app" }, services: [broken] });
+
+    t.after(() => app.stop());
+
+    await assert.rejects(app.start(), (err: SwarmError) => {
+      return err.code === "SETUP_FAILED" && err.message === "db is down";
+    });
+
+    assert.equal(broken.state, "idle");
+    assert.equal(app.node.isClosed, true);
+  });
+
+  test("addresses report the bound port and advertise joins the mesh", async (t) => {
+    const app = createApp({
+      node: { cluster: "app" },
+      listen: [{ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0" }],
+    });
+
+    t.after(() => app.stop());
+
+    await app.start();
+
+    assert.equal(app.addresses.length, 1);
+    assert.notEqual(new URL(app.addresses[0]).port, "");
+
+    const members = app.node.snapshot().members;
+
+    assert.ok(members.some((member) => member.id === app.node.nodeId));
+  });
+
+  test("stop drains in-flight calls when drain is set", async (t) => {
+    const port = await freePort();
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => (entered = resolve));
+    const slow = createService({
+      name: "slow",
+      setup: () => ({
+        work: async () => {
+          entered();
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return "done";
+        },
+      }),
+    });
+
+    const app = createApp({
+      node: { cluster: "app", callTimeout: 5000 },
+      listen: [`tcp://127.0.0.1:${port}`],
+      services: [slow],
+      drain: 2000,
+    });
+    const peer = new Node({ cluster: "app", callTimeout: 5000 });
+
+    t.after(() => {
+      app.stop();
+      peer.close();
+    });
+
+    await app.start();
+    assert.equal(await peer.connect(`tcp://127.0.0.1:${port}`), peer);
+
+    const pending = peer.call("slow", "work");
+
+    await started;
+    await app.stop();
+
+    assert.equal(await pending, "done");
   });
 
   test("stop detaches services and closes the node", async (t) => {
@@ -193,11 +271,18 @@ describe("App", () => {
   });
 
   test("stop during start rejects the start and leaves services idle", async (t) => {
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const opened = new Promise<void>((resolve) => (entered = resolve));
     const math = createService({
       name: "math",
-      setup: () => ({
-        add: (_ctx, a: number, b: number) => a + b,
-      }),
+      setup: async () => {
+        entered();
+        await gate;
+
+        return { add: (_ctx, a: number, b: number) => a + b };
+      },
     });
 
     const app = createApp({
@@ -210,7 +295,9 @@ describe("App", () => {
 
     const starting = app.start();
 
-    app.stop();
+    await opened;
+    await app.stop();
+    release();
 
     await assert.rejects(starting, (err: SwarmError) => {
       return err.kind === "rejected" && err.message === "node is closed";

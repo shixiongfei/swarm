@@ -30,7 +30,7 @@ export type ServiceOptions<M extends Methods> = {
 export type Service<M extends Methods = Methods> = {
   readonly name: string;
   readonly state: ServiceState;
-  attach(node: Node): Service<M>;
+  attach(node: Node): Promise<Service<M>>;
   detach(): void;
 };
 
@@ -47,6 +47,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   private registered = false;
   private preparing = false;
   private generation = 0;
+  private waiting = false;
 
   constructor(options: ServiceOptions<M>) {
     this.name = options.name;
@@ -62,7 +63,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     return this.current;
   }
 
-  attach(node: Node) {
+  async attach(node: Node) {
     if (this.node !== undefined) {
       throw new SwarmError(
         "rejected",
@@ -88,13 +89,27 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
     this.unsubscribes.push(node.events.on("close", () => this.detach()));
 
-    this.evaluate();
+    let failure;
+
+    this.waiting = true;
+
+    try {
+      failure = await this.evaluate();
+    } finally {
+      this.waiting = false;
+    }
+
+    if (failure !== undefined) {
+      throw failure;
+    }
 
     return this;
   }
 
   detach() {
     const node = this.node;
+    const methods = this.methods;
+    const registered = this.registered;
 
     this.generation += 1;
     this.methods = undefined;
@@ -105,13 +120,10 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     }
 
     this.node = undefined;
+    this.registered = false;
 
-    if (this.registered) {
-      this.registered = false;
-
-      if (!node.isClosed) {
-        node.unregister(this.name);
-      }
+    if (registered && !node.isClosed) {
+      node.unregister(this.name);
     }
 
     for (const unsubscribe of this.unsubscribes) {
@@ -120,6 +132,10 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
     this.unsubscribes.length = 0;
     this.current = "idle";
+
+    if (methods !== undefined && (!registered || !node.isClosed)) {
+      this.dispose(node, methods);
+    }
   }
 
   private observe(dependency: string, event: WatchEvent) {
@@ -135,7 +151,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       providers.delete(event.instance.nodeId);
     }
 
-    this.evaluate();
+    void this.evaluate();
   }
 
   private present() {
@@ -149,16 +165,24 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private evaluate() {
-    if (this.node === undefined) {
-      return;
+    const node = this.node;
+
+    if (node === undefined) {
+      return undefined;
     }
 
     if (!this.present()) {
       this.withdraw();
-      return;
+      return undefined;
     }
 
-    void this.serve();
+    return this.serve().then((failure) => {
+      if (failure !== undefined && !this.waiting) {
+        reportError(node.events, failure);
+      }
+
+      return failure;
+    });
   }
 
   private withdraw() {
@@ -183,12 +207,13 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     const node = this.node;
 
     if (node === undefined || this.registered || this.preparing) {
-      return;
+      return undefined;
     }
 
     this.preparing = true;
 
     const generation = this.generation;
+    let failure;
 
     try {
       let methods = this.methods;
@@ -198,6 +223,8 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
         if (this.generation === generation) {
           this.methods = methods;
+        } else {
+          this.dispose(node, methods);
         }
       }
 
@@ -210,19 +237,29 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       }
     } catch (err) {
       if (this.generation === generation) {
-        this.fail(node, err);
+        failure = this.fail(err);
       }
     } finally {
       this.preparing = false;
     }
 
     if (!this.registered && this.node !== undefined) {
-      this.evaluate();
+      void this.evaluate();
+    }
+
+    return failure;
+  }
+
+  private dispose(node: Node, methods: M) {
+    try {
+      methods[Symbol.dispose]?.();
+    } catch (error) {
+      reportError(node.events, error);
     }
   }
 
-  private fail(node: Node, error: unknown) {
-    const err =
+  private fail(error: unknown) {
+    const failure =
       error instanceof SwarmError
         ? error
         : new SwarmError(
@@ -233,7 +270,8 @@ class ServiceImpl<M extends Methods> implements Service<M> {
           );
 
     this.detach();
-    reportError(node.events, err);
+
+    return failure;
   }
 }
 

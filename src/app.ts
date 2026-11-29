@@ -14,35 +14,57 @@ import { Node } from "./node.ts";
 import type { NodeConfig } from "./node.ts";
 import type { Service } from "./service.ts";
 
+type AppListen = string | URL | { url: string | URL; advertise?: string | URL };
+
 export type AppOptions = {
   node: NodeConfig;
-  listen?: Array<string | URL>;
+  listen?: AppListen[];
   services?: Service[];
+  drain?: number;
 };
 
 export type App = {
   readonly node: Node;
+  readonly addresses: readonly string[];
   start(): Promise<App>;
   stop(): Promise<void>;
 };
 
+function addressOf(url: string | URL, host: string, port: number) {
+  const parsed = new URL(String(url));
+
+  parsed.username = "";
+  parsed.password = "";
+  parsed.hostname = host.includes(":") ? `[${host}]` : host;
+  parsed.port = String(port);
+
+  return parsed.toString();
+}
+
 class AppImpl implements App {
   readonly node: Node;
 
-  private readonly listenUrls: Array<string | URL>;
+  private readonly listenEntries: AppListen[];
   private readonly services: Service[];
+  private readonly drain: number | undefined;
+  private readonly addressesValue: string[] = [];
   private started = false;
   private stopped = false;
   private starting?: Promise<App>;
 
   constructor(options: AppOptions) {
     this.node = new Node(options.node);
-    this.listenUrls = options.listen === undefined ? [] : options.listen;
+    this.listenEntries = options.listen === undefined ? [] : options.listen;
     this.services = options.services === undefined ? [] : options.services;
+    this.drain = options.drain;
 
     this.node.events.on("close", () => {
       void this.stop();
     });
+  }
+
+  get addresses() {
+    return [...this.addressesValue];
   }
 
   start(): Promise<App> {
@@ -65,12 +87,24 @@ class AppImpl implements App {
 
   private async boot(): Promise<App> {
     try {
-      for (const url of this.listenUrls) {
-        await this.node.listen(url);
+      for (const entry of this.listenEntries) {
+        const plain = typeof entry === "string" || entry instanceof URL;
+        const url = plain ? entry : entry.url;
+        const advertise = plain ? undefined : entry.advertise;
+        const { host, port } = await this.node.listen(
+          url,
+          advertise === undefined ? {} : { advertise },
+        );
+
+        this.addressesValue.push(addressOf(url, host, port));
       }
 
       for (const service of this.services) {
-        service.attach(this.node);
+        await service.attach(this.node);
+
+        if (this.stopped) {
+          throw new SwarmError("rejected", "CLOSED", "node is closed", false);
+        }
       }
 
       this.started = true;
@@ -96,7 +130,12 @@ class AppImpl implements App {
       service.detach();
     }
 
-    this.node.close();
+    if (this.drain === undefined) {
+      this.node.close();
+      return;
+    }
+
+    await this.node.close({ drain: this.drain });
   }
 }
 
