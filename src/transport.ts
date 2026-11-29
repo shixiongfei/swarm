@@ -231,10 +231,18 @@ export class Transport {
 
     this.track(client, addr);
 
+    if (options.signal !== undefined) {
+      options.signal.addEventListener(
+        "abort",
+        () => this.untrack(client),
+        { once: true },
+      );
+    }
+
     try {
       await client.connect();
     } catch (err) {
-      if (options.reconnect === false) {
+      if (options.reconnect === false || options.signal?.aborted) {
         this.untrack(client);
         client.close();
       }

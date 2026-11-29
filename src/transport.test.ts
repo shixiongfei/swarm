@@ -289,6 +289,64 @@ describe("Transport", () => {
     assert.equal(await within(first, 50), undefined);
   });
 
+  test("a cancelled creator leaves its address reusable", async (t) => {
+    const sockets: Socket[] = [];
+    const server = createServer((socket) => sockets.push(socket));
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+
+    const port = (server.address() as { port: number }).port;
+    const url = `tcp://127.0.0.1:${port}`;
+
+    t.after(() => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      server.close();
+    });
+
+    const before = makeTransport();
+
+    t.after(() => before.transport.dispose());
+
+    const early = new AbortController();
+    const cancelled = before.transport
+      .connect(url, { signal: early.signal })
+      .then(
+        () => "connected",
+        (error: SwarmError) => error.kind,
+      );
+
+    early.abort();
+
+    assert.equal(await cancelled, "cancelled");
+
+    const retried = await before.transport.connect(url).then(
+      () => "connected",
+      (error: SwarmError) => error.kind,
+    );
+
+    assert.equal(retried, "connected");
+
+    const after = makeTransport();
+
+    t.after(() => after.transport.dispose());
+
+    const late = new AbortController();
+
+    await after.transport.connect(url, { signal: late.signal });
+    late.abort();
+
+    const resumed = await after.transport.connect(url).then(
+      () => "connected",
+      (error: SwarmError) => error.kind,
+    );
+
+    assert.equal(resumed, "connected");
+  });
+
   test("createClient attaches with the expected peer id", async (t) => {
     const hub = makeTransport();
     const peer = makeTransport();
