@@ -58,8 +58,12 @@ export class Local {
     this.services.set(service, methods);
   }
 
-  unregister(service: string) {
+  unregister(service: string, methods?: Methods) {
     this.checkOpen();
+
+    if (methods !== undefined && this.services.get(service) !== methods) {
+      return false;
+    }
 
     return this.services.delete(service);
   }

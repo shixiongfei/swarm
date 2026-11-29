@@ -153,7 +153,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     this.registered = false;
 
     if (registered && !node.isClosed) {
-      node.unregister(this.name);
+      node.unregister(this.name, methods);
     }
 
     for (const unsubscribe of this.unsubscribes) {
@@ -230,8 +230,8 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
     this.registered = false;
 
-    if (node !== undefined) {
-      node.unregister(this.name);
+    if (node !== undefined && this.methods !== undefined) {
+      node.unregister(this.name, this.methods);
     }
   }
 

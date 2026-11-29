@@ -392,10 +392,20 @@ setTimeout(() => console.log("survived"), 500);
     await waitFor(() => api.state === "waiting");
   });
 
-  test("detach unregisters and resets the state", async (t) => {
+  test("detach resets the state and releases only its own registration", async (t) => {
     const node = new Node({ cluster: "service" });
-    const db = createService({ name: "db", setup: () => ({ get: () => 1 }) });
+    const disposed: string[] = [];
     const seen: string[] = [];
+    const make = (name: string) =>
+      createService({
+        name,
+        setup: () => ({
+          get: () => 1,
+          [Symbol.dispose]: () => disposed.push(name),
+        }),
+      });
+    const db = make("db");
+    const taken = make("taken");
 
     t.after(() => node.close());
 
@@ -405,14 +415,21 @@ setTimeout(() => console.log("survived"), 500);
     db.events.on("detached", () => seen.push(`detached:${db.state}`));
 
     await db.attach(node);
+    await taken.attach(node);
 
     assert.equal(db.state, "ready");
     assert.deepEqual(seen, [`${node.nodeId}:ready`]);
 
+    node.register("taken", { get: () => 2 });
     db.detach();
+    taken.detach();
 
     assert.equal(db.state, "idle");
+    assert.equal(taken.state, "idle");
     assert.equal(registered(node, "db"), false);
+    assert.equal(node.has("taken"), true);
+    assert.equal(await node.call("taken", "get"), 2);
+    assert.deepEqual(disposed, ["db", "taken"]);
     assert.deepEqual(seen, [`${node.nodeId}:ready`, "detached:idle"]);
   });
 

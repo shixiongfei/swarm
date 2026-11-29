@@ -32,8 +32,8 @@ export class NodeLocal implements Observable, Provider {
     return this.registry.add(service, this.nodeId, meta);
   }
 
-  unregister(service: string) {
-    if (!this.local.unregister(service)) {
+  unregister(service: string, methods?: Methods) {
+    if (!this.local.unregister(service, methods)) {
       return undefined;
     }
     return this.registry.remove(service, this.nodeId);

@@ -555,9 +555,9 @@ export class Node implements Provider {
     return this;
   }
 
-  unregister(service: string) {
+  unregister(service: string, methods?: Methods) {
     this.checkNotClosed();
-    this.nodeLocal.unregister(service);
+    this.nodeLocal.unregister(service, methods);
 
     return this;
   }
@@ -597,9 +597,14 @@ export class Node implements Provider {
 
     const server = await this.transport.open(url, options);
 
-    if (this.closed) {
+    if (!this.isOpen) {
       this.transport.close(server);
-      throw new SwarmError("rejected", "CLOSED", "node is closed", false);
+      throw new SwarmError(
+        "rejected",
+        "CLOSED",
+        this.closed ? "node is closed" : "node is draining",
+        false,
+      );
     }
 
     if (advertised !== undefined) {
@@ -646,6 +651,13 @@ export class Node implements Provider {
           throw err;
         }
       }
+    }
+
+    if (!this.isOpen) {
+      const reason = this.closed ? "node is closed" : "node is draining";
+
+      nodeLink?.close("close", reason);
+      throw new SwarmError("rejected", "CLOSED", reason, false);
     }
 
     return this;

@@ -1787,6 +1787,59 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(hub.isClosed, true);
   });
 
+  test("draining rejects a listener and a dial started before the close", async (t) => {
+    const slowPort = await freePort();
+    const targetPort = await freePort();
+    const listenPort = await freePort();
+    const slow = new Node({ cluster: "drain-started" });
+    const target = new Node({ cluster: "drain-started" });
+    const node = new Node({ cluster: "drain-started" });
+
+    t.after(() => {
+      slow.close();
+      target.close();
+      node.close();
+    });
+
+    await slow.listen(`tcp://127.0.0.1:${slowPort}`);
+    await target.listen(`tcp://127.0.0.1:${targetPort}`);
+
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+
+    slow.register("slow", {
+      wait: async () => {
+        entered();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return "done";
+      },
+    });
+
+    await node.connect(`tcp://127.0.0.1:${slowPort}`);
+
+    await waitFor(() =>
+      node.snapshot().services.some((instance) => instance.service === "slow"),
+    );
+
+    const call = node.call("slow", "wait");
+
+    await started;
+
+    const opening = node.listen(`tcp://127.0.0.1:${listenPort}`);
+    const connecting = node.connect(`tcp://127.0.0.1:${targetPort}`);
+    const closing = node.close({ drain: 2000 });
+
+    await assert.rejects(opening, (err: SwarmError) => err.code === "CLOSED");
+    await assert.rejects(connecting, (err: SwarmError) => err.code === "CLOSED");
+
+    await closing;
+
+    assert.equal(await call, "done");
+    assert.equal(node.isClosed, true);
+  });
+
   test("close stops waiting when the drain window expires", async (t) => {
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
