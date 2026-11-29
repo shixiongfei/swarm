@@ -318,6 +318,21 @@ describe("App", () => {
     assert.equal(app.node.snapshot().services.length, 0);
   });
 
+  test("stop before start is idempotent and leaves the node closed", async (t) => {
+    const app = createApp({ node: { cluster: "app" } });
+
+    t.after(() => app.stop());
+
+    await app.stop();
+    await app.stop();
+
+    assert.equal(app.node.isClosed, true);
+
+    await assert.rejects(app.start(), (err: SwarmError) => {
+      return err.code === "APP_CLOSED";
+    });
+  });
+
   test("start after stop is rejected", async (t) => {
     const app = createApp({ node: { cluster: "app" } });
 
