@@ -115,7 +115,7 @@ describe("App", () => {
     assert.ok(members.some((member) => member.id === app.node.nodeId));
   });
 
-  test("stop drains in-flight calls when drain is set", async (t) => {
+  test("stop drains in-flight calls and shares one shutdown", async (t) => {
     const port = await freePort();
     let entered!: () => void;
     const started = new Promise<void>((resolve) => (entered = resolve));
@@ -149,9 +149,31 @@ describe("App", () => {
     const pending = peer.call("slow", "work");
 
     await started;
-    await app.stop();
+
+    const first = app.stop();
+    const second = app.stop();
+
+    assert.equal(first, second);
+    await second;
 
     assert.equal(await pending, "done");
+    assert.equal(app.node.isClosed, true);
+  });
+
+  test("onError receives node errors from the first tick", async (t) => {
+    const seen: Error[] = [];
+    const app = createApp({
+      node: { cluster: "app" },
+      onError: (error) => seen.push(error),
+    });
+
+    t.after(() => app.stop());
+
+    const error = new Error("boom");
+
+    app.node.events.emit("error", error);
+
+    assert.deepEqual(seen, [error]);
   });
 
   test("stop detaches services and closes the node", async (t) => {

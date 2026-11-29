@@ -11,7 +11,7 @@
 
 import { SwarmError } from "./errors.ts";
 import { Node } from "./node.ts";
-import type { NodeConfig } from "./node.ts";
+import type { NodeConfig, NodeEvents } from "./node.ts";
 import type { Service } from "./service.ts";
 
 type AppListen = string | URL | { url: string | URL; advertise?: string | URL };
@@ -21,6 +21,7 @@ export type AppOptions = {
   listen?: AppListen[];
   services?: Service[];
   drain?: number;
+  onError?: NodeEvents["error"];
 };
 
 export type App = {
@@ -51,12 +52,17 @@ class AppImpl implements App {
   private started = false;
   private stopped = false;
   private starting?: Promise<App>;
+  private closing?: Promise<void>;
 
   constructor(options: AppOptions) {
     this.node = new Node(options.node);
     this.listenEntries = options.listen === undefined ? [] : options.listen;
     this.services = options.services === undefined ? [] : options.services;
     this.drain = options.drain;
+
+    if (options.onError !== undefined) {
+      this.node.events.on("error", options.onError);
+    }
 
     this.node.events.on("close", () => {
       void this.stop();
@@ -119,11 +125,15 @@ class AppImpl implements App {
     }
   }
 
-  async stop() {
-    if (this.stopped) {
-      return;
+  stop() {
+    if (this.closing === undefined) {
+      this.closing = this.shutdown();
     }
 
+    return this.closing;
+  }
+
+  private async shutdown() {
     this.stopped = true;
 
     for (const service of this.services) {
