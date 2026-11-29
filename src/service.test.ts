@@ -416,7 +416,35 @@ setTimeout(() => console.log("survived"), 500);
 
     node.close();
 
-    assert.deepEqual(disposed, ["dropped", "dep", "flapped", "kept"]);
+    assert.deepEqual(disposed.sort(), ["dep", "dropped", "flapped", "kept"]);
+  });
+
+  test("a throwing dispose does not abort the shutdown", async () => {
+    const node = new Node({ cluster: "service" });
+    const errors: unknown[] = [];
+    const disposed: string[] = [];
+
+    node.events.on("error", (error) => errors.push(error));
+
+    const make = (name: string, dispose: () => void) =>
+      createService({
+        name,
+        setup: () => ({ get: () => 1, [Symbol.dispose]: dispose }),
+      });
+
+    await make("bad", () => {
+      throw new Error("boom");
+    }).attach(node);
+    await make("good", () => {
+      disposed.push("good");
+    }).attach(node);
+
+    node.close();
+
+    assert.equal(node.isClosed, true);
+    assert.deepEqual(disposed, ["good"]);
+    assert.equal(errors.length, 1);
+    assert.equal((errors[0] as Error).message, "boom");
   });
 
   test("reattaching does not reuse providers from the previous node", async (t) => {

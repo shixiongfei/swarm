@@ -55,13 +55,7 @@ export class Local {
   register(service: string, methods: Methods) {
     this.checkOpen();
 
-    const previous = this.services.get(service);
-
     this.services.set(service, methods);
-
-    if (previous !== undefined && previous !== methods) {
-      this.dispose(previous);
-    }
   }
 
   unregister(service: string) {
@@ -158,22 +152,8 @@ export class Local {
 
     this.closed = true;
 
-    const disposables = [...this.services.values()];
-
     this.services.clear();
     this.topics.removeAllListeners();
-
-    for (const methods of disposables) {
-      this.dispose(methods);
-    }
-  }
-
-  private dispose(methods: Methods) {
-    try {
-      methods[Symbol.dispose]?.();
-    } catch (error) {
-      this.onError(error);
-    }
   }
 
   private checkOpen() {

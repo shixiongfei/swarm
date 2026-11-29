@@ -34,20 +34,25 @@ describe("Local", () => {
     assert.equal(local.has("math"), true);
   });
 
-  test("register replaces a duplicate service and disposes the old methods", () => {
+  test("register replaces a duplicate service without disposing the old methods", () => {
     const local = makeLocal();
     let disposed = 0;
-
-    local.register("math", {
+    const previous = {
       add: () => 0,
       [Symbol.dispose]: () => {
         disposed += 1;
       },
-    });
+    };
+
+    local.register("math", previous);
     local.register("math", { add: () => 1 });
 
-    assert.equal(disposed, 1);
     assert.equal(local.invoke("math", "add", ctx, []), 1);
+
+    local.register("math", previous);
+
+    assert.equal(disposed, 0);
+    assert.equal(local.invoke("math", "add", ctx, []), 0);
   });
 
   test("unregister removes only the named service", () => {

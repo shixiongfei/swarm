@@ -147,7 +147,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     this.unsubscribes.length = 0;
     this.current = "idle";
 
-    if (methods !== undefined && (!registered || !node.isClosed)) {
+    if (methods !== undefined) {
       this.dispose(node, methods);
     }
 

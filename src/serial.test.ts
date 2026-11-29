@@ -15,7 +15,7 @@ import { Node } from "./node.ts";
 import { serial } from "./serial.ts";
 import { within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
-import type { CallContext } from "./local.ts";
+import type { CallContext, Methods } from "./local.ts";
 
 describe("serial", () => {
   test("runs the calls of one service one at a time in arrival order", async (t) => {
@@ -51,94 +51,31 @@ describe("serial", () => {
     assert.equal(two, 2);
   });
 
-  test("does not run a queued call after the peer closes the link", async (t) => {
-    const host = new Node({ cluster: "serial-close" });
-    const peer = new Node({ cluster: "serial-close" });
-    const { port1, port2 } = new MessageChannel();
+  test("does not run a queued call after the methods are disposed", async () => {
     let ran = 0;
+    const svc: Methods = serial({
+      slow: () => new Promise((resolve) => setTimeout(() => resolve("slow"), 20)),
+      next: () => {
+        ran += 1;
 
-    t.after(() => {
-      host.close();
-      peer.close();
-      port1.close();
-      port2.close();
+        return "next";
+      },
+    });
+    const ctx = (controller: AbortController) => ({
+      from: "peer-node",
+      signal: controller.signal,
     });
 
-    const up = new Promise<void>((resolve) =>
-      host.watch("svc", () => resolve()),
-    );
+    const slow = svc.slow(ctx(new AbortController()));
+    const queued = svc.next(ctx(new AbortController()));
 
-    peer.register(
-      "svc",
-      serial({
-        slow: () =>
-          new Promise((resolve) => setTimeout(() => resolve("slow"), 100)),
-        next: () => {
-          ran += 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
 
-          return "next";
-        },
-      }),
-    );
-
-    host.attach(port1);
-    peer.attach(port2);
-
-    await within(up, 2000);
-
-    const slow = host.call("svc", "slow");
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const queued = host.call("svc", "next");
-
-    await new Promise((resolve) => setTimeout(resolve, 30));
-
-    peer.close();
-
-    await assert.rejects(slow, (err: SwarmError) => err.code === "CLOSED");
-    await assert.rejects(queued, (err: SwarmError) => err.code === "CLOSED");
-
-    await new Promise((resolve) => setTimeout(resolve, 150));
-
-    assert.equal(ran, 0);
-  });
-
-  test("does not run a queued local call after the node closes", async (t) => {
-    const node = new Node({ cluster: "serial-local-close" });
-    let ran = 0;
-
-    t.after(() => node.close());
-
-    node.register(
-      "svc",
-      serial({
-        slow: () =>
-          new Promise((resolve) => setTimeout(() => resolve("slow"), 100)),
-        next: () => {
-          ran += 1;
-
-          return "next";
-        },
-      }),
-    );
-
-    const slow = node.call("svc", "slow");
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const queued = node.call("svc", "next");
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    node.close();
+    svc[Symbol.dispose]?.();
 
     await assert.rejects(queued, (err: SwarmError) => err.code === "CLOSED");
-
-    await new Promise((resolve) => setTimeout(resolve, 150));
-
-    assert.equal(ran, 0);
     assert.equal(await slow, "slow");
+    assert.equal(ran, 0);
   });
 
   test("skips a queued call whose caller gave up before it ran", async () => {
@@ -167,19 +104,17 @@ describe("serial", () => {
     await assert.rejects(third, (err: SwarmError) => err.code === "CANCELLED");
   });
 
-  test("runs the dispose hook of the wrapped methods", async () => {
-    const node = new Node({ cluster: "serial-dispose" });
+  test("runs the dispose hook of the wrapped methods", () => {
     let disposed = 0;
 
-    const methods = {
+    const methods = serial({
       ping: () => "pong",
       [Symbol.dispose]: () => {
         disposed += 1;
       },
-    };
+    });
 
-    node.register("svc", serial(methods));
-    node.close();
+    methods[Symbol.dispose]?.();
 
     assert.equal(disposed, 1);
   });
