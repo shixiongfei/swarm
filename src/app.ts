@@ -33,6 +33,15 @@ export type App = {
   remove(service: Service): void;
 };
 
+function duplicate(service: Service) {
+  return new SwarmError(
+    "rejected",
+    "SERVICE_DUPLICATE",
+    `service ${service.name} is already added`,
+    false,
+  );
+}
+
 function addressOf(url: string | URL, host: string, port: number) {
   const parsed = new URL(String(url));
 
@@ -58,10 +67,21 @@ class AppImpl implements App {
   private closing?: Promise<void>;
 
   constructor(options: AppOptions) {
-    this.node = new Node(options.node);
     this.listenEntries = options.listen === undefined ? [] : options.listen;
     this.services = options.services === undefined ? [] : [...options.services];
     this.drain = options.drain;
+
+    const names = new Set<string>();
+
+    for (const service of this.services) {
+      if (names.has(service.name)) {
+        throw duplicate(service);
+      }
+
+      names.add(service.name);
+    }
+
+    this.node = new Node(options.node);
 
     for (const service of this.services) {
       this.subscribe(service);
@@ -147,6 +167,10 @@ class AppImpl implements App {
       return service;
     }
 
+    if (this.services.some((item) => item.name === service.name)) {
+      throw duplicate(service);
+    }
+
     this.services.push(service);
     this.subscribe(service);
 
@@ -180,6 +204,12 @@ class AppImpl implements App {
   private async shutdown() {
     this.stopped = true;
 
+    if (this.drain === undefined) {
+      this.node.close();
+    } else {
+      await this.node.close({ drain: this.drain });
+    }
+
     for (const service of [...this.services]) {
       service.detach();
     }
@@ -189,13 +219,6 @@ class AppImpl implements App {
     }
 
     this.unsubscribes.clear();
-
-    if (this.drain === undefined) {
-      this.node.close();
-      return;
-    }
-
-    await this.node.close({ drain: this.drain });
   }
 
   private subscribe(service: Service) {

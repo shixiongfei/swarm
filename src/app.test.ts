@@ -103,6 +103,29 @@ describe("App", () => {
     assert.equal(await app.start(), app);
   });
 
+  test("rejects a second service with the same name", async (t) => {
+    const make = (name: string) =>
+      createService({ name, setup: () => ({ ping: () => name }) });
+
+    const first = make("math");
+    const second = make("math");
+
+    assert.throws(
+      () => createApp({ node: { cluster: "app" }, services: [first, second] }),
+      { code: "SERVICE_DUPLICATE" },
+    );
+
+    const app = createApp({ node: { cluster: "app" }, services: [first] });
+
+    t.after(() => app.stop());
+
+    await app.start();
+
+    await assert.rejects(app.add(second), { code: "SERVICE_DUPLICATE" });
+    assert.equal(second.state, "idle");
+    assert.equal(await app.node.call("math", "ping"), "math");
+  });
+
   test("concurrent start waits for the same boot", async (t) => {
     const port = await freePort();
     let entered!: () => void;
@@ -232,14 +255,17 @@ describe("App", () => {
     const port = await freePort();
     let entered!: () => void;
     const started = new Promise<void>((resolve) => (entered = resolve));
+    const events: string[] = [];
     const slow = createService({
       name: "slow",
       setup: () => ({
         work: async () => {
           entered();
           await new Promise((resolve) => setTimeout(resolve, 100));
+          events.push("work");
           return "done";
         },
+        [Symbol.dispose]: () => events.push("dispose"),
       }),
     });
 
@@ -270,6 +296,7 @@ describe("App", () => {
     await second;
 
     assert.equal(await pending, "done");
+    assert.deepEqual(events, ["work", "dispose"]);
     assert.equal(app.node.isClosed, true);
   });
 

@@ -41,6 +41,7 @@ export const errorCodes = deepFreeze([
   "PUB_DROPPED",
   "REJECTED",
   "SERVICE_ATTACHED",
+  "SERVICE_DUPLICATE",
   "SETUP_FAILED",
   "SIGNATURE_INVALID",
   "TIMEOUT",
