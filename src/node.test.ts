@@ -1719,6 +1719,28 @@ setTimeout(() => console.log("survived"), 500);
     );
   });
 
+  test("watches every service without naming one", () => {
+    const node = makeNode();
+    const events: WatchEvent[] = [];
+
+    node.register("math", { add: () => 0 });
+
+    const unwatch = node.watch((event) => events.push(event));
+
+    node.register("echo", { ping: () => "pong" });
+    unwatch();
+    node.register("late", { noop: () => 0 });
+    node.close();
+
+    assert.deepEqual(
+      events.map((event) => [event.type, event.instance.service]),
+      [
+        ["up", "math"],
+        ["up", "echo"],
+      ],
+    );
+  });
+
   test("close rejects pending calls", async (t) => {
     const node = makeNode(5000);
     const ghost = await attachGhost(node, "math");

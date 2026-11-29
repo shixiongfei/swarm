@@ -768,9 +768,14 @@ export class Node implements Provider {
     ) as ServiceProxy<M>;
   }
 
-  watch(service: string, handler: WatchHandler) {
+  watch(handler: WatchHandler): () => void;
+  watch(service: string, handler: WatchHandler): () => void;
+  watch(service: string | WatchHandler, handler?: WatchHandler) {
     this.checkOpen();
-    return this.watcher.watch(service, handler);
+
+    return typeof service === "function"
+      ? this.watcher.watch(service)
+      : this.watcher.watch(service, handler as WatchHandler);
   }
 
   subscribe(topic: string, handler: TopicHandler) {
