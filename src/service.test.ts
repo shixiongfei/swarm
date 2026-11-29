@@ -212,6 +212,41 @@ describe("Service", () => {
     assert.deepEqual(attached, [target.nodeId]);
   });
 
+  test("a throwing service event handler crashes the process", () => {
+    const script = `
+import { createNode } from "./node.ts";
+import { createService } from "./service.ts";
+
+const service = createService({
+  name: "math",
+  setup: () => ({ ping: () => 1 }),
+});
+
+service.events.on("attached", () => {
+  throw new Error("boom-service");
+});
+
+const node = createNode();
+
+await service.attach(node);
+
+setTimeout(() => console.log("survived"), 100);
+`;
+
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      {
+        cwd: new URL(".", import.meta.url),
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout.includes("survived"), false);
+  });
+
   test("reruns setup when the same node reattaches during setup", async (t) => {
     const node = new Node({ cluster: "service" });
     let calls = 0;

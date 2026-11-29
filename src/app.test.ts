@@ -126,6 +126,22 @@ describe("App", () => {
     assert.equal(await app.node.call("math", "ping"), "math");
   });
 
+  test("rejects an invalid drain at construction", async (t) => {
+    assert.throws(
+      () => createApp({ node: { cluster: "app" }, drain: -1 }),
+      { code: "INVALID_TIMEOUT" },
+    );
+
+    const app = createApp({ node: { cluster: "app" }, drain: 0 });
+
+    t.after(() => app.stop());
+
+    await app.start();
+    await app.stop();
+
+    assert.equal(app.node.isClosed, true);
+  });
+
   test("concurrent start waits for the same boot", async (t) => {
     const port = await freePort();
     let entered!: () => void;

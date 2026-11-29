@@ -10,6 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
+import { assertTimeout } from "./timeout.ts";
 import { Node } from "./node.ts";
 import type { NodeConfig, NodeEvents } from "./node.ts";
 import type { Service } from "./service.ts";
@@ -69,7 +70,11 @@ class AppImpl implements App {
   constructor(options: AppOptions) {
     this.listenEntries = options.listen === undefined ? [] : options.listen;
     this.services = options.services === undefined ? [] : [...options.services];
-    this.drain = options.drain;
+    this.drain = options.drain === 0 ? undefined : options.drain;
+
+    if (this.drain !== undefined) {
+      assertTimeout(this.drain);
+    }
 
     const names = new Set<string>();
 

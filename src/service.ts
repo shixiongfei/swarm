@@ -11,7 +11,7 @@
 
 import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
-import { reportError } from "./events.ts";
+import { reportError, rethrowAsync } from "./events.ts";
 import type { EventLite } from "eventlite.js";
 import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
@@ -44,7 +44,9 @@ export type Service<M extends Methods = Methods> = {
 
 class ServiceImpl<M extends Methods> implements Service<M> {
   readonly name: string;
-  readonly events = eventlite<ServiceEvents>({ isolate: true });
+  readonly events = eventlite<ServiceEvents>({
+    isolate: { onError: rethrowAsync },
+  });
 
   private readonly requires: string[];
   private readonly setup: ServiceOptions<M>["setup"];
