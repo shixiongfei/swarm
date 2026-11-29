@@ -68,6 +68,12 @@ describe("App", () => {
     assert.equal(await app.node.call("late", "add", [2, 3]), 5);
     assert.equal(services.length, 1);
 
+    for (let round = 0; round < 2; round += 1) {
+      late.detach();
+      assert.equal(await app.add(late), late);
+      assert.equal(await app.node.call("late", "add", [2, 3]), 5);
+    }
+
     await assert.rejects(app.add(flaky), { code: "SETUP_FAILED" });
     assert.equal(flaky.state, "idle");
     assert.equal(await app.node.call("late", "add", [2, 3]), 5);

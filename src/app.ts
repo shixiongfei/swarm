@@ -49,7 +49,7 @@ class AppImpl implements App {
 
   private readonly listenEntries: AppListen[];
   private readonly services: Service[];
-  private readonly subscriptions = new Map<Service, () => void>();
+  private readonly unsubscribes = new Map<Service, () => void>();
   private readonly drain: number | undefined;
   private readonly addressesValue: string[] = [];
   private started = false;
@@ -64,7 +64,7 @@ class AppImpl implements App {
     this.drain = options.drain;
 
     for (const service of this.services) {
-      this.watch(service);
+      this.subscribe(service);
     }
 
     if (options.onError !== undefined) {
@@ -148,13 +148,13 @@ class AppImpl implements App {
     }
 
     this.services.push(service);
-    this.watch(service);
+    this.subscribe(service);
 
     if (this.started) {
       try {
         await service.attach(this.node);
       } catch (err) {
-        this.drop(service);
+        this.unsubscribe(service);
 
         throw err;
       }
@@ -164,15 +164,9 @@ class AppImpl implements App {
   }
 
   remove(service: Service) {
-    const index = this.services.indexOf(service);
-
-    if (index < 0) {
-      return;
+    if (this.unsubscribe(service)) {
+      service.detach();
     }
-
-    this.services.splice(index, 1);
-    this.unwatch(service);
-    service.detach();
   }
 
   stop() {
@@ -186,15 +180,15 @@ class AppImpl implements App {
   private async shutdown() {
     this.stopped = true;
 
-    const services = [...this.services];
-
-    for (const service of services) {
+    for (const service of [...this.services]) {
       service.detach();
     }
 
-    for (const service of services) {
-      this.unwatch(service);
+    for (const unsubscribe of [...this.unsubscribes.values()]) {
+      unsubscribe();
     }
+
+    this.unsubscribes.clear();
 
     if (this.drain === undefined) {
       this.node.close();
@@ -204,28 +198,28 @@ class AppImpl implements App {
     await this.node.close({ drain: this.drain });
   }
 
-  private watch(service: Service) {
-    if (this.subscriptions.has(service)) {
+  private subscribe(service: Service) {
+    if (this.unsubscribes.has(service)) {
       return;
     }
 
-    this.subscriptions.set(
+    this.unsubscribes.set(
       service,
-      service.events.on("detached", () => this.drop(service)),
+      service.events.on("detached", () => this.unsubscribe(service)),
     );
   }
 
-  private drop(service: Service) {
+  private unsubscribe(service: Service) {
     const index = this.services.indexOf(service);
 
     if (index >= 0) {
       this.services.splice(index, 1);
     }
-  }
 
-  private unwatch(service: Service) {
-    this.subscriptions.get(service)?.();
-    this.subscriptions.delete(service);
+    this.unsubscribes.get(service)?.();
+    this.unsubscribes.delete(service);
+
+    return index >= 0;
   }
 }
 
