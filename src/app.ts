@@ -29,6 +29,8 @@ export type App = {
   readonly addresses: readonly string[];
   start(): Promise<App>;
   stop(): Promise<void>;
+  add(service: Service): Promise<Service>;
+  remove(service: Service): void;
 };
 
 function addressOf(url: string | URL, host: string, port: number) {
@@ -123,6 +125,41 @@ class AppImpl implements App {
     } finally {
       this.starting = undefined;
     }
+  }
+
+  async add(service: Service) {
+    if (this.stopped) {
+      throw new SwarmError("rejected", "APP_CLOSED", "app is stopped", false);
+    }
+
+    if (this.services.includes(service)) {
+      return service;
+    }
+
+    this.services.push(service);
+
+    if (this.started) {
+      try {
+        await service.attach(this.node);
+      } catch (err) {
+        this.services.splice(this.services.indexOf(service), 1);
+
+        throw err;
+      }
+    }
+
+    return service;
+  }
+
+  remove(service: Service) {
+    const index = this.services.indexOf(service);
+
+    if (index < 0) {
+      return;
+    }
+
+    this.services.splice(index, 1);
+    service.detach();
   }
 
   stop() {

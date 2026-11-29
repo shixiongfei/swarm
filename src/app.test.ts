@@ -20,7 +20,7 @@ import { freePort, waitFor } from "./testutil.ts";
 import type { SwarmError } from "./errors.ts";
 
 describe("App", () => {
-  test("start listens and makes services callable", async (t) => {
+  test("start listens and services can be added or removed later", async (t) => {
     const port = await freePort();
     const math = createService({
       name: "math",
@@ -28,6 +28,23 @@ describe("App", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
 
         return { add: (_ctx, a: number, b: number) => a + b };
+      },
+    });
+    const late = createService({
+      name: "late",
+      setup: () => ({ add: (_ctx, a: number, b: number) => a + b }),
+    });
+    let attempts = 0;
+    const flaky = createService({
+      name: "flaky",
+      setup: () => {
+        attempts += 1;
+
+        if (attempts === 1) {
+          throw new Error("db is down");
+        }
+
+        return { ping: () => "pong" };
       },
     });
 
@@ -43,6 +60,26 @@ describe("App", () => {
 
     assert.equal(math.state, "ready");
     assert.equal(await app.node.call("math", "add", [1, 2]), 3);
+
+    assert.equal(await app.add(late), late);
+    assert.equal(await app.node.call("late", "add", [2, 3]), 5);
+
+    await assert.rejects(app.add(flaky), { code: "SETUP_FAILED" });
+    assert.equal(flaky.state, "idle");
+
+    assert.equal(await app.add(flaky), flaky);
+    assert.equal(await app.node.call("flaky", "ping"), "pong");
+
+    app.remove(late);
+
+    assert.equal(late.state, "idle");
+    await assert.rejects(app.node.call("late", "add", [2, 3]), {
+      code: "NOT_FOUND",
+    });
+
+    await app.stop();
+
+    await assert.rejects(app.add(late), { code: "APP_CLOSED" });
   });
 
   test("start is idempotent", async (t) => {
@@ -61,6 +98,15 @@ describe("App", () => {
       listen: [`tcp://127.0.0.1:${port}`],
     });
     const peer = new Node({ cluster: "app" });
+    let setups = 0;
+    const late = createService({
+      name: "late",
+      setup: () => {
+        setups += 1;
+
+        return { ping: () => "pong" };
+      },
+    });
 
     t.after(() => {
       app.stop();
@@ -69,10 +115,15 @@ describe("App", () => {
 
     const first = app.start();
     const second = app.start();
+    const added = app.add(late);
 
     assert.equal(first, second);
     assert.equal(await first, app);
     assert.equal(await second, app);
+    assert.equal(await added, late);
+
+    assert.equal(setups, 1);
+    assert.equal(await app.node.call("late", "ping"), "pong");
 
     assert.equal(await peer.connect(`tcp://127.0.0.1:${port}`), peer);
   });
