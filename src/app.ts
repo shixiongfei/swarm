@@ -49,6 +49,7 @@ class AppImpl implements App {
 
   private readonly listenEntries: AppListen[];
   private readonly services: Service[];
+  private readonly subscriptions = new Map<Service, () => void>();
   private readonly drain: number | undefined;
   private readonly addressesValue: string[] = [];
   private started = false;
@@ -59,8 +60,12 @@ class AppImpl implements App {
   constructor(options: AppOptions) {
     this.node = new Node(options.node);
     this.listenEntries = options.listen === undefined ? [] : options.listen;
-    this.services = options.services === undefined ? [] : options.services;
+    this.services = options.services === undefined ? [] : [...options.services];
     this.drain = options.drain;
+
+    for (const service of this.services) {
+      this.watch(service);
+    }
 
     if (options.onError !== undefined) {
       this.node.events.on("error", options.onError);
@@ -107,7 +112,13 @@ class AppImpl implements App {
         this.addressesValue.push(addressOf(url, host, port));
       }
 
-      for (const service of this.services) {
+      for (;;) {
+        const service = this.services.find((item) => item.state === "idle");
+
+        if (service === undefined) {
+          break;
+        }
+
         await service.attach(this.node);
 
         if (this.stopped) {
@@ -137,12 +148,13 @@ class AppImpl implements App {
     }
 
     this.services.push(service);
+    this.watch(service);
 
     if (this.started) {
       try {
         await service.attach(this.node);
       } catch (err) {
-        this.services.splice(this.services.indexOf(service), 1);
+        this.drop(service);
 
         throw err;
       }
@@ -159,6 +171,7 @@ class AppImpl implements App {
     }
 
     this.services.splice(index, 1);
+    this.unwatch(service);
     service.detach();
   }
 
@@ -173,8 +186,14 @@ class AppImpl implements App {
   private async shutdown() {
     this.stopped = true;
 
-    for (const service of this.services) {
+    const services = [...this.services];
+
+    for (const service of services) {
       service.detach();
+    }
+
+    for (const service of services) {
+      this.unwatch(service);
     }
 
     if (this.drain === undefined) {
@@ -183,6 +202,30 @@ class AppImpl implements App {
     }
 
     await this.node.close({ drain: this.drain });
+  }
+
+  private watch(service: Service) {
+    if (this.subscriptions.has(service)) {
+      return;
+    }
+
+    this.subscriptions.set(
+      service,
+      service.events.on("detached", () => this.drop(service)),
+    );
+  }
+
+  private drop(service: Service) {
+    const index = this.services.indexOf(service);
+
+    if (index >= 0) {
+      this.services.splice(index, 1);
+    }
+  }
+
+  private unwatch(service: Service) {
+    this.subscriptions.get(service)?.();
+    this.subscriptions.delete(service);
   }
 }
 

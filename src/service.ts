@@ -9,13 +9,20 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
+import type { EventLite } from "eventlite.js";
 import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
 import type { WatchEvent } from "./registry.ts";
 
 export type ServiceState = "idle" | "waiting" | "ready";
+
+export type ServiceEvents = {
+  attached: (node: Node) => void;
+  detached: () => void;
+};
 
 export type SetupOptions = {
   node: Node;
@@ -30,12 +37,14 @@ export type ServiceOptions<M extends Methods> = {
 export type Service<M extends Methods = Methods> = {
   readonly name: string;
   readonly state: ServiceState;
+  readonly events: EventLite<ServiceEvents>;
   attach(node: Node): Promise<Service<M>>;
   detach(): void;
 };
 
 class ServiceImpl<M extends Methods> implements Service<M> {
   readonly name: string;
+  readonly events = eventlite<ServiceEvents>({ isolate: true });
 
   private readonly requires: string[];
   private readonly setup: ServiceOptions<M>["setup"];
@@ -89,6 +98,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
     this.unsubscribes.push(node.events.on("close", () => this.detach()));
 
+    const generation = this.generation;
     let failure;
 
     this.waiting = true;
@@ -101,6 +111,10 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
     if (failure !== undefined) {
       throw failure;
+    }
+
+    if (this.generation === generation) {
+      this.events.emit("attached", node);
     }
 
     return this;
@@ -136,6 +150,8 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     if (methods !== undefined && (!registered || !node.isClosed)) {
       this.dispose(node, methods);
     }
+
+    this.events.emit("detached");
   }
 
   private observe(dependency: string, event: WatchEvent) {

@@ -191,20 +191,25 @@ describe("Service", () => {
       target.close();
     });
 
-    db.attach(source);
+    const attached: string[] = [];
+
+    db.events.on("attached", (node) => attached.push(node.nodeId));
+
+    const first = db.attach(source);
 
     await waitFor(() => calls === 1);
 
     db.detach();
-    db.attach(target);
+    const second = db.attach(target);
     release();
 
-    await waitFor(() => db.state === "ready");
+    await Promise.all([first, second]);
 
     assert.equal(calls, 2);
     assert.equal(disposed, 1);
     assert.equal(registered(target, "db"), true);
     assert.equal(registered(source, "db"), false);
+    assert.deepEqual(attached, [target.nodeId]);
   });
 
   test("reruns setup when the same node reattaches during setup", async (t) => {
@@ -355,17 +360,25 @@ setTimeout(() => console.log("survived"), 500);
   test("detach unregisters and resets the state", async (t) => {
     const node = new Node({ cluster: "service" });
     const db = createService({ name: "db", setup: () => ({ get: () => 1 }) });
+    const seen: string[] = [];
 
     t.after(() => node.close());
 
-    db.attach(node);
+    db.events.on("attached", (attached) =>
+      seen.push(`${attached.nodeId}:${db.state}`),
+    );
+    db.events.on("detached", () => seen.push(`detached:${db.state}`));
 
-    await waitFor(() => db.state === "ready");
+    await db.attach(node);
+
+    assert.equal(db.state, "ready");
+    assert.deepEqual(seen, [`${node.nodeId}:ready`]);
 
     db.detach();
 
     assert.equal(db.state, "idle");
     assert.equal(registered(node, "db"), false);
+    assert.deepEqual(seen, [`${node.nodeId}:ready`, "detached:idle"]);
   });
 
   test("disposes the methods it created exactly once", async (t) => {

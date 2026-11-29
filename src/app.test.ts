@@ -18,6 +18,7 @@ import { createService } from "./service.ts";
 import { Node } from "./node.ts";
 import { freePort, waitFor } from "./testutil.ts";
 import type { SwarmError } from "./errors.ts";
+import type { Service } from "./service.ts";
 
 describe("App", () => {
   test("start listens and services can be added or removed later", async (t) => {
@@ -48,10 +49,12 @@ describe("App", () => {
       },
     });
 
+    const services = [math];
+
     const app = createApp({
       node: { cluster: "app" },
       listen: [`tcp://127.0.0.1:${port}`],
-      services: [math],
+      services,
     });
 
     t.after(() => app.stop());
@@ -63,9 +66,11 @@ describe("App", () => {
 
     assert.equal(await app.add(late), late);
     assert.equal(await app.node.call("late", "add", [2, 3]), 5);
+    assert.equal(services.length, 1);
 
     await assert.rejects(app.add(flaky), { code: "SETUP_FAILED" });
     assert.equal(flaky.state, "idle");
+    assert.equal(await app.node.call("late", "add", [2, 3]), 5);
 
     assert.equal(await app.add(flaky), flaky);
     assert.equal(await app.node.call("flaky", "ping"), "pong");
@@ -73,6 +78,7 @@ describe("App", () => {
     app.remove(late);
 
     assert.equal(late.state, "idle");
+    assert.equal(services.length, 1);
     await assert.rejects(app.node.call("late", "add", [2, 3]), {
       code: "NOT_FOUND",
     });
@@ -93,9 +99,23 @@ describe("App", () => {
 
   test("concurrent start waits for the same boot", async (t) => {
     const port = await freePort();
+    let entered!: () => void;
+    let release!: () => void;
+    const opened = new Promise<void>((resolve) => (entered = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gone = createService({
+      name: "gone",
+      setup: async () => {
+        entered();
+        await gate;
+
+        return { ping: () => "gone" };
+      },
+    });
     const app = createApp({
       node: { cluster: "app" },
       listen: [`tcp://127.0.0.1:${port}`],
+      services: [gone],
     });
     const peer = new Node({ cluster: "app" });
     let setups = 0;
@@ -109,23 +129,59 @@ describe("App", () => {
     });
 
     t.after(() => {
+      release();
       app.stop();
       peer.close();
     });
 
     const first = app.start();
     const second = app.start();
-    const added = app.add(late);
 
     assert.equal(first, second);
+
+    await opened;
+
+    app.remove(gone);
+
+    const added = app.add(late);
+    const readded = app.add(gone);
+
+    release();
+
     assert.equal(await first, app);
     assert.equal(await second, app);
     assert.equal(await added, late);
+    assert.equal(await readded, gone);
 
     assert.equal(setups, 1);
     assert.equal(await app.node.call("late", "ping"), "pong");
+    assert.equal(await app.node.call("gone", "ping"), "gone");
 
     assert.equal(await peer.connect(`tcp://127.0.0.1:${port}`), peer);
+  });
+
+  test("a service that detaches itself during setup is dropped", async (t) => {
+    let suicide!: Service;
+
+    suicide = createService({
+      name: "suicide",
+      setup: () => {
+        suicide.detach();
+
+        return { ping: () => "pong" };
+      },
+    });
+
+    const app = createApp({ node: { cluster: "app" }, services: [suicide] });
+
+    t.after(() => app.stop());
+
+    await app.start();
+
+    assert.equal(suicide.state, "idle");
+    await assert.rejects(app.node.call("suicide", "ping"), {
+      code: "NOT_FOUND",
+    });
   });
 
   test("a failing setup rejects start and closes the node", async (t) => {
@@ -228,26 +284,31 @@ describe("App", () => {
   });
 
   test("stop detaches services and closes the node", async (t) => {
-    const math = createService({
-      name: "math",
-      setup: () => ({
-        add: (_ctx, a: number, b: number) => a + b,
-      }),
-    });
+    const disposed: string[] = [];
+    const make = (name: string) =>
+      createService({
+        name,
+        setup: () => ({
+          get: () => 1,
+          [Symbol.dispose]: () => {
+            disposed.push(name);
+          },
+        }),
+      });
 
     const app = createApp({
       node: { cluster: "app" },
-      services: [math],
+      services: [make("math"), make("cache")],
     });
 
     t.after(() => app.stop());
 
     await app.start();
-    await waitFor(() => math.state === "ready");
+    await waitFor(() => app.node.snapshot().services.length === 2);
 
     await app.stop();
 
-    assert.equal(math.state, "idle");
+    assert.deepEqual(disposed, ["math", "cache"]);
     assert.equal(app.node.snapshot().services.length, 0);
   });
 
