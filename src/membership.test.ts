@@ -281,17 +281,36 @@ describe("Membership", () => {
     assert.deepEqual(down, [remote]);
   });
 
-  test("leave keeps the member out when gossip repeats it", (t) => {
-    const { membership, dials } = makeMembership();
+  test("leaving and bye suppress repeat gossip, a mismatch forget does not", (t) => {
+    for (const remove of ["leave", "bye", "mismatch"] as const) {
+      const { membership, dials } = makeMembership();
 
-    t.after(() => membership.close());
+      t.after(() => membership.close());
 
-    membership.attach(remote.id, remote.addr, remote.startup);
-    membership.leave(remote.id);
-    membership.learn([remote], true);
+      membership.attach(remote.id, remote.addr, remote.startup);
 
-    assert.deepEqual(membership.snapshot(), []);
-    assert.deepEqual(dials, []);
+      if (remove === "leave") {
+        membership.leave(remote.id);
+      } else if (remove === "bye") {
+        membership.forgetByLink(remote.id);
+      } else {
+        membership.forget(remote.id, remote.addr);
+      }
+
+      membership.learn([remote], true);
+
+      if (remove === "mismatch") {
+        assert.deepEqual(membership.snapshot(), [remote], remove);
+        assert.deepEqual(
+          dials.map((dial) => dial.addr),
+          [remote.addr],
+          remove,
+        );
+      } else {
+        assert.deepEqual(membership.snapshot(), [], remove);
+        assert.deepEqual(dials, [], remove);
+      }
+    }
   });
 
   test("leave keeps a bounded history of departed members", (t) => {
@@ -305,14 +324,15 @@ describe("Membership", () => {
       membership.leave(`gone-${i}`);
     }
 
-    membership.learn(
-      [remote, { id: "gone-1999", addr: "tcp://10.0.0.8:8", startup: 1 }],
-      true,
-    );
+    membership.leave(remote.id);
+
+    const evicted = { id: "gone-0", addr: "tcp://10.0.0.8:8", startup: 1 };
+
+    membership.learn([remote, evicted], true);
 
     assert.deepEqual(
       membership.snapshot().map((member) => member.id),
-      [remote.id],
+      [evicted.id],
     );
   });
 

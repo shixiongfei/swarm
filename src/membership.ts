@@ -218,6 +218,8 @@ export class Membership {
       return;
     }
 
+    this.tombstone(peer);
+
     const member = this.members.get(peer);
 
     if (member !== undefined) {
@@ -230,6 +232,16 @@ export class Membership {
       return;
     }
 
+    this.tombstone(id);
+
+    const member = this.members.get(id);
+
+    if (member !== undefined) {
+      this.forget(member.id, member.addr);
+    }
+  }
+
+  private tombstone(id: string) {
     this.departed.delete(id);
     this.departed.set(id, Date.now() + this.memberTtl);
 
@@ -239,12 +251,6 @@ export class Membership {
       if (oldest !== undefined) {
         this.departed.delete(oldest);
       }
-    }
-
-    const member = this.members.get(id);
-
-    if (member !== undefined) {
-      this.forget(member.id, member.addr);
     }
   }
 
