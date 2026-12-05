@@ -12,12 +12,13 @@
 import { randomId } from "./random.ts";
 import { withTimeout } from "./timeout.ts";
 import { SwarmError } from "./errors.ts";
+import type { ErrorCode } from "./errors.ts";
 
 type Entry = {
   resolve(value: unknown): void;
   reject(error: SwarmError): void;
   detach?: () => void;
-  abandon?: () => void;
+  abandon?: (code?: ErrorCode) => void;
 };
 
 export class PendingCalls {
@@ -28,7 +29,7 @@ export class PendingCalls {
   }
 
   call(
-    send: (id: string) => void | (() => void),
+    send: (id: string) => void | ((code?: ErrorCode) => void),
     timeout: number,
     timeoutError: () => SwarmError,
     sendError: (cause: unknown) => SwarmError,
@@ -77,7 +78,7 @@ export class PendingCalls {
     });
 
     return withTimeout(reply, timeout, timeoutError, () => {
-      this.take(id)?.abandon?.();
+      this.take(id)?.abandon?.("TIMEOUT");
     });
   }
 

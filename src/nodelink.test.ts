@@ -1444,6 +1444,7 @@ describe("NodeLink", () => {
     assert.ok(cancel !== undefined && cancel.t === "cancel");
     assert.equal(cancel.id, sent.id);
     assert.equal(cancel.to, "peer-node");
+    assert.equal(cancel.code, undefined);
   });
 
   test("sends a cancel frame when the call times out", async (t) => {
@@ -1461,8 +1462,8 @@ describe("NodeLink", () => {
     );
 
     assert.equal(
-      link.sent.some((message) => message.t === "cancel"),
-      true,
+      link.sent.find((message) => message.t === "cancel")?.code,
+      "TIMEOUT",
     );
   });
 
@@ -1606,6 +1607,28 @@ describe("NodeLink", () => {
       link.sent.some((message) => message.t === "reply" || message.t === "error"),
       false,
     );
+
+    link.events.emit("envelope", {
+      t: "call",
+      id: "c2",
+      from: "peer-node",
+      to: "stub-node",
+      service: "slow",
+      method: "wait",
+      args: [],
+    });
+
+    await Promise.resolve();
+
+    link.events.emit("envelope", {
+      t: "cancel",
+      id: "c2",
+      from: "peer-node",
+      to: "stub-node",
+      code: "TIMEOUT",
+    });
+
+    assert.equal((seen?.signal.reason as SwarmError).code, "TIMEOUT");
   });
 
   test("ignores a cancel that names another node", async (t) => {

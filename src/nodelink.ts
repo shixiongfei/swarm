@@ -269,7 +269,13 @@ export class NodeLink implements Observable {
           if (controller !== undefined) {
             this.inbound.delete(message.id);
             controller.abort(
-              new SwarmError("cancelled", "CANCELLED", "call was cancelled"),
+              message.code === "TIMEOUT"
+                ? new SwarmError("timeout", "TIMEOUT", "call timed out")
+                : new SwarmError(
+                    "cancelled",
+                    "CANCELLED",
+                    "call was cancelled",
+                  ),
             );
           }
         }
@@ -566,7 +572,7 @@ export class NodeLink implements Observable {
           this.link.call(id, to, service, method, args, timeout, ttl, target),
         );
 
-        return () => this.sendCancel(id, to);
+        return (code?: ErrorCode) => this.sendCancel(id, to, code);
       },
       timeout,
       () =>
@@ -922,9 +928,9 @@ export class NodeLink implements Observable {
     }
   }
 
-  private sendCancel(id: string, to: string) {
+  private sendCancel(id: string, to: string, code?: ErrorCode) {
     try {
-      this.transmit(() => this.link.cancel(id, to));
+      this.transmit(() => this.link.cancel(id, to, code));
     } catch {
       // The peer detects the abandoned call by its own timeout.
     }

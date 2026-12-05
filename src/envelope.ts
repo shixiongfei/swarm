@@ -71,6 +71,7 @@ export const fieldIds: Record<string, number> = {
   timeout: 3,
   ttl: 4,
   passive: 5,
+  code: 6,
 };
 
 export const nameOfId = new Map<number, string>();
@@ -173,6 +174,7 @@ const cancel = shape(7, "cancel", {
   id: String,
   from: String,
   to: String,
+  code: optional(String),
 });
 
 const reply = shape(8, "reply", {

@@ -117,8 +117,19 @@ export abstract class Link {
     this.send(frame(message));
   }
 
-  cancel(id: string, to: string) {
-    this.send(frame({ t: "cancel", id, from: this.nodeId, to }));
+  cancel(id: string, to: string, code?: string) {
+    const message: Extract<Envelope, { t: "cancel" }> = {
+      t: "cancel",
+      id,
+      from: this.nodeId,
+      to,
+    };
+
+    if (code !== undefined) {
+      message.code = code;
+    }
+
+    this.send(frame(message));
   }
 
   reply(id: string, to: string, value: unknown) {

@@ -116,6 +116,10 @@ describe("codec", () => {
         [6, "i", "f", "to", "s", "m", [7], [2, "tg", 3, 8, 4, 9]],
       ],
       [{ t: "cancel", id: "i", from: "f", to: "to" }, [7, "i", "f", "to"]],
+      [
+        { t: "cancel", id: "i", from: "f", to: "to", code: "TIMEOUT" },
+        [7, "i", "f", "to", [6, "TIMEOUT"]],
+      ],
       [{ t: "reply", id: "i", from: "f", to: "to", value: { v: 1 } }, [8, "i", "f", "to", { v: 1 }]],
       [
         {
