@@ -397,15 +397,38 @@ describe("App", () => {
       services: [make("math"), make("cache")],
     });
 
+    let unfollowed = 0;
+    const definition = {
+      name: "view",
+      follow: async () => ({
+        local: {
+          state: 1,
+          ready: Promise.resolve(),
+          onChange: () => () => {},
+          unfollow: () => {
+            unfollowed++;
+          },
+        },
+      }),
+    };
+
     t.after(() => app.stop());
 
     await app.start();
     await waitFor(() => app.node.snapshot().services.length === 2);
 
+    const view = await app.follow(
+      definition as unknown as Parameters<typeof app.follow>[0],
+    );
+
+    assert.equal(view.local.state, 1);
+    assert.equal(unfollowed, 0);
+
     await app.stop();
 
     assert.deepEqual(disposed, ["math", "cache"]);
     assert.equal(app.node.snapshot().services.length, 0);
+    assert.equal(unfollowed, 1);
   });
 
   test("stop is idempotent and terminal", async (t) => {

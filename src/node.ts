@@ -56,14 +56,6 @@ import type {
   WatchHandler,
 } from "./registry.ts";
 
-type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
-
-export type ServiceProxy<M extends Methods<M> = Methods> = {
-  [K in Exclude<keyof M, typeof Symbol.dispose>]: (
-    ...args: Tail<Parameters<M[K]>>
-  ) => Promise<Awaited<ReturnType<M[K]>>>;
-};
-
 export type ServiceResult =
   | { nodeId: string; ok: true; value: unknown }
   | { nodeId: string; ok: false; error: unknown };
@@ -778,26 +770,6 @@ export class Node implements Provider {
     );
 
     return this.track(result);
-  }
-
-  get<M extends Methods<M> = Methods>(
-    service: string,
-    options?: CallOptions,
-  ) {
-    this.checkOpen();
-
-    return new Proxy(
-      {},
-      {
-        get: (_target, property) => {
-          if (property === "then" || typeof property !== "string") {
-            return undefined;
-          }
-          return (...args: unknown[]) =>
-            this.call(service, property, args, options);
-        },
-      },
-    ) as ServiceProxy<M>;
   }
 
   watch(handler: WatchHandler): () => void;

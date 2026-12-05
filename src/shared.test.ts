@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { defineService, sharedTopic } from "./shared.ts";
+import type { CallResult } from "./router.ts";
 import { freePort, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
@@ -66,7 +67,7 @@ describe("defineService", () => {
     assert.equal(view.local.state, undefined);
 
     await counter.serve().attach(a);
-    await waitFor(() => view.local.state !== undefined);
+    await view.local.ready;
 
     assert.equal(view.local.state, 0);
 
@@ -144,6 +145,87 @@ describe("defineService", () => {
 
     assert.equal(lazyView.local.state, 3);
     assert.equal(await lazyView.value(), 7);
+  });
+
+  test("calls every instance and types each result", async (t) => {
+    const { a, b } = await pair("shared-all");
+    const counter = counterService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve().attach(a);
+    await counter.serve().attach(b);
+    await waitFor(
+      () =>
+        a.snapshot().services.filter((instance) => instance.service === "counter")
+          .length === 2,
+    );
+
+    const results: CallResult<number>[] = await counter.all(a).value();
+    const values: number[] = results.flatMap((result) =>
+      result.ok ? [result.value] : [],
+    );
+
+    assert.equal(results.length, 2);
+    assert.deepEqual(values, [0, 0]);
+
+    await counter.all(a).add(4);
+
+    assert.deepEqual(
+      (await counter.all(a).value()).flatMap((result) =>
+        result.ok ? [result.value] : [],
+      ),
+      [4, 4],
+    );
+  });
+
+  test("targets one instance by node id", async (t) => {
+    const { a, b } = await pair("shared-to");
+    const counter = counterService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve().attach(a);
+    await counter.serve().attach(b);
+    await waitFor(
+      () =>
+        a.snapshot().services.filter((instance) => instance.service === "counter")
+          .length === 2,
+    );
+
+    await counter.to(a, b.nodeId).add(5);
+
+    assert.equal(await counter.to(a, b.nodeId).value(), 5);
+    assert.equal(await counter.to(a, a.nodeId).value(), 0);
+
+    await assert.rejects(
+      counter.to(a, "missing").value(),
+      (error: SwarmError) => error.code === "NOT_FOUND",
+    );
+  });
+
+  test("ready settles when the node closes before a snapshot arrives", async (t) => {
+    const node = new Node({ cluster: "ready-close" });
+    node.events.on("error", () => {});
+    t.after(() => node.close());
+
+    const view = await counterService().follow(node);
+
+    node.close();
+
+    assert.equal(
+      await Promise.race([
+        view.local.ready.then(() => "settled"),
+        new Promise((resolve) => setTimeout(() => resolve("pending"), 200)),
+      ]),
+      "settled",
+    );
   });
 
   test("shares one feed between followers and releases it with the last view", async (t) => {
@@ -252,7 +334,11 @@ describe("defineService", () => {
     const controller = new AbortController();
     controller.abort();
 
-    assert.equal(await plain.remote(node).ping(), "pong");
+    const proxy = plain.remote(node);
+    assert.equal(await proxy, proxy);
+    assert.equal(Reflect.get(proxy, Symbol.toStringTag), undefined);
+    assert.equal(await proxy.ping(), "pong");
+
     await assert.rejects(
       plain.remote(node, { signal: controller.signal }).ping(),
       (error: SwarmError) =>

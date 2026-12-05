@@ -15,6 +15,7 @@ import { hasOwn } from "./object.ts";
 import { createService } from "./service.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { CallOptions, Node } from "./node.ts";
+import type { CallResult } from "./router.ts";
 import type { Service } from "./service.ts";
 
 export type StateApi<T> = {
@@ -25,6 +26,7 @@ export type StateApi<T> = {
 
 export type LocalState<T> = {
   readonly state: T | undefined;
+  readonly ready: Promise<void>;
   onChange(handler: (next: T) => void): () => void;
   unfollow(): void;
 };
@@ -35,6 +37,15 @@ export type RemoteActions<M extends Methods> = {
     ...args: infer A
   ) => infer R
     ? (...args: A) => Promise<Awaited<R>>
+    : never;
+};
+
+export type RemoteAll<M extends Methods> = {
+  [K in Exclude<keyof M, typeof Symbol.dispose>]: M[K] extends (
+    ctx: CallContext,
+    ...args: infer A
+  ) => infer R
+    ? (...args: A) => Promise<CallResult<Awaited<R>>[]>
     : never;
 };
 
@@ -51,6 +62,8 @@ export type ServiceDefinition<T, M extends Methods> = {
   serve(): Service<M>;
   follow(node: Node, options?: FollowOptions): Promise<ServiceView<T, M>>;
   remote(node: Node, options?: CallOptions): RemoteActions<M>;
+  to(node: Node, nodeId: string, options?: CallOptions): RemoteActions<M>;
+  all(node: Node, options?: CallOptions): RemoteAll<M>;
 };
 
 export type StatefulOptions<T, M extends Methods> = {
@@ -81,8 +94,10 @@ type Feed<T> = {
   version: number;
   value: T | undefined;
   hasValue: boolean;
+  ready: Promise<void>;
   views: Set<View<T>>;
   pulling?: Promise<void>;
+  resolveReady(): void;
   start(): void;
   apply(input: unknown): void;
   pull(): Promise<void>;
@@ -92,6 +107,22 @@ type Feed<T> = {
 const reserved = ["local", "$snapshot"] as const;
 
 export const sharedTopic = (name: string) => `$swarm:${name}`;
+
+function actionProxy<T>(
+  invoke: (method: string, args: unknown[]) => unknown,
+): T {
+  return new Proxy(
+    {},
+    {
+      get: (_target, property) => {
+        if (property === "then" || typeof property !== "string") {
+          return undefined;
+        }
+        return (...args: unknown[]) => invoke(property, args);
+      },
+    },
+  ) as T;
+}
 
 function isSnapshot(value: unknown): value is Snapshot<unknown> {
   return (
@@ -103,22 +134,33 @@ function isSnapshot(value: unknown): value is Snapshot<unknown> {
 }
 
 function createFeed<T>(node: Node, name: string, topic: string): Feed<T> {
-  let unsubscribe: (() => void) | undefined;
-  let unwatch: (() => void) | undefined;
+  let resolveReady!: () => void;
+
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+
+  const unsubscribes: Array<() => void> = [];
 
   const feed: Feed<T> = {
     version: Number.NEGATIVE_INFINITY,
     value: undefined,
     hasValue: false,
+    ready,
     views: new Set(),
 
+    resolveReady,
+
     start() {
-      unsubscribe = node.subscribe(topic, feed.apply);
-      unwatch = node.watch(name, (event) => {
-        if (event.type === "up") {
-          void feed.pull();
-        }
-      });
+      unsubscribes.push(
+        node.subscribe(topic, feed.apply),
+        node.watch(name, (event) => {
+          if (event.type === "up") {
+            void feed.pull();
+          }
+        }),
+        node.events.on("close", feed.dispose),
+      );
     },
 
     apply(input) {
@@ -131,6 +173,7 @@ function createFeed<T>(node: Node, name: string, topic: string): Feed<T> {
       feed.version = input.version;
       feed.value = value;
       feed.hasValue = true;
+      feed.resolveReady();
 
       for (const view of feed.views) {
         view.value = value;
@@ -172,8 +215,13 @@ function createFeed<T>(node: Node, name: string, topic: string): Feed<T> {
     },
 
     dispose() {
-      unsubscribe?.();
-      unwatch?.();
+      feed.resolveReady();
+
+      for (const unsubscribe of unsubscribes) {
+        unsubscribe();
+      }
+
+      unsubscribes.length = 0;
       feed.views.clear();
     },
   };
@@ -298,6 +346,7 @@ export function defineService<T, M extends Methods>(
         get state() {
           return view.value;
         },
+        ready: feed.ready,
         onChange(handler) {
           view.handlers.add(handler);
 
@@ -328,7 +377,9 @@ export function defineService<T, M extends Methods>(
         },
       };
 
-      const remote = node.get<M>(name) as unknown as RemoteActions<M>;
+      const remote = actionProxy<RemoteActions<M>>((method, args) =>
+        node.call(name, method, args),
+      );
 
       return new Proxy(remote, {
         get: (target, property, receiver) =>
@@ -339,7 +390,21 @@ export function defineService<T, M extends Methods>(
     },
 
     remote(node: Node, options?: CallOptions) {
-      return node.get<M>(name, options) as unknown as RemoteActions<M>;
+      return actionProxy<RemoteActions<M>>((method, args) =>
+        node.call(name, method, args, options),
+      );
+    },
+
+    to(node: Node, nodeId: string, options?: CallOptions) {
+      return actionProxy<RemoteActions<M>>((method, args) =>
+        node.callTo(nodeId, name, method, args, options),
+      );
+    },
+
+    all(node: Node, options?: CallOptions) {
+      return actionProxy<RemoteAll<M>>((method, args) =>
+        node.callAll(name, method, args, options),
+      );
     },
   };
 }

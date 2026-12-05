@@ -103,7 +103,7 @@ export class NodeLink implements Observable {
   private readonly maxInflight: number | undefined;
   private readonly maxInbound: number | undefined;
   private readonly maxInboundTimeout: number;
-  private readonly disposes: Array<() => void>;
+  private readonly unsubscribes: Array<() => void>;
   private peer?: string;
   peerStartup?: number;
   peerCluster?: string;
@@ -392,7 +392,7 @@ export class NodeLink implements Observable {
         ? config.maxInboundTimeout
         : defaultMaxInboundTimeout;
 
-    this.disposes = [
+    this.unsubscribes = [
       link.events.on("envelope", this.onEnvelope),
       link.events.on("drop", (error) => this.events.emit("drop", error)),
       link.events.on("close", () => {
@@ -966,8 +966,8 @@ export class NodeLink implements Observable {
 
     this.inbound.clear();
 
-    for (const dispose of this.disposes) {
-      dispose();
+    for (const unsubscribe of this.unsubscribes) {
+      unsubscribe();
     }
 
     this.events.emit("close");

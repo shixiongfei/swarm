@@ -19,6 +19,10 @@ import type { CallOptions } from "./node.ts";
 
 export const maxHopsLimit = 64;
 
+export type CallResult<T> =
+  | { nodeId: string; ok: true; value: T }
+  | { nodeId: string; ok: false; error: unknown };
+
 export type RouterOptions = {
   nodeId: string;
   local: NodeLocal;
@@ -175,7 +179,7 @@ export class Router {
     method: string,
     args: unknown[] = [],
     options: CallOptions = {},
-  ) {
+  ): Promise<CallResult<unknown>[]> {
     if (options.signal !== undefined && options.signal.aborted) {
       return Promise.reject(
         new SwarmError("cancelled", "CANCELLED", "call was cancelled"),

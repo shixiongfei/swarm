@@ -28,7 +28,6 @@ import { freePort, freeUdpPort, waitFor, within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import { maxEnvelopeSize } from "./codec.ts";
 import type { Frame } from "./frame.ts";
-import type { CallContext } from "./local.ts";
 import type { LinkTransport } from "./link.ts";
 import type { NodeLinkDown } from "./node.ts";
 import type { MetaData, WatchEvent } from "./registry.ts";
@@ -1664,26 +1663,6 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(await node.call("math", "add"), 10);
   });
 
-  test("get returns a proxy that calls the service with options", async () => {
-    type MathApi = { add(ctx: CallContext, a: number, b: number): number };
-
-    const node = makeNode();
-    node.register("math", { add: (_ctx, a: number, b: number) => a + b });
-    const math = node.get<MathApi>("math");
-
-    assert.equal(await math.add(2, 3), 5);
-    assert.equal(await math, math);
-    assert.equal(Reflect.get(math, Symbol.toStringTag), undefined);
-
-    const controller = new AbortController();
-    controller.abort();
-
-    await assert.rejects(
-      node.get<MathApi>("math", { signal: controller.signal }).add(2, 3),
-      (err: SwarmError) => err.code === "CANCELLED",
-    );
-  });
-
   test("close is idempotent", () => {
     const node = makeNode();
     node.register("math", { add: () => 0 });
@@ -2003,10 +1982,6 @@ setTimeout(() => console.log("survived"), 500);
     );
     assert.throws(
       () => node.publish("news", 1),
-      (err: SwarmError) => err.kind === "rejected",
-    );
-    assert.throws(
-      () => node.get("math"),
       (err: SwarmError) => err.kind === "rejected",
     );
     assert.throws(
