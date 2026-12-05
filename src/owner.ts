@@ -36,6 +36,7 @@ export function createOwnerService<T, M extends Methods>(
     Record<string, (ctx: CallContext, ...args: unknown[]) => unknown>
   >,
   requires: string[] = [],
+  resetState = false,
 ): Service<M> {
   const topic = sharedTopic(name);
   const candidate = `${topic}:candidate`;
@@ -68,12 +69,15 @@ export function createOwnerService<T, M extends Methods>(
       let dirty = false;
       let scheduled = false;
 
-      if (cached !== undefined) {
+      if (cached !== undefined && !resetState) {
         current = cached.value;
         version = cached.version;
       } else {
         current = await initial();
-        version = Date.now();
+        version =
+          cached === undefined
+            ? Date.now()
+            : Math.max(Date.now(), cached.version + 1);
       }
 
       const flush = () => {

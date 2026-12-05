@@ -10,7 +10,7 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { SwarmError } from "./errors.ts";
+import { isRetriable, SwarmError } from "./errors.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
 import { Registry } from "./registry.ts";
@@ -43,10 +43,6 @@ type NodeLinkEvents = {
 const defaultHandshakeTimeout = 15000;
 const defaultMaxInboundTimeout = 60000;
 const maxSendFailures = 3;
-
-function isTransportFailure(error: unknown) {
-  return error instanceof SwarmError && error.retriable;
-}
 
 function isDataFailure(error: unknown) {
   if (!(error instanceof Error)) {
@@ -840,7 +836,7 @@ export class NodeLink implements Observable {
       update();
       this.failures = 0;
     } catch (err) {
-      if (isTransportFailure(err) && !isCongestion(err)) {
+      if (isRetriable(err) && !isCongestion(err)) {
         this.failures += 1;
 
         if (this.failures >= maxSendFailures) {
@@ -895,7 +891,7 @@ export class NodeLink implements Observable {
     try {
       this.transmit(() => this.link.reply(id, to, value));
     } catch (err) {
-      if (isTransportFailure(err)) {
+      if (isRetriable(err)) {
         return;
       }
 

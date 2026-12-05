@@ -71,3 +71,7 @@ export class SwarmError extends Error {
     this.retriable = retriable;
   }
 }
+
+export function isRetriable(error: unknown) {
+  return error instanceof SwarmError && error.retriable;
+}

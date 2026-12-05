@@ -61,6 +61,7 @@ export type StatefulOptions<T, M extends Methods> = {
   name: string;
   requires?: string[];
   hook?: ActionHook;
+  resetState?: boolean;
   state: () => T | Promise<T>;
   actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
 };
@@ -69,6 +70,7 @@ export type StatelessOptions<M extends Methods> = {
   name: string;
   requires?: string[];
   hook?: ActionHook;
+  resetState?: undefined;
   state?: undefined;
   actions: (ctx: { node: Node }) => M | Promise<M>;
 };
@@ -105,6 +107,7 @@ export function defineService<T, M extends Methods>(
   const initial = options.state;
   const requires = options.requires;
   const hook = options.hook;
+  const resetState = options.resetState;
   const feeds = new WeakMap<Node, Feed<T>>();
   const build = options.actions as
     | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
@@ -155,7 +158,13 @@ export function defineService<T, M extends Methods>(
         });
       }
 
-      return createOwnerService<T, M>(name, initial, buildMethods, requires);
+      return createOwnerService<T, M>(
+        name,
+        initial,
+        buildMethods,
+        requires,
+        resetState,
+      );
     },
 
     async follow(node: Node, followOptions: FollowOptions = {}) {

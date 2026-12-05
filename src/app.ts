@@ -23,6 +23,7 @@ type AppListen = string | URL | { url: string | URL; advertise?: string | URL };
 export type AppOptions = {
   node: NodeConfig;
   listen?: AppListen[];
+  connect?: Array<string | URL>;
   services?: Service[];
   drain?: number;
   onError?: NodeEvents["error"];
@@ -74,6 +75,7 @@ class AppImpl implements App {
   readonly node: Node;
 
   private readonly listenEntries: AppListen[];
+  private readonly connectEntries: Array<string | URL>;
   private readonly services: Service[];
   private readonly unsubscribes = new Map<object, () => void>();
   private readonly drain: number | undefined;
@@ -85,6 +87,7 @@ class AppImpl implements App {
 
   constructor(options: AppOptions) {
     this.listenEntries = options.listen === undefined ? [] : options.listen;
+    this.connectEntries = options.connect === undefined ? [] : options.connect;
     this.services = options.services === undefined ? [] : [...options.services];
     this.drain = options.drain === 0 ? undefined : options.drain;
 
@@ -155,6 +158,10 @@ class AppImpl implements App {
         );
 
         this.addressesValue.push(addressOf(url, host, port));
+      }
+
+      for (const url of this.connectEntries) {
+        await this.node.connect(url);
       }
 
       for (;;) {

@@ -19,9 +19,10 @@ import { freePort, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
 
-function counterService() {
+function counterService(resetState?: boolean) {
   return defineService({
     name: "counter",
+    resetState,
     state: () => 0,
     actions: ({ state }) => ({
       add: (_ctx: CallContext, delta: number) => state.update((n) => n + delta),
@@ -223,14 +224,60 @@ describe("defineService", () => {
   });
 
   test("elects one writer and hands over state when it closes", async (t) => {
-    const { a, b } = await pair("shared-owner");
+    const scenarios = [
+      { cluster: "shared-owner", resetState: undefined, expected: 5 },
+      { cluster: "shared-owner-reset", resetState: true, expected: 0 },
+    ];
+
+    for (const scenario of scenarios) {
+      const { a, b } = await pair(scenario.cluster);
+
+      t.after(() => {
+        a.close();
+        b.close();
+      });
+
+      const counter = counterService(scenario.resetState);
+
+      await counter.serve().attach(a);
+      await counter.serve().attach(b);
+
+      await waitFor(() => a.has("counter") !== b.has("counter"));
+
+      const owner = a.has("counter") ? a : b;
+      const standby = owner === a ? b : a;
+      const view = await counter.follow(standby);
+
+      await view.local.ready;
+
+      assert.equal(view.local.state, 0);
+
+      await counter.to(standby, owner.nodeId).add(5);
+      await waitFor(() => view.local.state === 5);
+
+      owner.close();
+      await waitFor(() => standby.has("counter"), 3000);
+
+      assert.equal(await counter.remote(standby).value(), scenario.expected);
+
+      await counter.remote(standby).add(1);
+
+      assert.equal(
+        await counter.remote(standby).value(),
+        scenario.expected + 1,
+      );
+    }
+  });
+
+  test("resets above a snapshot whose version is ahead of the clock", async (t) => {
+    const { a, b } = await pair("shared-reset-version");
+    const counter = counterService(true);
+    const topic = sharedTopic("counter");
 
     t.after(() => {
       a.close();
       b.close();
     });
-
-    const counter = counterService();
 
     await counter.serve().attach(a);
     await counter.serve().attach(b);
@@ -243,19 +290,15 @@ describe("defineService", () => {
 
     await view.local.ready;
 
-    assert.equal(view.local.state, 0);
-
-    await counter.to(standby, owner.nodeId).add(5);
+    owner.publish(topic, { version: Date.now() + 60_000, value: 5 });
     await waitFor(() => view.local.state === 5);
 
     owner.close();
     await waitFor(() => standby.has("counter"), 3000);
 
-    assert.equal(await counter.remote(standby).value(), 5);
+    assert.equal(await counter.remote(standby).value(), 0);
 
-    await counter.remote(standby).add(1);
-
-    assert.equal(await counter.remote(standby).value(), 6);
+    await waitFor(() => view.local.state === 0);
   });
 
   test("steps down when a better instance appears", async (t) => {
