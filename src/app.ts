@@ -60,6 +60,10 @@ function attached(service: Service) {
   );
 }
 
+function closed() {
+  return new SwarmError("rejected", "APP_CLOSED", "app is stopped", false);
+}
+
 function addressOf(url: string | URL, host: string, port: number) {
   const parsed = new URL(String(url));
 
@@ -130,9 +134,7 @@ class AppImpl implements App {
 
   start(): Promise<App> {
     if (this.stopped) {
-      return Promise.reject(
-        new SwarmError("rejected", "APP_CLOSED", "app is stopped", false),
-      );
+      return Promise.reject(closed());
     }
 
     if (this.started) {
@@ -174,7 +176,7 @@ class AppImpl implements App {
         await service.attach(this.node);
 
         if (this.stopped) {
-          throw new SwarmError("rejected", "CLOSED", "node is closed", false);
+          throw closed();
         }
       }
 
@@ -188,9 +190,12 @@ class AppImpl implements App {
 
       return this;
     } catch (err) {
+      const aborted = this.stopped;
+
       this.stopped = true;
       this.node.close();
-      throw err;
+
+      throw aborted ? closed() : err;
     } finally {
       this.starting = undefined;
     }
@@ -198,7 +203,7 @@ class AppImpl implements App {
 
   async add(service: Service) {
     if (this.stopped) {
-      throw new SwarmError("rejected", "APP_CLOSED", "app is stopped", false);
+      throw closed();
     }
 
     if (this.services.includes(service)) {
@@ -217,12 +222,23 @@ class AppImpl implements App {
     this.subscribe(service);
 
     if (this.started) {
+      let failure;
+
       try {
         await service.attach(this.node);
       } catch (err) {
+        failure = err;
+      }
+
+      if (this.stopped) {
+        failure = closed();
+      }
+
+      if (failure !== undefined) {
+        service.detach();
         this.unsubscribe(service);
 
-        throw err;
+        throw failure;
       }
     }
 
@@ -244,10 +260,16 @@ class AppImpl implements App {
     options?: FollowOptions,
   ) {
     if (this.stopped) {
-      throw new SwarmError("rejected", "APP_CLOSED", "app is stopped", false);
+      throw closed();
     }
 
     const view = await definition.follow(this.node, options);
+
+    if (this.stopped) {
+      view.local.unfollow();
+
+      throw closed();
+    }
 
     this.unsubscribes.set(view, view.local.unfollow);
 

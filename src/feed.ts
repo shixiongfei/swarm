@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
 import { hasOwn } from "./object.ts";
 import type { Node } from "./node.ts";
@@ -127,7 +128,9 @@ export function createFeed<T>(
           const error =
             failure instanceof Error ? failure : new Error(String(failure));
 
-          reportError(node.events, error);
+          if (!isRetriable(error)) {
+            reportError(node.events, error);
+          }
 
           for (const view of feed.views) {
             view.onError?.(error);

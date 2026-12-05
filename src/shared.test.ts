@@ -72,10 +72,9 @@ describe("defineService", () => {
       onError: (error) => hooks.push(error),
     });
 
-    assert.equal(errors.length, 1);
+    assert.equal(errors.length, 0);
     assert.equal(hooks.length, 1);
-    assert.equal(hooks[0], errors[0]);
-    assert.ok(hooks[0] instanceof Error);
+    assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
     assert.equal(view.local.state, undefined);
 
     await counter.serve().attach(a);
@@ -99,6 +98,26 @@ describe("defineService", () => {
 
     await view.add(1);
     assert.equal(view.local.state, 3);
+
+    a.register("broken", {
+      $snapshot: () => {
+        throw new SwarmError("failed", "FAILED", "boom", false);
+      },
+    });
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "broken"),
+    );
+
+    const broken = defineService({ name: "broken", state: () => 0 });
+    const failed = await broken.follow(b, {
+      onError: (error) => hooks.push(error),
+    });
+
+    assert.equal(errors.length, 1);
+    assert.equal(hooks.length, 2);
+    assert.equal((hooks[1] as SwarmError).code, "FAILED");
+    assert.equal(failed.local.state, undefined);
   });
 
   test("serves state and actions initialized asynchronously", async (t) => {

@@ -573,40 +573,123 @@ describe("App", () => {
     });
   });
 
-  test("stop during start rejects the start and leaves services idle", async (t) => {
-    let release!: () => void;
-    let entered!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const opened = new Promise<void>((resolve) => (entered = resolve));
-    const math = createService({
-      name: "math",
-      setup: async () => {
-        entered();
-        await gate;
+  test("stop wins over an in-flight start, add or follow", async (t) => {
+    const gated = (name: string) => {
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const opened = new Promise<void>((resolve) => (entered = resolve));
+      const service = createService({
+        name,
+        setup: async () => {
+          entered();
+          await gate;
 
-        return { add: (_ctx, a: number, b: number) => a + b };
-      },
-    });
+          return { ping: () => name };
+        },
+      });
 
-    const app = createApp({
-      node: { cluster: "app" },
-      listen: ["tcp://127.0.0.1:0"],
-      services: [math],
-    });
+      return { service, opened, release };
+    };
+    const isClosed = (err: SwarmError) => err.code === "APP_CLOSED";
 
-    t.after(() => app.stop());
+    {
+      const { service, opened, release } = gated("math");
+      const app = createApp({
+        node: { cluster: "app" },
+        listen: ["tcp://127.0.0.1:0"],
+        services: [service],
+      });
 
-    const starting = app.start();
+      t.after(() => app.stop());
 
-    await opened;
-    await app.stop();
-    release();
+      const starting = app.start();
 
-    await assert.rejects(starting, (err: SwarmError) => {
-      return err.kind === "rejected" && err.message === "node is closed";
-    });
+      await opened;
+      await app.stop();
+      release();
 
-    assert.equal(math.state, "idle");
-    assert.equal(app.node.isClosed, true);
+      await assert.rejects(starting, isClosed);
+
+      assert.equal(service.state, "idle");
+      assert.equal(app.node.isClosed, true);
+    }
+
+    {
+      const app = createApp({
+        node: { cluster: "app" },
+        listen: ["tcp://127.0.0.1:0"],
+      });
+
+      t.after(() => app.stop());
+
+      const starting = app.start();
+
+      await app.stop();
+
+      await assert.rejects(starting, isClosed);
+    }
+
+    {
+      const { service, opened, release } = gated("late");
+      const app = createApp({ node: { cluster: "app" } });
+
+      t.after(() => app.stop());
+
+      await app.start();
+
+      const adding = app.add(service);
+
+      await opened;
+      await app.stop();
+      release();
+
+      await assert.rejects(adding, isClosed);
+
+      assert.equal(service.state, "idle");
+    }
+
+    {
+      let unfollowed = 0;
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const opened = new Promise<void>((resolve) => (entered = resolve));
+      const definition = {
+        name: "view",
+        follow: async () => {
+          entered();
+          await gate;
+
+          return {
+            local: {
+              state: 1,
+              ready: Promise.resolve(),
+              onChange: () => () => {},
+              unfollow: () => {
+                unfollowed++;
+              },
+            },
+          };
+        },
+      };
+      const app = createApp({ node: { cluster: "app" } });
+
+      t.after(() => app.stop());
+
+      await app.start();
+
+      const following = app.follow(
+        definition as unknown as Parameters<typeof app.follow>[0],
+      );
+
+      await opened;
+      await app.stop();
+      release();
+
+      await assert.rejects(following, isClosed);
+
+      assert.equal(unfollowed, 1);
+    }
   });
 });
