@@ -337,7 +337,9 @@ describe("defineService", () => {
     assert.equal(service.node, undefined);
 
     await service.attach(b);
-    await waitFor(() => b.has("counter"));
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "counter"),
+    );
   });
 
   test("republishes the winner's state once it is left alone", async (t) => {
@@ -544,5 +546,173 @@ describe("defineService", () => {
     await waitFor(() => view.local.state === 7);
 
     assert.equal(view.local.state, 7);
+  });
+
+  test("merges writes within a tick into one publish", async (t) => {
+    const { a, b } = await pair("shared-coalesce");
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = defineService({
+      name: "counter",
+      state: () => 0,
+      actions: ({ state }) => ({
+        burst: (_ctx: CallContext) => {
+          state.update((n) => n + 1);
+          state.update((n) => n + 1);
+          state.update((n) => n + 1);
+        },
+      }),
+    });
+
+    await counter.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "counter"),
+    );
+
+    const view = await counter.follow(b);
+
+    view.local.onChange((next) => seen.push(next));
+
+    await counter.remote(a).burst();
+    await waitFor(() => seen.length > 0);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(seen, [3]);
+  });
+
+  test("registers only while the required service is present", async (t) => {
+    const { a, b } = await pair("shared-requires");
+    const worker = workerService();
+
+    const counter = defineService({
+      name: "counter",
+      requires: ["worker"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const api = defineService({
+      name: "api",
+      requires: ["worker"],
+      actions: () => ({
+        ping: (_ctx: CallContext) => "pong",
+      }),
+    });
+
+    const late = defineService({
+      name: "late",
+      requires: ["worker"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const provider = worker.serve();
+    await provider.attach(b);
+    await waitFor(() =>
+      a.registrations().some((instance) => instance.service === "worker"),
+    );
+
+    await counter.serve().attach(a);
+    await api.serve().attach(a);
+
+    assert.equal(a.has("counter"), true);
+    assert.equal(a.has("api"), true);
+
+    provider.detach();
+    await waitFor(() => !a.has("counter") && !a.has("api"));
+
+    await late.serve().attach(a);
+
+    assert.equal(a.has("late"), false);
+
+    const resumed = worker.serve();
+    await resumed.attach(b);
+    await waitFor(() => a.has("counter") && a.has("api") && a.has("late"));
+
+    assert.equal(await counter.remote(a).value(), 0);
+    assert.equal(await api.remote(a).ping(), "pong");
+    assert.equal(await late.remote(a).value(), 0);
+
+    const slow = defineService({
+      name: "slow",
+      requires: ["worker"],
+      state: () => 0,
+      actions: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+
+        return { value: (_ctx: CallContext) => 0 };
+      },
+    });
+
+    const slowService = slow.serve();
+    const pending = slowService.attach(a);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    resumed.detach();
+    await pending;
+
+    assert.equal(a.has("slow"), false);
+    assert.equal(slowService.state, "waiting");
+  });
+
+  test("hooks actions with the given middleware", async (t) => {
+    const { a, b } = await pair("shared-hook");
+    const calls: string[] = [];
+
+    const counter = defineService({
+      name: "counter",
+      state: () => 0,
+      hook: (next, name) => (ctx, ...args) => {
+        calls.push(name);
+
+        return next(ctx, ...args);
+      },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        boom: (_ctx: CallContext) => {
+          throw new SwarmError("failed", "FAILED", "boom", false);
+        },
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve().attach(a);
+
+    await counter.remote(a).add(2);
+
+    assert.equal(await counter.remote(a).value(), 2);
+    assert.deepEqual(calls, ["add", "value"]);
+
+    await assert.rejects(counter.remote(a).boom());
+    assert.deepEqual(calls, ["add", "value", "boom"]);
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "counter"),
+    );
+
+    const view = await counter.follow(b);
+
+    assert.equal(view.local.state, 2);
+    assert.deepEqual(calls, ["add", "value", "boom"]);
   });
 });

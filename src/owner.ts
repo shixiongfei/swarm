@@ -35,6 +35,7 @@ export function createOwnerService<T, M extends Methods>(
   ) => Promise<
     Record<string, (ctx: CallContext, ...args: unknown[]) => unknown>
   >,
+  requires: string[] = [],
 ): Service<M> {
   const topic = sharedTopic(name);
   const candidate = `${topic}:candidate`;
@@ -43,12 +44,14 @@ export function createOwnerService<T, M extends Methods>(
   });
   const candidates = new Map<string, number>();
   const owners = new Map<string, number>();
+  const providers = new Map<string, Set<string>>();
 
   let host: Node | undefined;
   let phase: ServiceState = "idle";
   let running = false;
   let registered = false;
   let starting = false;
+  let booting = false;
   let startup = 0;
   let asserted = false;
   let candidateMethods: Methods | undefined;
@@ -62,6 +65,8 @@ export function createOwnerService<T, M extends Methods>(
     setup: async ({ node }) => {
       let current!: T;
       let version = 0;
+      let dirty = false;
+      let scheduled = false;
 
       if (cached !== undefined) {
         current = cached.value;
@@ -71,13 +76,38 @@ export function createOwnerService<T, M extends Methods>(
         version = Date.now();
       }
 
-      publish = () => {
+      const flush = () => {
+        scheduled = false;
+
+        if (!dirty) {
+          return;
+        }
+
+        dirty = false;
+
+        if (publish !== emit || !node.isOpen) {
+          return;
+        }
+
         version = Math.max(Date.now(), version + 1);
         node.publish(topic, {
           version,
           value: current,
         } satisfies Snapshot<T>);
       };
+
+      const emit = () => {
+        dirty = true;
+
+        if (scheduled) {
+          return;
+        }
+
+        scheduled = true;
+        queueMicrotask(flush);
+      };
+
+      publish = emit;
 
       const state: StateApi<T> = {
         get: () => current,
@@ -122,6 +152,16 @@ export function createOwnerService<T, M extends Methods>(
     return winner;
   };
 
+  const present = () => {
+    for (const entries of providers.values()) {
+      if (entries.size === 0) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
   const stepDown = () => {
     if (!registered) {
       return;
@@ -145,6 +185,11 @@ export function createOwnerService<T, M extends Methods>(
       await inner.attach(node);
 
       if (host !== node || !running) {
+        return;
+      }
+
+      if (!present()) {
+        inner.detach();
         return;
       }
 
@@ -230,15 +275,68 @@ export function createOwnerService<T, M extends Methods>(
     evaluate();
   };
 
+  const participate = (node: Node, refresh = true) => {
+    const methods = candidateMethods;
+
+    if (methods === undefined) {
+      return;
+    }
+
+    if (!present()) {
+      if (candidates.delete(node.nodeId)) {
+        node.unregister(candidate, methods);
+      }
+
+      stepDown();
+
+      if (refresh) {
+        evaluate();
+      }
+
+      return;
+    }
+
+    if (!candidates.has(node.nodeId)) {
+      node.register(candidate, methods, { startup });
+      candidates.set(node.nodeId, startup);
+    }
+
+    if (refresh) {
+      evaluate();
+    }
+  };
+
   const start = (node: Node) => {
     running = true;
     phase = "waiting";
     startup = node.startup;
     candidates.clear();
     owners.clear();
+    providers.clear();
     candidateMethods = {};
 
+    booting = true;
+
+    const dependencies = requires.map((dependency) => {
+      const entries = new Set<string>();
+
+      providers.set(dependency, entries);
+
+      return node.watch(dependency, (event) => {
+        if (event.type === "up") {
+          entries.add(event.instance.nodeId);
+        } else {
+          entries.delete(event.instance.nodeId);
+        }
+
+        if (!booting) {
+          participate(node);
+        }
+      });
+    });
+
     unsubscribes = [
+      ...dependencies,
       node.watch(candidate, (event) => {
         if (event.instance.nodeId !== node.nodeId) {
           track(candidates, event);
@@ -256,8 +354,9 @@ export function createOwnerService<T, M extends Methods>(
       node.events.on("close", () => dispose()),
     ];
 
-    node.register(candidate, candidateMethods, { startup });
-    candidates.set(node.nodeId, startup);
+    booting = false;
+
+    participate(node, false);
   };
 
   const dispose = () => {
@@ -274,6 +373,7 @@ export function createOwnerService<T, M extends Methods>(
     unsubscribes = [];
     candidates.clear();
     owners.clear();
+    providers.clear();
     asserted = false;
     publish = undefined;
     cached = undefined;
@@ -349,10 +449,14 @@ export function createOwnerService<T, M extends Methods>(
             return service;
           }
 
-          registered = true;
-          asserted = false;
-          phase = "ready";
-          evaluate();
+          if (present()) {
+            registered = true;
+            asserted = false;
+            phase = "ready";
+            evaluate();
+          } else {
+            inner.detach();
+          }
         } catch (error) {
           if (
             !(error instanceof SwarmError && error.code === "SERVICE_DUPLICATE")

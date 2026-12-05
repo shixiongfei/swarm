@@ -39,6 +39,11 @@ export type RemoteAll<M extends Methods> = {
     : never;
 };
 
+export type ActionHook = (
+  next: (ctx: CallContext, ...args: unknown[]) => unknown,
+  name: string,
+) => (ctx: CallContext, ...args: unknown[]) => unknown;
+
 export type ServiceView<T, M extends Methods> = RemoteActions<M> & {
   readonly local: LocalState<T>;
 };
@@ -54,12 +59,16 @@ export type ServiceDefinition<T, M extends Methods> = {
 
 export type StatefulOptions<T, M extends Methods> = {
   name: string;
+  requires?: string[];
+  hook?: ActionHook;
   state: () => T | Promise<T>;
   actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
 };
 
 export type StatelessOptions<M extends Methods> = {
   name: string;
+  requires?: string[];
+  hook?: ActionHook;
   state?: undefined;
   actions: (ctx: { node: Node }) => M | Promise<M>;
 };
@@ -94,6 +103,8 @@ export function defineService<T, M extends Methods>(
   const name = options.name;
   const topic = sharedTopic(name);
   const initial = options.state;
+  const requires = options.requires;
+  const hook = options.hook;
   const feeds = new WeakMap<Node, Feed<T>>();
   const build = options.actions as
     | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
@@ -123,6 +134,12 @@ export function defineService<T, M extends Methods>(
       }
     }
 
+    if (hook !== undefined) {
+      for (const [key, method] of Object.entries(methods)) {
+        methods[key] = hook(method, key);
+      }
+    }
+
     return methods;
   };
 
@@ -133,11 +150,12 @@ export function defineService<T, M extends Methods>(
       if (initial === undefined) {
         return createService<M>({
           name,
+          requires,
           setup: async ({ node }) => (await buildMethods(node)) as M,
         });
       }
 
-      return createOwnerService<T, M>(name, initial, buildMethods);
+      return createOwnerService<T, M>(name, initial, buildMethods, requires);
     },
 
     async follow(node: Node, followOptions: FollowOptions = {}) {
