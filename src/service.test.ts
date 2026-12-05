@@ -60,6 +60,29 @@ describe("Service", () => {
 
     await waitFor(() => api.state === "ready");
     assert.equal(registered(node, "api"), true);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow = createService({
+      name: "slow",
+      requires: ["db"],
+      setup: async () => {
+        await gate;
+
+        return { ping: () => "pong" };
+      },
+    });
+    const attaching = slow.attach(node);
+
+    await Promise.resolve();
+
+    assert.equal(registered(node, "slow"), false);
+
+    release();
+    await attaching;
+
+    assert.equal(slow.state, "ready");
+    assert.equal(registered(node, "slow"), true);
   });
 
   test("unregisters when its dependency disappears and returns", async (t) => {

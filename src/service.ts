@@ -60,6 +60,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   private current: ServiceState = "idle";
   private registered = false;
   private preparing = false;
+  private attaching = false;
   private generation = 0;
   private waiting = false;
 
@@ -104,6 +105,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     this.host = node;
     this.generation += 1;
     this.current = "waiting";
+    this.attaching = true;
 
     for (const providers of this.providers.values()) {
       providers.clear();
@@ -125,11 +127,16 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     try {
       failure = await this.evaluate();
     } finally {
+      this.attaching = false;
       this.waiting = false;
     }
 
     if (failure !== undefined) {
       throw failure;
+    }
+
+    if (this.generation === generation && !this.registered) {
+      void this.evaluate();
     }
 
     if (this.generation === generation) {
@@ -184,6 +191,10 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       providers.add(event.instance.nodeId);
     } else {
       providers.delete(event.instance.nodeId);
+    }
+
+    if (this.attaching) {
+      return;
     }
 
     void this.evaluate();
