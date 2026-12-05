@@ -12,7 +12,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
-import { defineService, sharedTopic } from "./shared.ts";
+import { defineService } from "./shared.ts";
+import { sharedTopic } from "./feed.ts";
 import type { CallResult } from "./router.ts";
 import { freePort, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
@@ -25,6 +26,16 @@ function counterService() {
     actions: ({ state }) => ({
       add: (_ctx: CallContext, delta: number) => state.update((n) => n + delta),
       value: (_ctx: CallContext) => state.get(),
+    }),
+  });
+}
+
+function workerService() {
+  return defineService({
+    name: "worker",
+    actions: ({ node }) => ({
+      id: (_ctx: CallContext) => node.nodeId,
+      echo: (_ctx: CallContext, value: number) => value,
     }),
   });
 }
@@ -127,7 +138,9 @@ describe("defineService", () => {
     await plain.serve().attach(a);
     await lazy.serve().attach(a);
     await waitFor(() =>
-      b.registrations().some((instance) => instance.service === "lazy-thenable"),
+      b
+        .registrations()
+        .some((instance) => instance.service === "lazy-thenable"),
     );
 
     const view = await counter.follow(b);
@@ -147,67 +160,226 @@ describe("defineService", () => {
     assert.equal(await lazyView.value(), 7);
   });
 
-  test("calls every instance and types each result", async (t) => {
+  test("calls every stateless instance and types each result", async (t) => {
     const { a, b } = await pair("shared-all");
-    const counter = counterService();
+    const worker = workerService();
 
     t.after(() => {
       a.close();
       b.close();
     });
 
-    await counter.serve().attach(a);
-    await counter.serve().attach(b);
+    await worker.serve().attach(a);
+    await worker.serve().attach(b);
     await waitFor(
       () =>
-        a.snapshot().services.filter((instance) => instance.service === "counter")
+        a
+          .snapshot()
+          .services.filter((instance) => instance.service === "worker")
           .length === 2,
     );
 
-    const results: CallResult<number>[] = await counter.all(a).value();
+    const results: CallResult<number>[] = await worker.all(a).echo(4);
     const values: number[] = results.flatMap((result) =>
       result.ok ? [result.value] : [],
     );
 
     assert.equal(results.length, 2);
-    assert.deepEqual(values, [0, 0]);
+    assert.deepEqual(values, [4, 4]);
 
-    await counter.all(a).add(4);
-
-    assert.deepEqual(
-      (await counter.all(a).value()).flatMap((result) =>
-        result.ok ? [result.value] : [],
-      ),
-      [4, 4],
+    const ids = (await worker.all(a).id()).flatMap((result) =>
+      result.ok ? [result.value] : [],
     );
+
+    assert.deepEqual([...ids].sort(), [a.nodeId, b.nodeId].sort());
   });
 
-  test("targets one instance by node id", async (t) => {
+  test("targets one stateless instance by node id", async (t) => {
     const { a, b } = await pair("shared-to");
-    const counter = counterService();
+    const worker = workerService();
 
     t.after(() => {
       a.close();
       b.close();
     });
 
-    await counter.serve().attach(a);
-    await counter.serve().attach(b);
+    await worker.serve().attach(a);
+    await worker.serve().attach(b);
     await waitFor(
       () =>
-        a.snapshot().services.filter((instance) => instance.service === "counter")
+        a
+          .snapshot()
+          .services.filter((instance) => instance.service === "worker")
           .length === 2,
     );
 
-    await counter.to(a, b.nodeId).add(5);
-
-    assert.equal(await counter.to(a, b.nodeId).value(), 5);
-    assert.equal(await counter.to(a, a.nodeId).value(), 0);
+    assert.equal(await worker.to(a, b.nodeId).id(), b.nodeId);
+    assert.equal(await worker.to(a, a.nodeId).id(), a.nodeId);
 
     await assert.rejects(
-      counter.to(a, "missing").value(),
+      worker.to(a, "missing").id(),
       (error: SwarmError) => error.code === "NOT_FOUND",
     );
+  });
+
+  test("elects one writer and hands over state when it closes", async (t) => {
+    const { a, b } = await pair("shared-owner");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = counterService();
+
+    await counter.serve().attach(a);
+    await counter.serve().attach(b);
+
+    await waitFor(() => a.has("counter") !== b.has("counter"));
+
+    const owner = a.has("counter") ? a : b;
+    const standby = owner === a ? b : a;
+    const view = await counter.follow(standby);
+
+    await view.local.ready;
+
+    assert.equal(view.local.state, 0);
+
+    await counter.to(standby, owner.nodeId).add(5);
+    await waitFor(() => view.local.state === 5);
+
+    owner.close();
+    await waitFor(() => standby.has("counter"), 3000);
+
+    assert.equal(await counter.remote(standby).value(), 5);
+
+    await counter.remote(standby).add(1);
+
+    assert.equal(await counter.remote(standby).value(), 6);
+  });
+
+  test("steps down when a better instance appears", async (t) => {
+    const { a, b } = await pair("shared-stepdown");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = counterService();
+
+    await counter.serve().attach(a);
+    await waitFor(() => a.has("counter"));
+
+    b.register("counter", { value: () => 0 }, { startup: 0 });
+    await waitFor(() => !a.has("counter"), 3000);
+
+    assert.equal(a.has("counter"), false);
+    assert.equal(
+      a.snapshot().services.filter((instance) => instance.service === "counter")
+        .length,
+      1,
+    );
+  });
+
+  test("keeps a standby from initializing the state", async (t) => {
+    const { a, b } = await pair("shared-candidate");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    let inits = 0;
+    const counter = defineService({
+      name: "counter",
+      state: () => {
+        inits += 1;
+        return 0;
+      },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    await counter.serve().attach(a);
+    await waitFor(() => a.has("counter"));
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.nodeId === a.nodeId),
+    );
+
+    await counter.serve().attach(b);
+    await waitFor(() => a.has("counter") !== b.has("counter"));
+
+    assert.equal(inits, 1);
+  });
+
+  test("detaches the service when the attach is still in flight", async (t) => {
+    const { a, b } = await pair("shared-detach-attaching");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = counterService();
+    const service = counter.serve();
+    const pending = service.attach(a);
+
+    service.detach();
+    await pending;
+
+    assert.equal(a.has("counter"), false);
+    assert.equal(service.state, "idle");
+    assert.equal(service.node, undefined);
+
+    await service.attach(b);
+    await waitFor(() => b.has("counter"));
+  });
+
+  test("republishes the winner's state once it is left alone", async (t) => {
+    const { a, b } = await pair("shared-assert");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = counterService();
+
+    await counter.serve().attach(a);
+    await counter.serve().attach(b);
+    await waitFor(() => a.has("counter") !== b.has("counter"));
+
+    const owner = a.has("counter") ? a : b;
+    const standby = owner === a ? b : a;
+    let publishes = 0;
+
+    owner.subscribe(sharedTopic("counter"), () => {
+      publishes++;
+    });
+
+    standby.register(
+      "counter",
+      { value: () => 0 },
+      { startup: Number.MAX_SAFE_INTEGER },
+    );
+    await waitFor(
+      () =>
+        owner
+          .registrations()
+          .filter((instance) => instance.service === "counter").length === 2,
+    );
+
+    assert.equal(publishes, 0);
+
+    standby.unregister("counter");
+    await waitFor(() => publishes > 0, 3000);
+
+    assert.ok(publishes >= 1);
   });
 
   test("ready settles when the node closes before a snapshot arrives", async (t) => {

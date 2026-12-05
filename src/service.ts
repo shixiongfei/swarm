@@ -15,7 +15,7 @@ import { reportError, rethrowAsync } from "./events.ts";
 import type { EventLite } from "eventlite.js";
 import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
-import type { WatchEvent } from "./registry.ts";
+import type { MetaData, WatchEvent } from "./registry.ts";
 
 export type ServiceState = "idle" | "waiting" | "ready";
 
@@ -31,6 +31,7 @@ export type SetupOptions = {
 export type ServiceOptions<M extends Methods> = {
   name: string;
   requires?: string[];
+  meta?: (node: Node) => MetaData | undefined;
   setup: (options: SetupOptions) => M | Promise<M>;
 };
 
@@ -50,6 +51,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   });
 
   private readonly requires: string[];
+  private readonly meta: ServiceOptions<M>["meta"];
   private readonly setup: ServiceOptions<M>["setup"];
   private readonly providers = new Map<string, Set<string>>();
   private readonly unsubscribes: Array<() => void> = [];
@@ -64,6 +66,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   constructor(options: ServiceOptions<M>) {
     this.name = options.name;
     this.requires = options.requires === undefined ? [] : options.requires;
+    this.meta = options.meta;
     this.setup = options.setup;
 
     for (const dependency of this.requires) {
@@ -270,7 +273,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
           );
         }
 
-        node.register(this.name, methods);
+        node.register(this.name, methods, this.meta?.(node));
         this.registered = true;
         this.current = "ready";
       } else if (this.host !== undefined) {

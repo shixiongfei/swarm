@@ -12,7 +12,8 @@
 import { SwarmError } from "./errors.ts";
 import { assertTimeout } from "./timeout.ts";
 import { Node } from "./node.ts";
-import type { FollowOptions, ServiceDefinition, ServiceView } from "./shared.ts";
+import type { FollowOptions } from "./feed.ts";
+import type { ServiceDefinition, ServiceView } from "./shared.ts";
 import type { Methods } from "./local.ts";
 import type { NodeConfig, NodeEvents } from "./node.ts";
 import type { Service } from "./service.ts";

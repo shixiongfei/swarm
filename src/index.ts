@@ -19,11 +19,14 @@ export type { DiscoveryOptions } from "./discovery.ts";
 export type { ListenOptions, WsListenOptions } from "./transport.ts";
 export type { WsClientOptions, WsTlsOptions } from "./wsclient.ts";
 export type { LinkCloseReason } from "./nodelink.ts";
+export type { LinkTransport } from "./link.ts";
 export type { PassiveMode } from "./envelope.ts";
 export type { MulticastOptions } from "./multicast.ts";
 export type { ClientOptions } from "./client.ts";
 export type { NodeMember } from "./membership.ts";
 export type { CallContext, Methods, TopicHandler } from "./local.ts";
+export type { FollowOptions, LocalState } from "./feed.ts";
+export type { StateApi } from "./owner.ts";
 export type { CallResult } from "./router.ts";
 export type {
   Instance,

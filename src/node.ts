@@ -56,10 +56,6 @@ import type {
   WatchHandler,
 } from "./registry.ts";
 
-export type ServiceResult =
-  | { nodeId: string; ok: true; value: unknown }
-  | { nodeId: string; ok: false; error: unknown };
-
 export type CallOptions = {
   timeout?: number;
   ttl?: number;

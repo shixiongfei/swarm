@@ -10,26 +10,16 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import { reportError } from "./events.ts";
+import { createFeed, sharedTopic } from "./feed.ts";
 import { hasOwn } from "./object.ts";
+import { createOwnerService } from "./owner.ts";
 import { createService } from "./service.ts";
+import type { Feed, FollowOptions, LocalState, View } from "./feed.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { CallOptions, Node } from "./node.ts";
+import type { StateApi } from "./owner.ts";
 import type { CallResult } from "./router.ts";
 import type { Service } from "./service.ts";
-
-export type StateApi<T> = {
-  get(): T;
-  set(next: T): void;
-  update(updater: (previous: T) => T): void;
-};
-
-export type LocalState<T> = {
-  readonly state: T | undefined;
-  readonly ready: Promise<void>;
-  onChange(handler: (next: T) => void): () => void;
-  unfollow(): void;
-};
 
 export type RemoteActions<M extends Methods> = {
   [K in Exclude<keyof M, typeof Symbol.dispose>]: M[K] extends (
@@ -53,10 +43,6 @@ export type ServiceView<T, M extends Methods> = RemoteActions<M> & {
   readonly local: LocalState<T>;
 };
 
-export type FollowOptions = {
-  onError?: (error: Error) => void;
-};
-
 export type ServiceDefinition<T, M extends Methods> = {
   readonly name: string;
   serve(): Service<M>;
@@ -78,35 +64,7 @@ export type StatelessOptions<M extends Methods> = {
   actions: (ctx: { node: Node }) => M | Promise<M>;
 };
 
-type Snapshot<T> = {
-  version: number;
-  value: T;
-};
-
-type View<T> = {
-  value: T | undefined;
-  handlers: Set<(next: T) => void>;
-  onError?: (error: Error) => void;
-  active: boolean;
-};
-
-type Feed<T> = {
-  version: number;
-  value: T | undefined;
-  hasValue: boolean;
-  ready: Promise<void>;
-  views: Set<View<T>>;
-  pulling?: Promise<void>;
-  resolveReady(): void;
-  start(): void;
-  apply(input: unknown): void;
-  pull(): Promise<void>;
-  dispose(): void;
-};
-
 const reserved = ["local", "$snapshot"] as const;
-
-export const sharedTopic = (name: string) => `$swarm:${name}`;
 
 function actionProxy<T>(
   invoke: (method: string, args: unknown[]) => unknown,
@@ -122,111 +80,6 @@ function actionProxy<T>(
       },
     },
   ) as T;
-}
-
-function isSnapshot(value: unknown): value is Snapshot<unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    Number.isInteger((value as Snapshot<unknown>).version) &&
-    hasOwn(value, "value")
-  );
-}
-
-function createFeed<T>(node: Node, name: string, topic: string): Feed<T> {
-  let resolveReady!: () => void;
-
-  const ready = new Promise<void>((resolve) => {
-    resolveReady = resolve;
-  });
-
-  const unsubscribes: Array<() => void> = [];
-
-  const feed: Feed<T> = {
-    version: Number.NEGATIVE_INFINITY,
-    value: undefined,
-    hasValue: false,
-    ready,
-    views: new Set(),
-
-    resolveReady,
-
-    start() {
-      unsubscribes.push(
-        node.subscribe(topic, feed.apply),
-        node.watch(name, (event) => {
-          if (event.type === "up") {
-            void feed.pull();
-          }
-        }),
-        node.events.on("close", feed.dispose),
-      );
-    },
-
-    apply(input) {
-      if (!isSnapshot(input) || input.version <= feed.version) {
-        return;
-      }
-
-      const value = input.value as T;
-
-      feed.version = input.version;
-      feed.value = value;
-      feed.hasValue = true;
-      feed.resolveReady();
-
-      for (const view of feed.views) {
-        view.value = value;
-
-        for (const handler of view.handlers) {
-          handler(value);
-        }
-      }
-    },
-
-    pull() {
-      if (feed.pulling !== undefined) {
-        return feed.pulling;
-      }
-
-      const task = node.call(name, "$snapshot").then(
-        (snapshot) => feed.apply(snapshot),
-        (failure: unknown) => {
-          const error =
-            failure instanceof Error ? failure : new Error(String(failure));
-
-          reportError(node.events, error);
-
-          for (const view of feed.views) {
-            view.onError?.(error);
-          }
-        },
-      );
-
-      feed.pulling = task;
-
-      void task.then(() => {
-        if (feed.pulling === task) {
-          feed.pulling = undefined;
-        }
-      });
-
-      return task;
-    },
-
-    dispose() {
-      feed.resolveReady();
-
-      for (const unsubscribe of unsubscribes) {
-        unsubscribe();
-      }
-
-      unsubscribes.length = 0;
-      feed.views.clear();
-    },
-  };
-
-  return feed;
 }
 
 export function defineService<T, M extends Methods>(
@@ -246,69 +99,45 @@ export function defineService<T, M extends Methods>(
     | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
     | undefined;
 
+  const buildMethods = async (node: Node, state?: StateApi<T>) => {
+    const methods: Record<
+      string,
+      (ctx: CallContext, ...args: unknown[]) => unknown
+    > = {};
+
+    if (build !== undefined) {
+      Object.assign(
+        methods,
+        await build(state === undefined ? { node } : { node, state }),
+      );
+    }
+
+    for (const key of reserved) {
+      if (hasOwn(methods, key)) {
+        throw new SwarmError(
+          "rejected",
+          "RESERVED_ACTION",
+          `action ${key} is reserved`,
+          false,
+        );
+      }
+    }
+
+    return methods;
+  };
+
   return {
     name,
 
     serve() {
-      return createService<M>({
-        name,
-        setup: async ({ node }) => {
-          let current!: T;
-          let version = 0;
+      if (initial === undefined) {
+        return createService<M>({
+          name,
+          setup: async ({ node }) => (await buildMethods(node)) as M,
+        });
+      }
 
-          if (initial !== undefined) {
-            current = await initial();
-            version = Date.now();
-          }
-
-          const state: StateApi<T> = {
-            get: () => current,
-            set: (next) => {
-              current = next;
-              version = Math.max(Date.now(), version + 1);
-              node.publish(topic, {
-                version,
-                value: current,
-              } satisfies Snapshot<T>);
-            },
-            update: (updater) => {
-              state.set(updater(current));
-            },
-          };
-
-          const methods: Record<
-            string,
-            (ctx: CallContext, ...args: unknown[]) => unknown
-          > = {};
-
-          if (build !== undefined) {
-            Object.assign(
-              methods,
-              await build(initial !== undefined ? { node, state } : { node }),
-            );
-          }
-
-          for (const key of reserved) {
-            if (hasOwn(methods, key)) {
-              throw new SwarmError(
-                "rejected",
-                "RESERVED_ACTION",
-                `action ${key} is reserved`,
-                false,
-              );
-            }
-          }
-
-          if (initial !== undefined) {
-            methods["$snapshot"] = () => ({
-              version,
-              value: current,
-            });
-          }
-
-          return methods as M;
-        },
-      });
+      return createOwnerService<T, M>(name, initial, buildMethods);
     },
 
     async follow(node: Node, followOptions: FollowOptions = {}) {
