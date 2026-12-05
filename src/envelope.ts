@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { hasOwn } from "./object.ts";
 import { isMetaData } from "./registry.ts";
 import { isTimeout } from "./timeout.ts";
 import { errorCodes, errorKinds } from "./errors.ts";
@@ -99,7 +100,7 @@ function shape<
   }
 
   for (const name of optionalNames) {
-    if (!Object.hasOwn(fieldIds, name)) {
+    if (!hasOwn(fieldIds, name)) {
       throw new Error(`optional field ${name} has no stable id`);
     }
   }

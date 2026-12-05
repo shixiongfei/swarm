@@ -13,6 +13,7 @@ import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
 import { rethrowAsync } from "./events.ts";
+import { hasOwn } from "./object.ts";
 import type { EventLite } from "eventlite.js";
 
 export type CallContext = {
@@ -31,11 +32,6 @@ export type TopicHandler = (data: unknown, origin: string) => void;
 export type LocalOptions = {
   onError?: (error: unknown) => void;
 };
-
-const hasOwn =
-  Object.hasOwn ||
-  ((obj: object, key: PropertyKey) =>
-    Object.prototype.hasOwnProperty.call(obj, key));
 
 export class Local {
   private readonly services = new Map<string, Methods>();

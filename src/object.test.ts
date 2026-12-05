@@ -11,9 +11,17 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { deepFreeze, isObject, isPlainObject } from "./object.ts";
+import { deepFreeze, hasOwn, isObject, isPlainObject } from "./object.ts";
 
 describe("object helpers", () => {
+  test("hasOwn ignores inherited properties", () => {
+    const value = Object.assign(Object.create({ inherited: 1 }), { own: 2 });
+
+    assert.equal(hasOwn(value, "own"), true);
+    assert.equal(hasOwn(value, "inherited"), false);
+    assert.equal(hasOwn(value, "toString"), false);
+  });
+
   test("isPlainObject tells plain objects from everything else", () => {
     class Point {
       x = 1;

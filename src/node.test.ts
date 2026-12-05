@@ -1664,7 +1664,7 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(await node.call("math", "add"), 10);
   });
 
-  test("get returns a proxy that calls the service", async () => {
+  test("get returns a proxy that calls the service with options", async () => {
     type MathApi = { add(ctx: CallContext, a: number, b: number): number };
 
     const node = makeNode();
@@ -1674,6 +1674,14 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(await math.add(2, 3), 5);
     assert.equal(await math, math);
     assert.equal(Reflect.get(math, Symbol.toStringTag), undefined);
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await assert.rejects(
+      node.get<MathApi>("math", { signal: controller.signal }).add(2, 3),
+      (err: SwarmError) => err.code === "CANCELLED",
+    );
   });
 
   test("close is idempotent", () => {

@@ -780,7 +780,10 @@ export class Node implements Provider {
     return this.track(result);
   }
 
-  get<M extends Methods<M> = Methods>(service: string) {
+  get<M extends Methods<M> = Methods>(
+    service: string,
+    options?: CallOptions,
+  ) {
     this.checkOpen();
 
     return new Proxy(
@@ -790,7 +793,8 @@ export class Node implements Provider {
           if (property === "then" || typeof property !== "string") {
             return undefined;
           }
-          return (...args: unknown[]) => this.call(service, property, args);
+          return (...args: unknown[]) =>
+            this.call(service, property, args, options);
         },
       },
     ) as ServiceProxy<M>;
