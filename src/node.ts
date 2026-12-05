@@ -62,6 +62,11 @@ export type CallOptions = {
   signal?: AbortSignal;
 };
 
+export type WaitOptions = {
+  timeout?: number;
+  signal?: AbortSignal;
+};
+
 export type NodeConfig = {
   cluster: string;
   secret?: string;
@@ -77,7 +82,7 @@ export type NodeConfig = {
   maxInbound?: number;
   maxInboundTimeout?: number;
   seeds?: Array<string | URL>;
-  multicast?: MulticastOptions;
+  multicast?: boolean | MulticastOptions;
   discovery?: boolean | DiscoveryOptions;
 };
 
@@ -373,11 +378,18 @@ export class Node implements Provider {
       instances: (service) => this.watcher.instances(service),
     });
 
+    const multicast =
+      config.multicast === true
+        ? {}
+        : config.multicast === false
+          ? undefined
+          : config.multicast;
+
     this.discovery = new Discovery({
       nodeId: this.nodeId,
       cluster: this.cluster,
       secret: this.secret,
-      multicast: config.multicast,
+      multicast,
       discovery: config.discovery,
       learn: (entries, local) => this.membership.learn(entries, local),
       self: () => this.membership.self(),
@@ -776,6 +788,104 @@ export class Node implements Provider {
     return typeof service === "function"
       ? this.watcher.watch(service)
       : this.watcher.watch(service, handler as WatchHandler);
+  }
+
+  waitFor(service: string, options: WaitOptions = {}) {
+    try {
+      this.checkOpen();
+
+      if (options.timeout !== undefined) {
+        assertTimeout(options.timeout);
+      }
+    } catch (err) {
+      return Promise.reject(err);
+    }
+
+    const { timeout, signal } = options;
+
+    if (signal !== undefined && signal.aborted) {
+      return Promise.reject(
+        new SwarmError("cancelled", "CANCELLED", "wait was cancelled", false),
+      );
+    }
+
+    return new Promise<Instance>((resolve, reject) => {
+      const unsubscribes: Array<() => void> = [];
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      const dispose = () => {
+        if (settled) {
+          return false;
+        }
+
+        settled = true;
+
+        for (const unsubscribe of unsubscribes) {
+          unsubscribe();
+        }
+
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+
+        return true;
+      };
+
+      const succeed = (instance: Instance) => {
+        if (dispose()) {
+          resolve(instance);
+        }
+      };
+
+      const fail = (error: SwarmError) => {
+        if (dispose()) {
+          reject(error);
+        }
+      };
+
+      const track = (unsubscribe: () => void) => {
+        if (settled) {
+          unsubscribe();
+        } else {
+          unsubscribes.push(unsubscribe);
+        }
+      };
+
+      track(
+        this.watch(service, (event) => {
+          if (event.type === "up") {
+            succeed(event.instance);
+          }
+        }),
+      );
+
+      track(
+        this.events.on("close", () =>
+          fail(new SwarmError("rejected", "CLOSED", "node is closed", false)),
+        ),
+      );
+
+      if (signal !== undefined) {
+        const cancel = () =>
+          fail(
+            new SwarmError("cancelled", "CANCELLED", "wait was cancelled", false),
+          );
+
+        signal.addEventListener("abort", cancel, { once: true });
+        track(() => signal.removeEventListener("abort", cancel));
+      }
+
+      if (!settled && timeout !== undefined) {
+        timer = setTimeout(
+          () =>
+            fail(
+              new SwarmError("timeout", "TIMEOUT", `wait timed out: ${service}`),
+            ),
+          timeout,
+        );
+      }
+    });
   }
 
   subscribe(topic: string, handler: TopicHandler) {

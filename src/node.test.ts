@@ -543,6 +543,7 @@ describe("Node", () => {
         node.callAll("math", "add", [1, 2], { timeout }),
         rejected,
       );
+      await assert.rejects(node.waitFor("math", { timeout }), rejected);
     }
 
     assert.equal(await node.call("math", "add", [1, 2]), 3);
@@ -1707,6 +1708,53 @@ setTimeout(() => console.log("survived"), 500);
         ["up", "echo"],
       ],
     );
+  });
+
+  test("waitFor resolves on up and settles on timeout, cancel and close", async () => {
+    const node = makeNode();
+    const watches = (
+      node as unknown as { watcher: { watches: Map<string, unknown[]> } }
+    ).watcher.watches;
+
+    node.register("math", { add: () => 0 });
+
+    const present = await node.waitFor("math");
+
+    assert.equal(present.service, "math");
+    assert.equal(present.nodeId, node.nodeId);
+    assert.equal(watches.has("math"), false);
+
+    const late = node.waitFor("late", { timeout: 1000 });
+
+    setTimeout(() => node.register("late", { noop: () => 0 }), 5);
+
+    assert.equal((await late).nodeId, node.nodeId);
+    assert.equal(watches.has("late"), false);
+
+    await assert.rejects(
+      node.waitFor("never", { timeout: 20 }),
+      (err: SwarmError) => err.kind === "timeout" && err.code === "TIMEOUT",
+    );
+
+    assert.equal(watches.has("never"), false);
+
+    const controller = new AbortController();
+    const cancelled = node.waitFor("never", { signal: controller.signal });
+
+    controller.abort();
+
+    await assert.rejects(
+      cancelled,
+      (err: SwarmError) => err.code === "CANCELLED",
+    );
+
+    assert.equal(watches.has("never"), false);
+
+    const closed = node.waitFor("gone");
+
+    node.close();
+
+    await assert.rejects(closed, (err: SwarmError) => err.code === "CLOSED");
   });
 
   test("close rejects pending calls", async (t) => {

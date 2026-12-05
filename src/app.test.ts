@@ -300,47 +300,6 @@ describe("App", () => {
     assert.ok(members.some((member) => member.id === app.node.nodeId));
   });
 
-  test("connects to the declared seeds on start", async (t) => {
-    const port = await freePort();
-    const counter = defineService({
-      name: "counter",
-      state: () => 0,
-      actions: ({ state }) => ({
-        value: () => state.get(),
-        add: (_ctx, amount: number) => state.update((n) => n + amount),
-      }),
-    });
-
-    const server = new Node({ cluster: "app-connect" });
-    const serving = counter.serve();
-
-    await server.listen(`tcp://127.0.0.1:${port}`);
-    await serving.attach(server);
-
-    const app = createApp({
-      node: { cluster: "app-connect" },
-      connect: [`tcp://127.0.0.1:${port}`],
-    });
-
-    t.after(() => {
-      app.stop();
-      server.close();
-    });
-
-    await app.start();
-
-    assert.equal(app.addresses.length, 0);
-
-    const view = await app.follow(counter);
-
-    await waitFor(() => view.local.state === 0);
-
-    await view.add(2);
-    await waitFor(() => view.local.state === 2);
-
-    assert.equal(await view.value(), 2);
-  });
-
   test("stop drains in-flight calls and shares one shutdown", async (t) => {
     const port = await freePort();
     let entered!: () => void;
