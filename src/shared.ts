@@ -55,14 +55,14 @@ export type ServiceDefinition<T, M extends Methods> = {
 
 export type StatefulOptions<T, M extends Methods> = {
   name: string;
-  state: () => T;
-  actions?: (ctx: { node: Node; state: StateApi<T> }) => M;
+  state: () => T | Promise<T>;
+  actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
 };
 
 export type StatelessOptions<M extends Methods> = {
   name: string;
   state?: undefined;
-  actions: (ctx: { node: Node }) => M;
+  actions: (ctx: { node: Node }) => M | Promise<M>;
 };
 
 type Snapshot<T> = {
@@ -89,7 +89,7 @@ type Feed<T> = {
   dispose(): void;
 };
 
-const reserved = ["local", "$snapshot", "then"] as const;
+const reserved = ["local", "$snapshot"] as const;
 
 export const sharedTopic = (name: string) => `$swarm:${name}`;
 
@@ -195,7 +195,7 @@ export function defineService<T, M extends Methods>(
   const initial = options.state;
   const feeds = new WeakMap<Node, Feed<T>>();
   const build = options.actions as
-    | ((ctx: { node: Node; state?: StateApi<T> }) => M)
+    | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
     | undefined;
 
   return {
@@ -204,12 +204,12 @@ export function defineService<T, M extends Methods>(
     serve() {
       return createService<M>({
         name,
-        setup: ({ node }) => {
+        setup: async ({ node }) => {
           let current!: T;
           let version = 0;
 
           if (initial !== undefined) {
-            current = initial();
+            current = await initial();
             version = Date.now();
           }
 
@@ -236,7 +236,7 @@ export function defineService<T, M extends Methods>(
           if (build !== undefined) {
             Object.assign(
               methods,
-              build(initial !== undefined ? { node, state } : { node }),
+              await build(initial !== undefined ? { node, state } : { node }),
             );
           }
 

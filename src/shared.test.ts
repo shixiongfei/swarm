@@ -88,6 +88,64 @@ describe("defineService", () => {
     assert.equal(view.local.state, 3);
   });
 
+  test("serves state and actions initialized asynchronously", async (t) => {
+    const { a, b } = await pair("shared-async");
+    const counter = defineService({
+      name: "counter",
+      state: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        return 7;
+      },
+      actions: async ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const plain = defineService({
+      name: "plain-async",
+      actions: async () => ({ ping: async () => "pong" }),
+    });
+    const lazy = defineService({
+      name: "lazy-thenable",
+      state: () => 3,
+      actions: () =>
+        ({
+          then(resolve: (m: { value: (_ctx: CallContext) => number }) => void) {
+            resolve({ value: (_ctx: CallContext) => 7 });
+          },
+        }) as unknown as { value: (_ctx: CallContext) => number },
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve().attach(a);
+    await plain.serve().attach(a);
+    await lazy.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "lazy-thenable"),
+    );
+
+    const view = await counter.follow(b);
+
+    assert.equal(view.local.state, 7);
+    assert.equal(await view.value(), 7);
+
+    await view.add(3);
+    await waitFor(() => view.local.state === 10);
+
+    assert.equal(view.local.state, 10);
+    assert.equal(await plain.remote(b).ping(), "pong");
+
+    const lazyView = await lazy.follow(b);
+
+    assert.equal(lazyView.local.state, 3);
+    assert.equal(await lazyView.value(), 7);
+  });
+
   test("shares one feed between followers and releases it with the last view", async (t) => {
     const { a, b } = await pair("shared-feed");
     const counter = counterService();
@@ -172,11 +230,6 @@ describe("defineService", () => {
       state: () => 0,
       actions: () => ({ local: () => 0 }),
     });
-    const thenable = defineService({
-      name: "thenable",
-      state: () => 0,
-      actions: () => ({ then: (_ctx: CallContext) => 0 }),
-    });
     const plain = defineService({
       name: "plain",
       actions: () => ({ ping: () => "pong" }),
@@ -184,12 +237,6 @@ describe("defineService", () => {
 
     await assert.rejects(
       reserved.serve().attach(node),
-      (error: SwarmError) =>
-        error instanceof SwarmError && error.code === "RESERVED_ACTION",
-    );
-
-    await assert.rejects(
-      thenable.serve().attach(node),
       (error: SwarmError) =>
         error instanceof SwarmError && error.code === "RESERVED_ACTION",
     );
