@@ -38,6 +38,7 @@ import {
 } from "./frame.ts";
 import { chunk } from "./chunk.ts";
 import type { ErrorCode } from "./errors.ts";
+import type { WaitOptions } from "./timeout.ts";
 import type { LinkCloseReason } from "./nodelink.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { NodeMember } from "./membership.ts";
@@ -59,11 +60,6 @@ import type {
 export type CallOptions = {
   timeout?: number;
   ttl?: number;
-  signal?: AbortSignal;
-};
-
-export type WaitOptions = {
-  timeout?: number;
   signal?: AbortSignal;
 };
 
@@ -869,7 +865,12 @@ export class Node implements Provider {
       if (signal !== undefined) {
         const cancel = () =>
           fail(
-            new SwarmError("cancelled", "CANCELLED", "wait was cancelled", false),
+            new SwarmError(
+              "cancelled",
+              "CANCELLED",
+              "wait was cancelled",
+              false,
+            ),
           );
 
         signal.addEventListener("abort", cancel, { once: true });
@@ -880,7 +881,11 @@ export class Node implements Provider {
         timer = setTimeout(
           () =>
             fail(
-              new SwarmError("timeout", "TIMEOUT", `wait timed out: ${service}`),
+              new SwarmError(
+                "timeout",
+                "TIMEOUT",
+                `wait timed out: ${service}`,
+              ),
             ),
           timeout,
         );

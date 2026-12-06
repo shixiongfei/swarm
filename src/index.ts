@@ -25,7 +25,7 @@ export type { MulticastOptions } from "./multicast.ts";
 export type { ClientOptions } from "./client.ts";
 export type { NodeMember } from "./membership.ts";
 export type { CallContext, Methods, TopicHandler } from "./local.ts";
-export type { FollowOptions, LocalState } from "./feed.ts";
+export type { WaitOptions } from "./timeout.ts";
 export type { StateApi } from "./owner.ts";
 export type { CallResult } from "./router.ts";
 export type {

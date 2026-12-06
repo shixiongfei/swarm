@@ -14,17 +14,6 @@ import { reportError } from "./events.ts";
 import { hasOwn } from "./object.ts";
 import type { Node } from "./node.ts";
 
-export type LocalState<T> = {
-  readonly state: T | undefined;
-  readonly ready: Promise<void>;
-  onChange(handler: (next: T) => void): () => void;
-  unfollow(): void;
-};
-
-export type FollowOptions = {
-  onError?: (error: Error) => void;
-};
-
 export type Snapshot<T> = {
   version: number;
   value: T;

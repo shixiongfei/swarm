@@ -10,6 +10,7 @@
  */
 
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { defineService } from "./shared.ts";
@@ -68,9 +69,11 @@ describe("defineService", () => {
 
     b.events.on("error", (error) => errors.push(error));
 
-    const view = await counter.follow(b, {
+    const view = counter.follow(b, {
       onError: (error) => hooks.push(error),
     });
+
+    await waitFor(() => hooks.length === 1);
 
     assert.equal(errors.length, 0);
     assert.equal(hooks.length, 1);
@@ -78,25 +81,25 @@ describe("defineService", () => {
     assert.equal(view.local.state, undefined);
 
     await counter.serve().attach(a);
-    await view.local.ready;
+    await view.ready();
 
     assert.equal(view.local.state, 0);
 
-    const value: number = await view.value();
+    const value: number = await view.remote().value();
 
     assert.equal(value, 0);
 
     view.local.onChange((next) => seen.push(next));
 
-    await view.add(3);
+    await view.remote().add(3);
     await waitFor(() => view.local.state === 3);
 
     assert.equal(view.local.state, 3);
     assert.deepEqual(seen, [3]);
 
-    view.local.unfollow();
+    view.unfollow();
 
-    await view.add(1);
+    await view.remote().add(1);
     assert.equal(view.local.state, 3);
 
     a.register("broken", {
@@ -110,9 +113,11 @@ describe("defineService", () => {
     );
 
     const broken = defineService({ name: "broken", state: () => 0 });
-    const failed = await broken.follow(b, {
+    const failed = broken.follow(b, {
       onError: (error) => hooks.push(error),
     });
+
+    await waitFor(() => hooks.length === 2);
 
     assert.equal(errors.length, 1);
     assert.equal(hooks.length, 2);
@@ -163,21 +168,25 @@ describe("defineService", () => {
         .some((instance) => instance.service === "lazy-thenable"),
     );
 
-    const view = await counter.follow(b);
+    const view = counter.follow(b);
+
+    await view.ready();
 
     assert.equal(view.local.state, 7);
-    assert.equal(await view.value(), 7);
+    assert.equal(await view.remote().value(), 7);
 
-    await view.add(3);
+    await view.remote().add(3);
     await waitFor(() => view.local.state === 10);
 
     assert.equal(view.local.state, 10);
-    assert.equal(await plain.remote(b).ping(), "pong");
+    assert.equal(await plain.follow(b).remote().ping(), "pong");
 
-    const lazyView = await lazy.follow(b);
+    const lazyView = lazy.follow(b);
+
+    await lazyView.ready();
 
     assert.equal(lazyView.local.state, 3);
-    assert.equal(await lazyView.value(), 7);
+    assert.equal(await lazyView.remote().value(), 7);
   });
 
   test("calls every stateless instance and types each result", async (t) => {
@@ -199,7 +208,7 @@ describe("defineService", () => {
           .length === 2,
     );
 
-    const results: CallResult<number>[] = await worker.all(a).echo(4);
+    const results: CallResult<number>[] = await worker.follow(a).remote.all().echo(4);
     const values: number[] = results.flatMap((result) =>
       result.ok ? [result.value] : [],
     );
@@ -207,7 +216,7 @@ describe("defineService", () => {
     assert.equal(results.length, 2);
     assert.deepEqual(values, [4, 4]);
 
-    const ids = (await worker.all(a).id()).flatMap((result) =>
+    const ids = (await worker.follow(a).remote.all().id()).flatMap((result) =>
       result.ok ? [result.value] : [],
     );
 
@@ -233,11 +242,11 @@ describe("defineService", () => {
           .length === 2,
     );
 
-    assert.equal(await worker.to(a, b.nodeId).id(), b.nodeId);
-    assert.equal(await worker.to(a, a.nodeId).id(), a.nodeId);
+    assert.equal(await worker.follow(a).remote.to(b.nodeId).id(), b.nodeId);
+    assert.equal(await worker.follow(a).remote.to(a.nodeId).id(), a.nodeId);
 
     await assert.rejects(
-      worker.to(a, "missing").id(),
+      worker.follow(a).remote.to("missing").id(),
       (error: SwarmError) => error.code === "NOT_FOUND",
     );
   });
@@ -265,24 +274,24 @@ describe("defineService", () => {
 
       const owner = a.has("counter") ? a : b;
       const standby = owner === a ? b : a;
-      const view = await counter.follow(standby);
+      const view = counter.follow(standby);
 
-      await view.local.ready;
+      await view.ready();
 
       assert.equal(view.local.state, 0);
 
-      await counter.to(standby, owner.nodeId).add(5);
+      await view.remote.to(owner.nodeId).add(5);
       await waitFor(() => view.local.state === 5);
 
       owner.close();
       await waitFor(() => standby.has("counter"), 3000);
 
-      assert.equal(await counter.remote(standby).value(), scenario.expected);
+      assert.equal(await view.remote().value(), scenario.expected);
 
-      await counter.remote(standby).add(1);
+      await view.remote().add(1);
 
       assert.equal(
-        await counter.remote(standby).value(),
+        await view.remote().value(),
         scenario.expected + 1,
       );
     }
@@ -358,7 +367,7 @@ describe("defineService", () => {
     assert.equal(errors.length, 1);
     assert.equal(errors[0].message, "initial boom");
     assert.equal(services[1].state, "waiting");
-    assert.equal(await defs[2].remote(ranked[2]).value(), 0);
+    assert.equal(await defs[2].follow(ranked[2]).remote().value(), 0);
   });
 
   test("resets above a snapshot whose version is ahead of the clock", async (t) => {
@@ -378,9 +387,9 @@ describe("defineService", () => {
 
     const owner = a.has("counter") ? a : b;
     const standby = owner === a ? b : a;
-    const view = await counter.follow(standby);
+    const view = counter.follow(standby);
 
-    await view.local.ready;
+    await view.ready();
 
     owner.publish(topic, { version: Date.now() + 60_000, value: 5 });
     await waitFor(() => view.local.state === 5);
@@ -388,7 +397,7 @@ describe("defineService", () => {
     owner.close();
     await waitFor(() => standby.has("counter"), 3000);
 
-    assert.equal(await counter.remote(standby).value(), 0);
+    assert.equal(await view.remote().value(), 0);
 
     await waitFor(() => view.local.state === 0);
   });
@@ -524,20 +533,151 @@ describe("defineService", () => {
     node.events.on("error", () => {});
     t.after(() => node.close());
 
-    const view = await counterService().follow(node);
+    const view = counterService().follow(node);
 
     node.close();
 
     assert.equal(
       await Promise.race([
-        view.local.ready.then(() => "settled"),
+        view.ready().then(() => "settled"),
         new Promise((resolve) => setTimeout(() => resolve("pending"), 200)),
       ]),
       "settled",
     );
   });
 
-  test("subscribe streams state without a follow", async (t) => {
+  test("ready waits for an instance when the feed holds a stale value", async (t) => {
+    const node = new Node({ cluster: "ready-stale" });
+    node.events.on("error", () => {});
+    t.after(() => node.close());
+
+    const counter = counterService();
+    const owner = counter.serve();
+    await owner.attach(node);
+
+    const first = counter.follow(node);
+    await first.ready();
+    assert.equal(first.local.state, 0);
+
+    owner.detach();
+    await waitFor(() => !node.has("counter"));
+
+    const view = counter.follow(node);
+    assert.equal(view.local.state, 0);
+
+    let settled = false;
+    void view.ready().then(() => {
+      settled = true;
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(settled, false);
+
+    await counter.serve().attach(node);
+    await view.ready();
+    assert.equal(settled, true);
+  });
+
+  test("ready times out before a snapshot arrives", async (t) => {
+    const node = new Node({ cluster: "ready-timeout" });
+    node.events.on("error", () => {});
+    t.after(() => node.close());
+
+    const originalWatch = node.watch.bind(node);
+    let open = 0;
+
+    node.watch = ((...args: Parameters<typeof node.watch>) => {
+      open++;
+
+      const off = originalWatch(...args);
+
+      return () => {
+        open--;
+        off();
+      };
+    }) as typeof node.watch;
+
+    const view = counterService().follow(node);
+
+    await assert.rejects(
+      view.ready({ timeout: 20 }),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "TIMEOUT",
+    );
+
+    assert.equal(open, 1);
+
+    const pending = new AbortController();
+
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(
+        view.ready({ timeout: 20, signal: pending.signal }),
+        (error: SwarmError) =>
+          error instanceof SwarmError && error.code === "TIMEOUT",
+      );
+      assert.equal(getEventListeners(pending.signal, "abort").length, 0);
+    }
+
+    await assert.rejects(
+      view.ready({ timeout: -1 }),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "INVALID_TIMEOUT",
+    );
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await assert.rejects(
+      view.ready({ signal: controller.signal }),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "CANCELLED",
+    );
+
+    node.register("counter", { $snapshot: () => new Promise(() => {}) });
+
+    await assert.rejects(
+      Promise.race([
+        view.ready({ timeout: 20 }),
+        new Promise((resolve, reject) =>
+          setTimeout(() => reject(new Error("still waiting")), 100),
+        ),
+      ]),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "TIMEOUT",
+    );
+
+    const waiting = view.ready();
+    let state = "pending";
+
+    void waiting.then(
+      () => {
+        state = "ready";
+      },
+      () => {
+        state = "settled";
+      },
+    );
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(state, "pending");
+
+    view.unfollow();
+
+    await assert.rejects(
+      Promise.race([
+        waiting,
+        new Promise((resolve, reject) =>
+          setTimeout(() => reject(new Error("still waiting")), 100),
+        ),
+      ]),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "CANCELLED",
+    );
+
+    assert.equal(state, "settled");
+    assert.equal(open, 0);
+  });
+
+  test("subscribe streams state from a view", async (t) => {
     const { a, b } = await pair("shared-subscribe");
     const counter = counterService();
     const seen: number[] = [];
@@ -549,7 +689,8 @@ describe("defineService", () => {
 
     const hooks: Error[] = [];
 
-    const off = counter.subscribe(b, (next) => seen.push(next), {
+    const view = counter.follow(b);
+    const off = view.subscribe((next) => seen.push(next), {
       onError: (error) => hooks.push(error),
     });
 
@@ -560,19 +701,26 @@ describe("defineService", () => {
 
     await counter.serve().attach(a);
     await waitFor(() => seen.length === 1);
+    await view.ready();
+    assert.equal(view.local.state, 0);
 
     const replayed: number[] = [];
-    const offReplay = counter.subscribe(b, (next) => replayed.push(next));
+    const remotes: unknown[] = [];
+    const offReplay = view.subscribe((next, remote) => {
+      replayed.push(next);
+      remotes.push(remote);
+    });
 
     assert.deepEqual(replayed, [0]);
+    assert.equal(remotes[0], view.remote);
 
-    await counter.remote(b).add(3);
+    await view.remote().add(3);
     await waitFor(() => seen.length === 2);
 
     off();
     offReplay();
 
-    await counter.remote(b).add(4);
+    await view.remote().add(4);
     assert.deepEqual(seen, [0, 3]);
     assert.deepEqual(replayed, [0, 3]);
 
@@ -618,17 +766,21 @@ describe("defineService", () => {
       return originalSubscribe(...args);
     }) as typeof b.subscribe;
 
-    const views = [] as Array<Awaited<ReturnType<typeof counter.follow>>>;
+    const views = [] as Array<ReturnType<typeof counter.follow>>;
 
     const subscribed: number[] = [];
-    const off = counter.subscribe(b, (next) => subscribed.push(next));
+    const watcher = counter.follow(b);
+
+    await watcher.ready();
+
+    const off = watcher.subscribe((next) => subscribed.push(next));
 
     for (let i = 0; i < 100; i++) {
-      views.push(await counter.follow(b));
+      views.push(counter.follow(b));
     }
 
     assert.equal(pulls, 1);
-    assert.equal(watches, 1);
+    assert.equal(watches, 2);
     assert.equal(subscriptions, 1);
     assert.deepEqual(subscribed, [0]);
 
@@ -640,23 +792,26 @@ describe("defineService", () => {
     const last = views.at(-1)!;
 
     for (const view of views.slice(0, -1)) {
-      view.local.unfollow();
+      view.unfollow();
     }
 
-    await last.add(2);
+    await last.remote().add(2);
     await waitFor(() => last.local.state === 2);
 
     assert.equal(first.local.state, 0);
 
-    last.local.unfollow();
+    last.unfollow();
 
     assert.deepEqual(subscribed, [0, 2]);
     off();
+    watcher.unfollow();
 
-    await counter.follow(b);
+    const fresh = counter.follow(b);
+
+    await fresh.ready();
 
     assert.equal(pulls, 2);
-    assert.equal(watches, 2);
+    assert.equal(watches, 4);
     assert.equal(subscriptions, 2);
   });
 
@@ -665,14 +820,15 @@ describe("defineService", () => {
 
     t.after(() => node.close());
 
-    const reserved = defineService({
-      name: "reserved",
-      state: () => 0,
-      actions: () => ({ local: () => 0 }),
-    });
     const plain = defineService({
       name: "plain",
       actions: () => ({ ping: () => "pong" }),
+    });
+
+    const reserved = defineService({
+      name: "reserved-snapshot",
+      state: () => 0,
+      actions: () => ({ $snapshot: () => 0 }),
     });
 
     await assert.rejects(
@@ -681,30 +837,45 @@ describe("defineService", () => {
         error instanceof SwarmError && error.code === "RESERVED_ACTION",
     );
 
-    await assert.rejects(
-      plain.follow(node),
-      (error: SwarmError) =>
-        error instanceof SwarmError && error.code === "NO_STATE",
-    );
+    for (const name of ["local", "subscribe", "remote", "call", "callTo", "callAll"]) {
+      const service = defineService({
+        name: `open-${name}`,
+        actions: () => ({ [name]: () => name }),
+      });
+
+      await service.serve().attach(node);
+      assert.equal(await service.follow(node).remote()[name](), name);
+    }
+
+    const view = plain.follow(node);
 
     assert.throws(
-      () => plain.subscribe(node, () => {}),
+      () => view.subscribe(() => {}),
       (error: SwarmError) =>
         error instanceof SwarmError && error.code === "NO_STATE",
     );
 
+    let settled = false;
+    void view.ready().then(() => {
+      settled = true;
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(settled, false);
+
     await plain.serve().attach(node);
+    await view.ready();
+    assert.equal(settled, true);
 
     const controller = new AbortController();
     controller.abort();
 
-    const proxy = plain.remote(node);
+    const proxy = view.remote();
     assert.equal(await proxy, proxy);
     assert.equal(Reflect.get(proxy, Symbol.toStringTag), undefined);
     assert.equal(await proxy.ping(), "pong");
 
     await assert.rejects(
-      plain.remote(node, { signal: controller.signal }).ping(),
+      view.remote({ signal: controller.signal }).ping(),
       (error: SwarmError) =>
         error instanceof SwarmError && error.code === "CANCELLED",
     );
@@ -725,7 +896,7 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "counter"),
     );
 
-    const view = await counter.follow(b);
+    const view = counter.follow(b);
 
     b.publish(topic, { version: 1, value: 9 });
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
@@ -764,11 +935,11 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "counter"),
     );
 
-    const view = await counter.follow(b);
+    const view = counter.follow(b);
 
     view.local.onChange((next) => seen.push(next));
 
-    await counter.remote(a).burst();
+    await counter.follow(a).remote().burst();
     await waitFor(() => seen.length > 0);
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
 
@@ -833,9 +1004,9 @@ describe("defineService", () => {
     await resumed.attach(b);
     await waitFor(() => a.has("counter") && a.has("api") && a.has("late"));
 
-    assert.equal(await counter.remote(a).value(), 0);
-    assert.equal(await api.remote(a).ping(), "pong");
-    assert.equal(await late.remote(a).value(), 0);
+    assert.equal(await counter.follow(a).remote().value(), 0);
+    assert.equal(await api.follow(a).remote().ping(), "pong");
+    assert.equal(await late.follow(a).remote().value(), 0);
 
     const slow = defineService({
       name: "slow",
@@ -888,19 +1059,21 @@ describe("defineService", () => {
 
     await counter.serve().attach(a);
 
-    await counter.remote(a).add(2);
+    await counter.follow(a).remote().add(2);
 
-    assert.equal(await counter.remote(a).value(), 2);
+    assert.equal(await counter.follow(a).remote().value(), 2);
     assert.deepEqual(calls, ["add", "value"]);
 
-    await assert.rejects(counter.remote(a).boom());
+    await assert.rejects(counter.follow(a).remote().boom());
     assert.deepEqual(calls, ["add", "value", "boom"]);
 
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "counter"),
     );
 
-    const view = await counter.follow(b);
+    const view = counter.follow(b);
+
+    await view.ready();
 
     assert.equal(view.local.state, 2);
     assert.deepEqual(calls, ["add", "value", "boom"]);

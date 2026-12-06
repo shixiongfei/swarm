@@ -14,12 +14,23 @@ import { createFeed, sharedTopic } from "./feed.ts";
 import { hasOwn } from "./object.ts";
 import { createOwnerService } from "./owner.ts";
 import { createService } from "./service.ts";
-import type { Feed, FollowOptions, LocalState, View } from "./feed.ts";
+import { assertTimeout, withWait } from "./timeout.ts";
+import type { Feed, View } from "./feed.ts";
+import type { WaitOptions } from "./timeout.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { CallOptions, Node } from "./node.ts";
 import type { StateApi } from "./owner.ts";
 import type { CallResult } from "./router.ts";
 import type { Service } from "./service.ts";
+
+export type FollowOptions = {
+  onError?: (error: Error) => void;
+};
+
+export type LocalState<T> = {
+  readonly state: T | undefined;
+  onChange(handler: (next: T) => void): () => void;
+};
 
 export type RemoteActions<M extends Methods> = {
   [K in Exclude<keyof M, typeof Symbol.dispose>]: M[K] extends (
@@ -44,22 +55,27 @@ export type ActionHook = (
   name: string,
 ) => (ctx: CallContext, ...args: unknown[]) => unknown;
 
-export type ServiceView<T, M extends Methods> = RemoteActions<M> & {
+export type RemoteApi<M extends Methods> = {
+  (options?: CallOptions): RemoteActions<M>;
+  to(nodeId: string, options?: CallOptions): RemoteActions<M>;
+  all(options?: CallOptions): RemoteAll<M>;
+};
+
+export type ServiceView<T, M extends Methods> = {
   readonly local: LocalState<T>;
+  readonly remote: RemoteApi<M>;
+  ready(options?: WaitOptions): Promise<void>;
+  unfollow(): void;
+  subscribe(
+    handler: (state: T, remote: RemoteApi<M>) => void,
+    options?: FollowOptions,
+  ): () => void;
 };
 
 export type ServiceDefinition<T, M extends Methods> = {
   readonly name: string;
   serve(): Service<M>;
-  follow(node: Node, options?: FollowOptions): Promise<ServiceView<T, M>>;
-  subscribe(
-    node: Node,
-    handler: (state: T) => void,
-    options?: FollowOptions,
-  ): () => void;
-  remote(node: Node, options?: CallOptions): RemoteActions<M>;
-  to(node: Node, nodeId: string, options?: CallOptions): RemoteActions<M>;
-  all(node: Node, options?: CallOptions): RemoteAll<M>;
+  follow(node: Node, options?: FollowOptions): ServiceView<T, M>;
 };
 
 export type StatefulOptions<T, M extends Methods> = {
@@ -80,7 +96,7 @@ export type StatelessOptions<M extends Methods> = {
   actions: (ctx: { node: Node }) => M | Promise<M>;
 };
 
-const reserved = ["local", "$snapshot"] as const;
+const reserved = ["$snapshot"] as const;
 
 function actionProxy<T>(
   invoke: (method: string, args: unknown[]) => unknown,
@@ -229,84 +245,145 @@ export function defineService<T, M extends Methods>(
       );
     },
 
-    async follow(node: Node, followOptions: FollowOptions = {}) {
-      if (initial === undefined) {
-        throw noState();
+    follow(node: Node, followOptions: FollowOptions = {}) {
+      const feed = initial === undefined ? undefined : obtain(node);
+      const opened =
+        feed === undefined ? undefined : open(node, feed, followOptions);
+      const view = opened?.view;
+
+      if (feed !== undefined && !feed.hasValue && !feed.pulling) {
+        void feed.pull();
       }
 
-      const feed = obtain(node);
-      const { view, close } = open(node, feed, followOptions);
+      const closed = new AbortController();
 
-      if (!feed.hasValue) {
-        await feed.pull();
-      }
+      const current = (options: WaitOptions) => {
+        const instance = node.waitFor(name, options).then(
+          () => {},
+          (error: unknown) => {
+            if (error instanceof SwarmError && error.code === "CLOSED") {
+              return;
+            }
+            throw error;
+          },
+        );
+
+        return feed === undefined
+          ? instance
+          : Promise.all([feed.ready, instance]).then(() => {});
+      };
 
       const local: LocalState<T> = {
         get state() {
-          return view.value;
+          return view?.value;
         },
-        ready: feed.ready,
         onChange(handler) {
+          if (view === undefined) {
+            return () => {};
+          }
+
           view.handlers.add(handler);
 
           return () => {
             view.handlers.delete(handler);
           };
         },
-        unfollow: close,
       };
 
-      const remote = actionProxy<RemoteActions<M>>((method, args) =>
-        node.call(name, method, args),
+      const remote = Object.assign(
+        (options?: CallOptions) =>
+          actionProxy<RemoteActions<M>>((method, args) =>
+            node.call(name, method, args, options),
+          ),
+        {
+          to(nodeId: string, options?: CallOptions) {
+            return actionProxy<RemoteActions<M>>((method, args) =>
+              node.callTo(nodeId, name, method, args, options),
+            );
+          },
+          all(options?: CallOptions) {
+            return actionProxy<RemoteAll<M>>((method, args) =>
+              node.callAll(name, method, args, options),
+            );
+          },
+        },
       );
 
-      return new Proxy(remote, {
-        get: (target, property, receiver) =>
-          property === "local"
-            ? local
-            : Reflect.get(target, property, receiver),
-      }) as unknown as ServiceView<T, M>;
-    },
+      return {
+        local,
 
-    subscribe(
-      node: Node,
-      handler: (state: T) => void,
-      options: FollowOptions = {},
-    ) {
-      if (initial === undefined) {
-        throw noState();
-      }
+        remote,
 
-      const feed = obtain(node);
-      const { view, close } = open(node, feed, options);
+        ready(options: WaitOptions = {}) {
+          const { timeout, signal } = options;
 
-      view.handlers.add(handler);
+          if (timeout !== undefined) {
+            try {
+              assertTimeout(timeout);
+            } catch (err) {
+              return Promise.reject(err);
+            }
+          }
 
-      if (feed.hasValue) {
-        handler(feed.value as T);
-      } else if (!feed.pulling) {
-        void feed.pull();
-      }
+          const call = new AbortController();
+          const releases: Array<() => void> = [];
 
-      return close;
-    },
+          for (const source of [closed.signal, signal]) {
+            if (source === undefined) {
+              continue;
+            }
 
-    remote(node: Node, options?: CallOptions) {
-      return actionProxy<RemoteActions<M>>((method, args) =>
-        node.call(name, method, args, options),
-      );
-    },
+            if (source.aborted) {
+              call.abort();
+              continue;
+            }
 
-    to(node: Node, nodeId: string, options?: CallOptions) {
-      return actionProxy<RemoteActions<M>>((method, args) =>
-        node.callTo(nodeId, name, method, args, options),
-      );
-    },
+            const onAbort = () => call.abort();
 
-    all(node: Node, options?: CallOptions) {
-      return actionProxy<RemoteAll<M>>((method, args) =>
-        node.callAll(name, method, args, options),
-      );
+            source.addEventListener("abort", onAbort, { once: true });
+            releases.push(() => source.removeEventListener("abort", onAbort));
+          }
+
+          return withWait(
+            current({ signal: call.signal }),
+            { timeout, signal: call.signal },
+            () =>
+              new SwarmError("timeout", "TIMEOUT", `wait timed out: ${name}`),
+            () => {
+              for (const off of releases) {
+                off();
+              }
+
+              call.abort();
+            },
+          );
+        },
+
+        unfollow() {
+          closed.abort();
+          opened?.close();
+        },
+
+        subscribe(handler, options: FollowOptions = {}) {
+          if (initial === undefined) {
+            throw noState();
+          }
+
+          const feed = obtain(node);
+          const subscription = open(node, feed, options);
+          const deliver = (state: T) => handler(state, remote);
+
+          subscription.view.handlers.add(deliver);
+
+          if (feed.hasValue) {
+            deliver(feed.value as T);
+          } else if (!feed.pulling) {
+            void feed.pull();
+          }
+
+          return subscription.close;
+        },
+      };
     },
   };
 }
