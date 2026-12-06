@@ -50,11 +50,6 @@ export type RemoteAll<M extends Methods> = {
     : never;
 };
 
-export type ActionHook = (
-  next: (ctx: CallContext, ...args: unknown[]) => unknown,
-  name: string,
-) => (ctx: CallContext, ...args: unknown[]) => unknown;
-
 export type RemoteApi<M extends Methods> = {
   (options?: CallOptions): RemoteActions<M>;
   to(nodeId: string, options?: CallOptions): RemoteActions<M>;
@@ -81,7 +76,6 @@ export type ServiceDefinition<T, M extends Methods> = {
 export type StatefulOptions<T, M extends Methods> = {
   name: string;
   requires?: string[];
-  hook?: ActionHook;
   resetState?: boolean;
   state: () => T | Promise<T>;
   actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
@@ -90,7 +84,6 @@ export type StatefulOptions<T, M extends Methods> = {
 export type StatelessOptions<M extends Methods> = {
   name: string;
   requires?: string[];
-  hook?: ActionHook;
   resetState?: undefined;
   state?: undefined;
   actions: (ctx: { node: Node }) => M | Promise<M>;
@@ -127,7 +120,6 @@ export function defineService<T, M extends Methods>(
   const topic = sharedTopic(name);
   const initial = options.state;
   const requires = options.requires;
-  const hook = options.hook;
   const resetState = options.resetState;
   const feeds = new WeakMap<Node, Feed<T>>();
 
@@ -212,12 +204,6 @@ export function defineService<T, M extends Methods>(
           `action ${key} is reserved`,
           false,
         );
-      }
-    }
-
-    if (hook !== undefined) {
-      for (const [key, method] of Object.entries(methods)) {
-        methods[key] = hook(method, key);
       }
     }
 
