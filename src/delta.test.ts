@@ -15,14 +15,14 @@ import { applyDelta, diffState, isDelta } from "./delta.ts";
 import { isObject, isPlainObject } from "./object.ts";
 import type { Delta } from "./delta.ts";
 
-const frame = (ops: Delta["ops"]): Delta => ({ version: 1, from: 0, ops });
+const frame = (ops: Delta["ops"]): Delta => ({ version: 1, since: 0, ops });
 
 describe("delta helpers", () => {
   test("isDelta accepts only framed operation lists", () => {
-    assert.equal(isDelta({ version: 1, from: 0, ops: [] }), true);
-    assert.equal(isDelta({ version: 1, from: 0, ops: {} }), false);
+    assert.equal(isDelta({ version: 1, since: 0, ops: [] }), true);
+    assert.equal(isDelta({ version: 1, since: 0, ops: {} }), false);
     assert.equal(isDelta({ version: 1, ops: [] }), false);
-    assert.equal(isDelta({ version: "1", from: 0, ops: [] }), false);
+    assert.equal(isDelta({ version: "1", since: 0, ops: [] }), false);
     assert.equal(isDelta([1, 0, []]), false);
     assert.equal(isDelta(null), false);
   });

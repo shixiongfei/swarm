@@ -12,7 +12,7 @@
 import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
 import { readonly } from "./object.ts";
-import { createStore } from "./store.ts";
+import { createStore, snapshotMethod } from "./store.ts";
 import type { Node } from "./node.ts";
 
 export const sharedTopic = (name: string) => `$swarm:${name}`;
@@ -74,6 +74,7 @@ export function createFeed<T>(
     },
 
     apply(input) {
+      const before = store.raw;
       const result = store.apply(input);
 
       if (result === "gap") {
@@ -85,12 +86,17 @@ export function createFeed<T>(
         return;
       }
 
-      const value = readonly(store.raw as T);
-
       feed.version = store.version;
-      feed.value = value;
       feed.hasValue = true;
       feed.resolveReady();
+
+      if (store.raw === before) {
+        return;
+      }
+
+      const value = readonly(store.raw as T);
+
+      feed.value = value;
 
       for (const view of feed.views) {
         view.value = value;
@@ -110,7 +116,9 @@ export function createFeed<T>(
         return feed.pulling;
       }
 
-      const task = node.call(name, "$snapshot").then(
+      const since = store.raw === undefined ? null : store.version;
+
+      const task = node.call(name, snapshotMethod, [since]).then(
         (snapshot) => feed.apply(snapshot),
         (failure: unknown) => {
           const error =

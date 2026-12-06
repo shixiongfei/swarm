@@ -21,7 +21,7 @@ export type StateOp =
 
 export type Delta = {
   version: number;
-  from: number;
+  since: number;
   ops: StateOp[];
 };
 
@@ -36,7 +36,7 @@ export function isDelta(value: unknown): value is Delta {
 
   return (
     Number.isInteger(delta.version) &&
-    Number.isInteger(delta.from) &&
+    Number.isInteger(delta.since) &&
     Array.isArray(delta.ops)
   );
 }

@@ -16,7 +16,7 @@ import { SwarmError, isRetriable } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
 import { sharedTopic } from "./feed.ts";
 import { createService } from "./service.ts";
-import { createStore } from "./store.ts";
+import { createStore, snapshotMethod, snapshotReply } from "./store.ts";
 import type { Delta } from "./delta.ts";
 import type { Snapshot } from "./store.ts";
 import type { CallContext, Methods } from "./local.ts";
@@ -132,11 +132,11 @@ export function createOwnerService<T, M extends Methods>(
           return;
         }
 
-        const from = version;
+        const since = version;
 
         version = Math.max(Date.now(), version + 1);
         baseline = current;
-        node.publish(topic, { version, from, ops } satisfies Delta);
+        node.publish(topic, { version, since, ops } satisfies Delta);
       };
 
       const emit = (snapshot = false) => {
@@ -193,7 +193,13 @@ export function createOwnerService<T, M extends Methods>(
 
       const methods = await buildMethods(node, state);
 
-      methods["$snapshot"] = () => ({ version, value: current });
+      methods[snapshotMethod] = (_ctx: CallContext, since?: unknown) =>
+        snapshotReply(
+          store,
+          version,
+          baseline === undefined ? current : baseline,
+          typeof since === "number" ? since : null,
+        );
 
       return methods as M;
     },
@@ -260,7 +266,7 @@ export function createOwnerService<T, M extends Methods>(
     };
 
     try {
-      node.call(name, "$snapshot").then((snapshot) => {
+      node.call(name, snapshotMethod).then((snapshot) => {
         if (host === node) {
           store.apply(snapshot);
         }

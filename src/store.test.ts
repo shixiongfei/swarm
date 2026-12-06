@@ -11,7 +11,7 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { createStore, isSnapshot } from "./store.ts";
+import { createStore, isSnapshot, snapshotReply } from "./store.ts";
 
 describe("store helpers", () => {
   test("isSnapshot accepts only versioned frames", () => {
@@ -19,7 +19,7 @@ describe("store helpers", () => {
     assert.equal(isSnapshot({ version: 1, value: 0 }), true);
     assert.equal(isSnapshot({ version: 1 }), false);
     assert.equal(isSnapshot({ version: 1.5, value: 0 }), false);
-    assert.equal(isSnapshot({ from: 0, ops: [] }), false);
+    assert.equal(isSnapshot({ since: 0, ops: [] }), false);
     assert.equal(isSnapshot("snapshot"), false);
   });
 
@@ -45,7 +45,7 @@ describe("store helpers", () => {
     assert.equal(
       store.apply({
         version: 6,
-        from: 5,
+        since: 5,
         ops: [
           ["set", ["hp"], 90],
           ["push", ["tags"], ["b"]],
@@ -57,11 +57,11 @@ describe("store helpers", () => {
     assert.equal(store.version, 6);
 
     assert.equal(
-      store.apply({ version: 6, from: 5, ops: [["set", ["hp"], 1]] }),
+      store.apply({ version: 6, since: 5, ops: [["set", ["hp"], 1]] }),
       "stale",
     );
     assert.equal(
-      store.apply({ version: 7, from: 6, ops: [["set", ["hp"], 80]] }),
+      store.apply({ version: 7, since: 6, ops: [["set", ["hp"], 80]] }),
       "applied",
     );
     assert.deepEqual(store.raw, { hp: 80, tags: ["a", "b"] });
@@ -71,7 +71,7 @@ describe("store helpers", () => {
     const missing = createStore<{ hp: number }>();
 
     assert.equal(
-      missing.apply({ version: 1, from: 0, ops: [["set", ["hp"], 1]] }),
+      missing.apply({ version: 1, since: 0, ops: [["set", ["hp"], 1]] }),
       "gap",
     );
     assert.equal(missing.raw, undefined);
@@ -82,7 +82,7 @@ describe("store helpers", () => {
     drifted.apply({ version: 5, value: { hp: 100 } });
 
     assert.equal(
-      drifted.apply({ version: 7, from: 6, ops: [["set", ["hp"], 1]] }),
+      drifted.apply({ version: 7, since: 6, ops: [["set", ["hp"], 1]] }),
       "gap",
     );
     assert.equal(drifted.raw, undefined);
@@ -92,7 +92,7 @@ describe("store helpers", () => {
     broken.apply({ version: 5, value: { hp: 100 } });
 
     assert.equal(
-      broken.apply({ version: 6, from: 5, ops: [["set", ["hp", "deep"], 1]] }),
+      broken.apply({ version: 6, since: 5, ops: [["set", ["hp", "deep"], 1]] }),
       "gap",
     );
     assert.equal(broken.raw, undefined);
@@ -113,8 +113,46 @@ describe("store helpers", () => {
     assert.equal(store.raw, undefined);
     assert.equal(store.version, Number.NEGATIVE_INFINITY);
     assert.equal(
-      store.apply({ version: 6, from: 5, ops: [["set", ["hp"], 1]] }),
+      store.apply({ version: 6, since: 5, ops: [["set", ["hp"], 1]] }),
       "gap",
     );
+  });
+
+  test("replies with the smallest frame the caller can apply", () => {
+    const store = createStore<{ hp: number; tags: string[] }>();
+    const current = { hp: 90, tags: [] };
+    const cached = { hp: 100, tags: [] };
+
+    assert.deepEqual(snapshotReply(store, 5, current, null), {
+      version: 5,
+      value: current,
+    });
+
+    store.apply({ version: 5, value: cached });
+
+    assert.equal(snapshotReply(store, 5, current, 5), null);
+
+    assert.deepEqual(snapshotReply(store, 6, current, 5), {
+      version: 6,
+      since: 5,
+      ops: [["set", ["hp"], 90]],
+    });
+
+    assert.deepEqual(snapshotReply(store, 6, cached, 5), {
+      version: 6,
+      since: 5,
+      ops: [],
+    });
+
+    assert.deepEqual(snapshotReply(store, 6, current, 4), {
+      version: 6,
+      value: current,
+    });
+
+    const reply = snapshotReply(store, 6, cached, 5);
+
+    assert.equal(store.apply(reply), "applied");
+    assert.equal(store.raw, cached);
+    assert.equal(store.version, 6);
   });
 });

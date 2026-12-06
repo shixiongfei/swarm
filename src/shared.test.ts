@@ -15,6 +15,7 @@ import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { defineService } from "./shared.ts";
 import { sharedTopic } from "./feed.ts";
+import { snapshotMethod } from "./store.ts";
 import type { CallResult } from "./router.ts";
 import { freePort, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
@@ -424,7 +425,7 @@ describe("defineService", () => {
 
     a.publish(sharedTopic("gap"), {
       version: Date.now() + 60_000,
-      from: -1,
+      since: -1,
       ops: [["set", ["hp"], 1]],
     });
 
@@ -1754,6 +1755,94 @@ describe("defineService", () => {
     await waitFor(() => view.local.state === 7);
 
     assert.equal(view.local.state, 7);
+  });
+
+  test("answers a pull with the smallest frame that fits the caller", async (t) => {
+    const { a, b } = await pair("shared-pull");
+    const counter = counterService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve().attach(a);
+    await counter.serve().attach(b);
+
+    await waitFor(() => a.has("counter") !== b.has("counter"));
+
+    const owner = a.has("counter") ? a : b;
+    const follower = owner === a ? b : a;
+    const view = counter.follow(follower);
+
+    await view.ready();
+    await view.remote().add(5);
+    await waitFor(() => view.local.state === 5);
+
+    const full = (await follower.call("counter", snapshotMethod, [null])) as {
+      version: number;
+      value: number;
+    };
+
+    assert.equal(full.value, 5);
+    assert.equal(
+      await follower.call("counter", snapshotMethod, [full.version]),
+      null,
+    );
+
+    owner.close();
+    await waitFor(() => follower.has("counter"), 3000);
+
+    await waitFor(async () => {
+      const reply = (await follower.call("counter", snapshotMethod, [null])) as {
+        version: number;
+      };
+
+      return reply.version > full.version;
+    });
+
+    const inherited = (await follower.call(
+      "counter",
+      snapshotMethod,
+      [full.version],
+    )) as { since: number; ops: unknown[] };
+
+    assert.equal(inherited.since, full.version);
+    assert.deepEqual(inherited.ops, []);
+  });
+
+  test("answers a pull with the frame it already published, not a pending write", async (t) => {
+    const a = new Node({ cluster: "shared-pending" });
+
+    t.after(() => a.close());
+
+    const probe = defineService({
+      name: "probe",
+      state: () => ({ list: [] as number[], count: 0 }),
+      actions: ({ node, state }) => ({
+        seed: (_ctx: CallContext) => {
+          const value = state.get();
+
+          state.set({ ...value, count: 1 });
+        },
+        dirty: (_ctx: CallContext) => {
+          const value = state.get();
+
+          state.set({ ...value, list: [...value.list, 7] });
+
+          return node.call("probe", snapshotMethod, [null]);
+        },
+      }),
+    });
+
+    await probe.serve().attach(a);
+    await a.call("probe", "seed", []);
+
+    const reply = (await a.call("probe", "dirty", [])) as {
+      value: { list: number[]; count: number };
+    };
+
+    assert.deepEqual(reply.value, { list: [], count: 1 });
   });
 
   test("merges writes within a tick into one publish", async (t) => {

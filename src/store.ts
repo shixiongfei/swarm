@@ -9,8 +9,11 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { applyDelta, isDelta } from "./delta.ts";
+import { applyDelta, diffState, isDelta } from "./delta.ts";
 import { hasOwn, isObject } from "./object.ts";
+import type { Delta } from "./delta.ts";
+
+export const snapshotMethod = "$snapshot";
 
 export type Snapshot<T> = {
   version: number;
@@ -59,7 +62,7 @@ export function createStore<T>(): Store<T> {
         return "stale";
       }
 
-      if (store.raw === undefined || input.from !== store.version) {
+      if (store.raw === undefined || input.since !== store.version) {
         store.version = Number.NEGATIVE_INFINITY;
         store.raw = undefined;
 
@@ -88,4 +91,25 @@ export function createStore<T>(): Store<T> {
   };
 
   return store;
+}
+
+export function snapshotReply<T>(
+  store: Store<T>,
+  version: number,
+  published: T,
+  since: number | null,
+): Snapshot<T> | Delta | null {
+  if (since === version) {
+    return null;
+  }
+
+  if (
+    typeof since === "number" &&
+    since === store.version &&
+    store.raw !== undefined
+  ) {
+    return { version, since, ops: diffState(store.raw, published) };
+  }
+
+  return { version, value: published };
 }

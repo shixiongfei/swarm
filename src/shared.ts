@@ -14,6 +14,7 @@ import { createFeed, sharedTopic } from "./feed.ts";
 import { hasOwn } from "./object.ts";
 import { createOwnerService } from "./owner.ts";
 import { createService } from "./service.ts";
+import { snapshotMethod } from "./store.ts";
 import { toSignals, withTimeout } from "./timeout.ts";
 import type { Feed, View } from "./feed.ts";
 import type { WaitOptions } from "./timeout.ts";
@@ -95,7 +96,7 @@ export type StatelessOptions<M extends Methods> = {
   actions: (ctx: { node: Node }) => M | Promise<M>;
 };
 
-const reserved = ["$snapshot"] as const;
+const reserved = [snapshotMethod];
 
 function actionProxy<T>(
   invoke: (method: string, args: unknown[]) => unknown,
