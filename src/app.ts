@@ -39,6 +39,11 @@ export type App = {
     definition: ServiceDefinition<T, M>,
     options?: FollowOptions,
   ): Promise<ServiceView<T, M>>;
+  subscribe<T, M extends Methods>(
+    definition: ServiceDefinition<T, M>,
+    handler: (state: T) => void,
+    options?: FollowOptions,
+  ): () => void;
 };
 
 function duplicate(service: Service) {
@@ -113,7 +118,7 @@ class AppImpl implements App {
     this.node = new Node(options.node);
 
     for (const service of this.services) {
-      this.subscribe(service);
+      this.track(service);
     }
 
     if (options.onError !== undefined) {
@@ -212,7 +217,7 @@ class AppImpl implements App {
     }
 
     this.services.push(service);
-    this.subscribe(service);
+    this.track(service);
 
     if (this.started) {
       let failure;
@@ -269,6 +274,28 @@ class AppImpl implements App {
     return view;
   }
 
+  subscribe<T, M extends Methods>(
+    definition: ServiceDefinition<T, M>,
+    handler: (state: T) => void,
+    options?: FollowOptions,
+  ) {
+    if (this.stopped) {
+      throw closed();
+    }
+
+    const unsubscribe = definition.subscribe(this.node, handler, options);
+
+    if (this.stopped) {
+      unsubscribe();
+
+      throw closed();
+    }
+
+    this.unsubscribes.set(unsubscribe, unsubscribe);
+
+    return unsubscribe;
+  }
+
   stop() {
     if (this.closing === undefined) {
       this.closing = this.shutdown();
@@ -293,7 +320,7 @@ class AppImpl implements App {
     this.unsubscribes.clear();
   }
 
-  private subscribe(service: Service) {
+  private track(service: Service) {
     if (this.unsubscribes.has(service)) {
       return;
     }

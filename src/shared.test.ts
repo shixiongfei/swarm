@@ -537,6 +537,48 @@ describe("defineService", () => {
     );
   });
 
+  test("subscribe streams state without a follow", async (t) => {
+    const { a, b } = await pair("shared-subscribe");
+    const counter = counterService();
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const hooks: Error[] = [];
+
+    const off = counter.subscribe(b, (next) => seen.push(next), {
+      onError: (error) => hooks.push(error),
+    });
+
+    assert.equal(typeof off, "function");
+    assert.deepEqual(seen, []);
+    await waitFor(() => hooks.length === 1);
+    assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
+
+    await counter.serve().attach(a);
+    await waitFor(() => seen.length === 1);
+
+    const replayed: number[] = [];
+    const offReplay = counter.subscribe(b, (next) => replayed.push(next));
+
+    assert.deepEqual(replayed, [0]);
+
+    await counter.remote(b).add(3);
+    await waitFor(() => seen.length === 2);
+
+    off();
+    offReplay();
+
+    await counter.remote(b).add(4);
+    assert.deepEqual(seen, [0, 3]);
+    assert.deepEqual(replayed, [0, 3]);
+
+    off();
+  });
+
   test("shares one feed between followers and releases it with the last view", async (t) => {
     const { a, b } = await pair("shared-feed");
     const counter = counterService();
@@ -578,6 +620,9 @@ describe("defineService", () => {
 
     const views = [] as Array<Awaited<ReturnType<typeof counter.follow>>>;
 
+    const subscribed: number[] = [];
+    const off = counter.subscribe(b, (next) => subscribed.push(next));
+
     for (let i = 0; i < 100; i++) {
       views.push(await counter.follow(b));
     }
@@ -585,6 +630,7 @@ describe("defineService", () => {
     assert.equal(pulls, 1);
     assert.equal(watches, 1);
     assert.equal(subscriptions, 1);
+    assert.deepEqual(subscribed, [0]);
 
     for (const view of views) {
       assert.equal(view.local.state, 0);
@@ -603,6 +649,9 @@ describe("defineService", () => {
     assert.equal(first.local.state, 0);
 
     last.local.unfollow();
+
+    assert.deepEqual(subscribed, [0, 2]);
+    off();
 
     await counter.follow(b);
 
@@ -634,6 +683,12 @@ describe("defineService", () => {
 
     await assert.rejects(
       plain.follow(node),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "NO_STATE",
+    );
+
+    assert.throws(
+      () => plain.subscribe(node, () => {}),
       (error: SwarmError) =>
         error instanceof SwarmError && error.code === "NO_STATE",
     );

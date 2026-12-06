@@ -52,6 +52,11 @@ export type ServiceDefinition<T, M extends Methods> = {
   readonly name: string;
   serve(): Service<M>;
   follow(node: Node, options?: FollowOptions): Promise<ServiceView<T, M>>;
+  subscribe(
+    node: Node,
+    handler: (state: T) => void,
+    options?: FollowOptions,
+  ): () => void;
   remote(node: Node, options?: CallOptions): RemoteActions<M>;
   to(node: Node, nodeId: string, options?: CallOptions): RemoteActions<M>;
   all(node: Node, options?: CallOptions): RemoteAll<M>;
@@ -109,6 +114,63 @@ export function defineService<T, M extends Methods>(
   const hook = options.hook;
   const resetState = options.resetState;
   const feeds = new WeakMap<Node, Feed<T>>();
+
+  const obtain = (node: Node) => {
+    let feed = feeds.get(node);
+
+    if (feed === undefined) {
+      feed = createFeed<T>(node, name, topic);
+      feeds.set(node, feed);
+      feed.start();
+    }
+
+    return feed;
+  };
+
+  const open = (node: Node, feed: Feed<T>, options: FollowOptions) => {
+    const view: View<T> = {
+      value: feed.value,
+      handlers: new Set(),
+      onError: options.onError,
+      active: true,
+    };
+
+    feed.views.add(view);
+
+    return {
+      view,
+      close() {
+        if (!view.active) {
+          return;
+        }
+
+        view.active = false;
+        view.handlers.clear();
+
+        const current = feeds.get(node);
+
+        if (current !== feed) {
+          return;
+        }
+
+        current.views.delete(view);
+
+        if (current.views.size === 0) {
+          current.dispose();
+          feeds.delete(node);
+        }
+      },
+    };
+  };
+
+  const noState = () =>
+    new SwarmError(
+      "rejected",
+      "NO_STATE",
+      `service ${name} has no state`,
+      false,
+    );
+
   const build = options.actions as
     | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
     | undefined;
@@ -169,30 +231,11 @@ export function defineService<T, M extends Methods>(
 
     async follow(node: Node, followOptions: FollowOptions = {}) {
       if (initial === undefined) {
-        throw new SwarmError(
-          "rejected",
-          "NO_STATE",
-          `service ${name} has no state`,
-          false,
-        );
+        throw noState();
       }
 
-      let feed = feeds.get(node);
-
-      if (feed === undefined) {
-        feed = createFeed<T>(node, name, topic);
-        feeds.set(node, feed);
-        feed.start();
-      }
-
-      const view: View<T> = {
-        value: feed.value,
-        handlers: new Set(),
-        onError: followOptions.onError,
-        active: true,
-      };
-
-      feed.views.add(view);
+      const feed = obtain(node);
+      const { view, close } = open(node, feed, followOptions);
 
       if (!feed.hasValue) {
         await feed.pull();
@@ -210,27 +253,7 @@ export function defineService<T, M extends Methods>(
             view.handlers.delete(handler);
           };
         },
-        unfollow() {
-          if (!view.active) {
-            return;
-          }
-
-          view.active = false;
-          view.handlers.clear();
-
-          const current = feeds.get(node);
-
-          if (current !== feed) {
-            return;
-          }
-
-          current.views.delete(view);
-
-          if (current.views.size === 0) {
-            current.dispose();
-            feeds.delete(node);
-          }
-        },
+        unfollow: close,
       };
 
       const remote = actionProxy<RemoteActions<M>>((method, args) =>
@@ -243,6 +266,29 @@ export function defineService<T, M extends Methods>(
             ? local
             : Reflect.get(target, property, receiver),
       }) as unknown as ServiceView<T, M>;
+    },
+
+    subscribe(
+      node: Node,
+      handler: (state: T) => void,
+      options: FollowOptions = {},
+    ) {
+      if (initial === undefined) {
+        throw noState();
+      }
+
+      const feed = obtain(node);
+      const { view, close } = open(node, feed, options);
+
+      view.handlers.add(handler);
+
+      if (feed.hasValue) {
+        handler(feed.value as T);
+      } else if (!feed.pulling) {
+        void feed.pull();
+      }
+
+      return close;
     },
 
     remote(node: Node, options?: CallOptions) {
