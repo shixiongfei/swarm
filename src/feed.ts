@@ -11,7 +11,7 @@
 
 import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
-import { hasOwn, isObject } from "./object.ts";
+import { hasOwn, isObject, readonly } from "./object.ts";
 import type { Node } from "./node.ts";
 
 export type Snapshot<T> = {
@@ -89,7 +89,7 @@ export function createFeed<T>(
         return;
       }
 
-      const value = input.value as T;
+      const value = readonly(input.value as T);
 
       feed.version = input.version;
       feed.value = value;

@@ -125,6 +125,369 @@ describe("defineService", () => {
     assert.equal(failed.local.state, undefined);
   });
 
+  test("a follower cannot mutate the state it receives", async (t) => {
+    const { a, b } = await pair("shared-readonly");
+    const items = defineService({
+      name: "items",
+      state: () => ({ count: 0, list: [1, 2] }),
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext) =>
+          state.update((current) => ({ ...current, count: current.count + 1 })),
+        extensible: (_ctx: CallContext) => Object.isExtensible(state.get()),
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await items.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "items"),
+    );
+
+    const local = items.follow(a);
+    const remote = items.follow(b);
+
+    await local.ready();
+    await remote.ready();
+
+    for (const view of [local, remote]) {
+      const state = view.local.state;
+
+      assert.ok(state);
+      assert.throws(() => {
+        state.count = 9;
+      }, /not writable/);
+      assert.throws(() => {
+        state.list.push(3);
+      }, /not writable/);
+      assert.throws(() => {
+        Object.preventExtensions(state);
+      }, /not writable/);
+      assert.deepEqual(state, { count: 0, list: [1, 2] });
+    }
+
+    assert.equal(await local.remote().extensible(), true);
+
+    await remote.remote().add();
+    await waitFor(() => local.local.state?.count === 1);
+
+    assert.deepEqual(local.local.state, { count: 1, list: [1, 2] });
+  });
+
+  test("a follower cannot mutate dates or byte arrays it receives", async (t) => {
+    const { a, b } = await pair("shared-binary");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const clock = defineService({
+      name: "clock",
+      state: () => ({
+        at: new Date(1000),
+        bytes: new Uint8Array([1, 2, 3]),
+        buffer: Buffer.from([1, 2, 3]),
+      }),
+      actions: ({ state }) => ({
+        stamp: (_ctx: CallContext) => state.get().at.getTime(),
+        first: (_ctx: CallContext) => state.get().bytes[0],
+        buffered: (_ctx: CallContext) => state.get().buffer[0],
+      }),
+    });
+
+    await clock.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "clock"),
+    );
+
+    const host = clock.follow(a);
+    const remote = clock.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        at: Date;
+        bytes: Uint8Array;
+        buffer: Uint8Array;
+      };
+
+      state.at.setTime(999);
+      state.bytes[0] = 9;
+      state.buffer[0] = 9;
+    }
+
+    assert.equal(await host.remote().stamp(), 1000);
+    assert.equal(await host.remote().first(), 1);
+    assert.equal(await host.remote().buffered(), 1);
+    assert.equal(await remote.remote().stamp(), 1000);
+    assert.equal(await remote.remote().first(), 1);
+    assert.equal(await remote.remote().buffered(), 1);
+  });
+
+  test("a new snapshot replaces the cached date and byte copies", async (t) => {
+    const { a, b } = await pair("shared-binary-rebind");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const clock = defineService({
+      name: "rebind",
+      state: () => ({
+        count: 0,
+        at: new Date(1000),
+        bytes: new Uint8Array([1, 2, 3]),
+      }),
+      actions: ({ state }) => ({
+        bump: (_ctx: CallContext) =>
+          state.update((current) => ({ ...current, count: current.count + 1 })),
+      }),
+    });
+
+    await clock.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "rebind"),
+    );
+
+    const host = clock.follow(a);
+    const remote = clock.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        count: number;
+        at: Date;
+        bytes: Uint8Array;
+      };
+
+      state.at.setTime(999);
+      state.bytes[0] = 9;
+
+      const seen: Array<{ at: number; first: number }> = [];
+
+      view.local.onChange((next) => {
+        seen.push({ at: next.at.getTime(), first: next.bytes[0] });
+      });
+
+      await view.remote().bump();
+      await waitFor(() => seen.length > 0);
+
+      for (const entry of seen) {
+        assert.equal(entry.at, 1000);
+        assert.equal(entry.first, 1);
+      }
+    }
+  });
+
+  test("reads a frozen state through a follower view", async (t) => {
+    const { a, b } = await pair("shared-frozen");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const frozen = defineService({
+      name: "frozen",
+      state: () =>
+        Object.freeze({
+          count: 0,
+          nested: Object.freeze({ a: 1 }),
+          list: Object.freeze([1, 2, 3]),
+        }) as { count: number; nested: { a: number }; list: number[] },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext) =>
+          state.update((current) => ({ ...current, count: current.count + 1 })),
+        read: (_ctx: CallContext) => state.get().nested.a,
+      }),
+    });
+
+    await frozen.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "frozen"),
+    );
+
+    const host = frozen.follow(a);
+    const remote = frozen.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        count: number;
+        nested: { a: number };
+        list: number[];
+      };
+
+      assert.equal(state.nested.a, 1);
+      assert.deepEqual([...state.list], [1, 2, 3]);
+      assert.throws(() => {
+        state.nested.a = 9;
+      }, /not writable/);
+      assert.throws(() => {
+        state.list.push(4);
+      }, /not writable/);
+    }
+
+    await remote.remote().add();
+    await waitFor(
+      () => host.local.state?.count === 1 && remote.local.state?.count === 1,
+    );
+
+    assert.equal(await host.remote().read(), 1);
+    assert.deepEqual(host.local.state, {
+      count: 1,
+      nested: { a: 1 },
+      list: [1, 2, 3],
+    });
+  });
+
+  test("a frozen state keeps the shape a decoder produces", async (t) => {
+    const { a, b } = await pair("shared-frozen-shape");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const hidden: Record<string, unknown> = { shown: 1 };
+
+    Object.defineProperty(hidden, "secret", { value: 2, enumerable: false });
+
+    const shaped = defineService({
+      name: "shaped",
+      state: () =>
+        Object.freeze({
+          at: Object.freeze({
+            get value() {
+              return 7;
+            },
+          }),
+          hidden: Object.freeze(hidden),
+        }) as { at: { value: number }; hidden: Record<string, unknown> },
+      actions: ({ state }) => ({
+        read: (_ctx: CallContext) => state.get().at.value,
+      }),
+    });
+
+    await shaped.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "shaped"),
+    );
+
+    const host = shaped.follow(a);
+    const remote = shaped.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        at: { value: number };
+        hidden: Record<string, unknown>;
+      };
+
+      assert.deepEqual(Object.getOwnPropertyNames(state.hidden), ["shown"]);
+      assert.equal(state.at.value, 7);
+    }
+
+    assert.equal(await host.remote().read(), 7);
+  });
+
+  test("rejects a state that cannot be encoded", async (t) => {
+    const node = new Node({ cluster: "shared-encode" });
+
+    t.after(() => node.close());
+
+    const bad = defineService({
+      name: "bad",
+      state: () => ({ map: new Map([["a", 1]]) }),
+    });
+
+    await assert.rejects(
+      bad.serve().attach(node),
+      (error: SwarmError) =>
+        error.code === "ENVELOPE_INVALID" &&
+        error.message === "maps and sets cannot be encoded",
+    );
+
+    assert.equal(
+      node.registrations().some((instance) => instance.service === "bad"),
+      false,
+    );
+
+    const good = defineService({
+      name: "good",
+      state: () => ({ count: 0 }) as { count: number; extra?: unknown },
+      actions: ({ state }) => ({
+        broken: () => state.update((current) => ({ ...current, extra: new Map() })),
+        add: () =>
+          state.update((current) => ({ count: current.count + 1 })),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    await good.serve().attach(node);
+
+    const view = good.follow(node);
+
+    await view.ready();
+
+    await assert.rejects(
+      view.remote().broken(),
+      (error: SwarmError) => error.code === "ENVELOPE_INVALID",
+    );
+
+    assert.deepEqual(await view.remote().value(), { count: 0 });
+
+    await view.remote().add();
+
+    assert.equal(view.local.state?.count, 1);
+  });
+
+  test("skips a write that does not replace the state", async (t) => {
+    const node = new Node({ cluster: "shared-replace" });
+
+    t.after(() => node.close());
+
+    const same = defineService({
+      name: "same",
+      state: () => ({ count: 0 }),
+      actions: ({ state }) => ({
+        noop: (_ctx: CallContext) => state.update((current) => current),
+        replace: (_ctx: CallContext) => state.set(state.get()),
+      }),
+    });
+
+    await same.serve().attach(node);
+
+    const view = same.follow(node);
+
+    await view.ready();
+
+    let changes = 0;
+
+    view.local.onChange(() => (changes += 1));
+
+    await view.remote().noop();
+    await view.remote().replace();
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(changes, 0);
+    assert.deepEqual(view.local.state, { count: 0 });
+  });
+
   test("a throwing onChange reports to node events and keeps delivering", async (t) => {
     const { a, b } = await pair("shared-onchange");
     const counter = counterService();

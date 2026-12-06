@@ -10,6 +10,7 @@
  */
 
 import { eventlite } from "eventlite.js";
+import { assertEncodable } from "./codec.ts";
 import { SwarmError } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
 import { isSnapshot, sharedTopic } from "./feed.ts";
@@ -80,6 +81,8 @@ export function createOwnerService<T, M extends Methods>(
             : Math.max(Date.now(), cached.version + 1);
       }
 
+      assertEncodable(current);
+
       const flush = () => {
         scheduled = false;
 
@@ -116,6 +119,11 @@ export function createOwnerService<T, M extends Methods>(
       const state: StateApi<T> = {
         get: () => current,
         set: (next) => {
+          if (Object.is(current, next)) {
+            return;
+          }
+
+          assertEncodable(next);
           current = next;
           publish?.();
         },

@@ -30,6 +30,74 @@ export function isPlainObject(value: object) {
   return proto === Object.prototype || proto === null;
 }
 
+export function readonly<T>(value: T): T {
+  return readonlyValue(value, new WeakMap());
+}
+
+function readonlyValue<T>(value: T, cache: WeakMap<object, object>): T {
+  if (!isObject(value)) {
+    return value;
+  }
+
+  const cached = cache.get(value);
+
+  if (cached !== undefined) {
+    return cached as T;
+  }
+
+  if (value instanceof Date || value instanceof Uint8Array) {
+    const copy =
+      value instanceof Date ? new Date(value.getTime()) : new Uint8Array(value);
+
+    cache.set(value, copy);
+
+    return copy as T;
+  }
+
+  if (!Array.isArray(value) && !isPlainObject(value)) {
+    return value;
+  }
+
+  const target =
+    !Object.isExtensible(value) && Object.isFrozen(value)
+      ? writableCopy(value)
+      : value;
+
+  const view = new Proxy(target, {
+    get(target, key, receiver) {
+      return readonlyValue(Reflect.get(target, key, receiver), cache);
+    },
+    set: readOnly,
+    deleteProperty: readOnly,
+    defineProperty: readOnly,
+    setPrototypeOf: readOnly,
+    preventExtensions: readOnly,
+  });
+
+  cache.set(value, view);
+
+  return view as T;
+}
+
+function writableCopy(value: object) {
+  if (Array.isArray(value)) {
+    return value.slice();
+  }
+
+  const copy = { ...value };
+  const proto = Object.getPrototypeOf(value);
+
+  if (proto !== Object.prototype) {
+    Object.setPrototypeOf(copy, proto);
+  }
+
+  return copy;
+}
+
+function readOnly(): never {
+  throw new TypeError("object is not writable");
+}
+
 export function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
   if (!isObject(value) || seen.has(value)) {
     return value;
