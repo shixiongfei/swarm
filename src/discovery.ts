@@ -32,7 +32,7 @@ export type DiscoveryHostOptions = {
   self: () => PeerEntry[];
   join: (link: Link) => void;
   attach: (link: Link, auto: boolean) => void;
-  onError: (error: Error) => void;
+  onError: (error: unknown) => void;
   onReady: (directory: string) => void;
 };
 
@@ -124,6 +124,7 @@ export class Discovery {
         interval: options.interval,
         interface: options.interface,
         ttl: options.ttl,
+        onError: this.onError,
       });
 
       multicast.events.on("peers", (entries) => this.learn(entries, true));
@@ -173,13 +174,17 @@ export class Discovery {
         secret: this.secret,
         dir: options.dir,
         interval: options.interval,
+        onError: this.onError,
       });
 
       discovery.events.on("accept", (socket) => {
-        this.join(new LinkStream(socket, this.nodeId, true));
+        this.join(new LinkStream(socket, this.nodeId, true, this.onError));
       });
       discovery.events.on("connect", (socket) => {
-        this.attach(new LinkStream(socket, this.nodeId, true), true);
+        this.attach(
+          new LinkStream(socket, this.nodeId, true, this.onError),
+          true,
+        );
       });
       discovery.events.on("error", (error) => this.onError(error));
 

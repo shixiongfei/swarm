@@ -122,31 +122,49 @@ describe("Local", () => {
     );
   });
 
-  test("invoke propagates a handler exception", () => {
+  test("invoke maps a handler exception", async () => {
     const local = makeLocal();
-    const failure = new Error("boom");
+    const syncFailure = new Error("sync boom");
+    const asyncFailure = new Error("async boom");
+    const thenableFailure = new Error("thenable boom");
 
     local.register("boom", {
-      fail: () => {
-        throw failure;
+      syncFail: () => {
+        throw syncFailure;
       },
+      asyncFail: async () => {
+        throw asyncFailure;
+      },
+      thenableFail: () => ({
+        then: (_resolve: unknown, reject: (error: unknown) => void) => {
+          reject(thenableFailure);
+        },
+      }),
     });
 
     assert.throws(
-      () => local.invoke("boom", "fail", ctx, []),
-      (err: Error) => err === failure,
+      () => local.invoke("boom", "syncFail", ctx, []),
+      (err: SwarmError) =>
+        err.code === "FAILED" &&
+        err.message === "sync boom" &&
+        err.cause === syncFailure,
     );
-  });
 
-  test("invoke rejects an async handler failure", async () => {
-    const local = makeLocal();
-    local.register("boom", {
-      fail: async () => {
-        throw new Error("boom");
-      },
-    });
+    await assert.rejects(
+      local.invoke("boom", "asyncFail", ctx, []),
+      (err: SwarmError) =>
+        err.code === "FAILED" &&
+        err.message === "async boom" &&
+        err.cause === asyncFailure,
+    );
 
-    await assert.rejects(local.invoke("boom", "fail", ctx, []), /boom/);
+    await assert.rejects(
+      local.invoke("boom", "thenableFail", ctx, []),
+      (err: SwarmError) =>
+        err.code === "FAILED" &&
+        err.message === "thenable boom" &&
+        err.cause === thenableFailure,
+    );
   });
 
   test("invoke applies the call timeout", async () => {

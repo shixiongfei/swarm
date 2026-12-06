@@ -447,4 +447,31 @@ describe("UnixDiscovery", () => {
 
     assert.equal(probe.timer, undefined);
   });
+
+  test("a throwing error listener reaches the configured onError", async (t) => {
+    const dir = await tempDir();
+    const errors: unknown[] = [];
+    const discovery = new UnixDiscovery({
+      nodeId: "node-a",
+      cluster: "unix",
+      secret: "",
+      dir,
+      onError: (error) => errors.push(error),
+    });
+
+    t.after(async () => {
+      discovery.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    discovery.events.on("error", () => {
+      throw new Error("boom-unix");
+    });
+    discovery.events.emit("error", new Error("inner"));
+
+    assert.deepEqual(
+      errors.map((error) => (error as Error).message),
+      ["boom-unix"],
+    );
+  });
 });

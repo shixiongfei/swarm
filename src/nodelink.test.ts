@@ -83,6 +83,31 @@ function attachStub(
 }
 
 describe("handshake helpers", () => {
+  test("a throwing link listener goes to the configured onError", () => {
+    const reported: unknown[] = [];
+    const nodeLink = new NodeLink(new StubLink(), {
+      provider: new NodeLocal("local-node"),
+      cluster: "default",
+      passive: false,
+      startup: 1,
+      secret: "",
+      heartbeatInterval: 15000,
+      heartbeatTimeout: 45000,
+      onError: (error) => reported.push(error),
+    });
+
+    nodeLink.events.on("close", () => {
+      throw new Error("boom-close");
+    });
+
+    nodeLink.close();
+
+    assert.deepEqual(
+      reported.map((error) => (error as Error).message),
+      ["boom-close"],
+    );
+  });
+
   test("rejects a peer from another cluster", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();

@@ -11,6 +11,7 @@
 
 import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
+import { rethrowAsync } from "./events.ts";
 import { NodeLink } from "./nodelink.ts";
 import { Watcher } from "./watcher.ts";
 import type { Link } from "./link.ts";
@@ -32,9 +33,10 @@ export type NodeHubConfig = NodeLinkConfig;
 export class NodeHub implements Observable {
   readonly events = eventlite<NodeHubEvents>({
     allowDuplicate: true,
-    isolate: true,
+    isolate: { onError: (error) => this.onError(error) },
   });
 
+  private readonly onError: (error: unknown) => void;
   private readonly secret: string;
   private readonly cluster: string;
   private readonly passive: NodeLinkConfig["passive"];
@@ -47,10 +49,12 @@ export class NodeHub implements Observable {
   private readonly maxInbound?: number;
   private readonly maxInboundTimeout?: number;
   private readonly nodeLinks: NodeLink[] = [];
-  private readonly watcher = new Watcher();
+  private readonly watcher = new Watcher((error) => this.onError(error));
   private closed = false;
 
   constructor(config: NodeHubConfig) {
+    this.onError =
+      config.onError !== undefined ? config.onError : rethrowAsync;
     this.provider = config.provider;
     this.startup = config.startup;
     this.secret = config.secret;
@@ -77,6 +81,7 @@ export class NodeHub implements Observable {
       maxInflight: this.maxInflight,
       maxInbound: this.maxInbound,
       maxInboundTimeout: this.maxInboundTimeout,
+      onError: this.onError,
     });
 
     this.nodeLinks.push(nodeLink);

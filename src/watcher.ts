@@ -30,6 +30,11 @@ export class Watcher implements Observable {
   private readonly observed = new Map<string, Map<string, Observed>>();
   private readonly watches = new Map<string, WatchHandler[]>();
   private readonly handlers: WatchHandler[] = [];
+  private readonly onError: (error: unknown) => void;
+
+  constructor(onError: (error: unknown) => void = rethrowAsync) {
+    this.onError = onError;
+  }
 
   addSource(source: Observable) {
     if (this.sources.has(source)) {
@@ -116,7 +121,11 @@ export class Watcher implements Observable {
 
     for (const bucket of this.observed.values()) {
       for (const observed of bucket.values()) {
-        notify([handler], { type: "up", instance: observed.instance });
+        notify(
+          [handler],
+          { type: "up", instance: observed.instance },
+          this.onError,
+        );
       }
     }
 
@@ -143,7 +152,11 @@ export class Watcher implements Observable {
 
     if (bucket !== undefined) {
       for (const observed of bucket.values()) {
-        notify([handler], { type: "up", instance: observed.instance });
+        notify(
+          [handler],
+          { type: "up", instance: observed.instance },
+          this.onError,
+        );
       }
     }
 
@@ -217,12 +230,12 @@ export class Watcher implements Observable {
   }
 
   private emit(event: WatchEvent) {
-    notify(this.handlers, event);
+    notify(this.handlers, event, this.onError);
 
     const handlers = this.watches.get(event.instance.service);
 
     if (handlers !== undefined) {
-      notify(handlers, event);
+      notify(handlers, event, this.onError);
     }
   }
 
@@ -248,12 +261,16 @@ export class Watcher implements Observable {
   }
 }
 
-function notify(handlers: WatchHandler[], event: WatchEvent) {
+function notify(
+  handlers: WatchHandler[],
+  event: WatchEvent,
+  onError: (error: unknown) => void,
+) {
   for (const handler of [...handlers]) {
     try {
       handler(event);
     } catch (error) {
-      rethrowAsync(error);
+      onError(error);
     }
   }
 }

@@ -42,9 +42,7 @@ for (const shape of shapes) {
 function shapesOf(shape: Shape, field: string): Shape[] | undefined {
   const token = (shape.fields as Record<string, unknown>)[field];
   const value =
-    typeof token === "object" && token !== null && "field" in token
-      ? token.field
-      : token;
+    isObject(token) && "field" in token ? token.field : token;
 
   if (!Array.isArray(value) || typeof value[0] !== "object") {
     return undefined;

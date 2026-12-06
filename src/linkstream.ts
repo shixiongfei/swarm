@@ -101,8 +101,13 @@ export class LinkStream extends Link {
     this.compact();
   };
 
-  constructor(socket: Socket, nodeId: string, local?: boolean) {
-    super(nodeId);
+  constructor(
+    socket: Socket,
+    nodeId: string,
+    local?: boolean,
+    onError?: (error: unknown) => void,
+  ) {
+    super(nodeId, onError);
 
     this.socket = socket;
     this.local = local !== undefined ? local : isLoopback(socket.remoteAddress);

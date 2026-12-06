@@ -64,8 +64,9 @@ export class SwarmError extends Error {
     code: ErrorCode,
     message: string,
     retriable = false,
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "SwarmError";
     this.kind = kind;
     this.code = code;
@@ -75,4 +76,22 @@ export class SwarmError extends Error {
 
 export function isRetriable(error: unknown) {
   return error instanceof SwarmError && error.retriable;
+}
+
+export function toSwarmError(
+  error: unknown,
+  code: ErrorCode,
+  kind: ErrorKind = "failed",
+) {
+  if (error instanceof SwarmError) {
+    return error;
+  }
+
+  return new SwarmError(
+    kind,
+    code,
+    error instanceof Error ? error.message : String(error),
+    false,
+    error,
+  );
 }

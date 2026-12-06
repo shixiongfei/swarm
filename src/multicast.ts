@@ -11,6 +11,7 @@
 
 import { createSocket } from "node:dgram";
 import { eventlite } from "eventlite.js";
+import { rethrowAsync } from "./events.ts";
 import { sign, verify } from "./jwt.ts";
 import { isLoopback, parseUrl } from "./address.ts";
 import { isPassiveMode } from "./envelope.ts";
@@ -32,6 +33,7 @@ export type MulticastConfig = MulticastOptions & {
   cluster: string;
   nodeId: string;
   secret: string;
+  onError?: (error: unknown) => void;
 };
 
 export type MulticastEvents = {
@@ -45,12 +47,13 @@ const defaultInterval = 10000;
 
 export class Multicast {
   readonly events = eventlite<MulticastEvents>({
-    isolate: true,
+    isolate: { onError: (error) => this.onError(error) },
   });
 
   private readonly cluster: string;
   private readonly nodeId: string;
   private readonly secret: string;
+  private readonly onError: (error: unknown) => void;
   private readonly family: 4 | 6;
   private readonly group: string;
   private readonly port: number;
@@ -77,6 +80,7 @@ export class Multicast {
       config.interval !== undefined ? config.interval : defaultInterval;
     this.iface = config.interface;
     this.ttl = config.ttl !== undefined ? config.ttl : 1;
+    this.onError = config.onError ?? rethrowAsync;
   }
 
   get active() {

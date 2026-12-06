@@ -418,4 +418,26 @@ describe("Multicast", () => {
 
     assert.equal(recovered, true);
   });
+
+  test("a throwing peers listener reaches the configured onError", () => {
+    const errors: unknown[] = [];
+    const multicast = new Multicast({
+      cluster: "multicast",
+      nodeId: "a",
+      secret: "",
+      onError: (error) => errors.push(error),
+    });
+
+    multicast.events.on("peers", () => {
+      throw new Error("boom-peers");
+    });
+    multicast.events.emit("peers", []);
+
+    assert.deepEqual(
+      errors.map((error) => (error as Error).message),
+      ["boom-peers"],
+    );
+
+    multicast.close();
+  });
 });

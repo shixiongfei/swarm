@@ -11,6 +11,7 @@
 
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { isObject } from "./object.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -68,7 +69,7 @@ export function verify(secret: string, token: string) {
   try {
     const claims: unknown = JSON.parse(decoder.decode(body));
 
-    return typeof claims === "object" && claims !== null
+    return isObject(claims)
       ? (claims as Record<string, unknown>)
       : undefined;
   } catch {

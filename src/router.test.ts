@@ -252,11 +252,18 @@ describe("Router", () => {
     });
 
     const results = await router.callAll("math", "add", [1, 2]);
+    const [selfResult, remoteResult] = results;
 
-    assert.deepEqual(results, [
-      { nodeId: "self", ok: false, error: failure },
-      { nodeId: "remote", ok: true, value: 3 },
-    ]);
+    assert.equal(selfResult.nodeId, "self");
+
+    if (selfResult.ok) {
+      throw new Error("expected the local instance to fail");
+    }
+
+    assert.equal((selfResult.error as SwarmError).code, "FAILED");
+    assert.equal((selfResult.error as SwarmError).cause, failure);
+
+    assert.deepEqual(remoteResult, { nodeId: "remote", ok: true, value: 3 });
   });
 
   test("callAll only calls the instances of the requested service", async () => {

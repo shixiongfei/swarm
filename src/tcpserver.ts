@@ -11,6 +11,7 @@
 
 import { createServer } from "node:net";
 import { SwarmError } from "./errors.ts";
+import { isObject } from "./object.ts";
 import { Server } from "./server.ts";
 import type { Socket } from "node:net";
 
@@ -29,17 +30,13 @@ export class TcpServer extends Server<Socket> {
   get host() {
     const address = this.server.address();
 
-    return typeof address === "object" && address !== null
-      ? address.address
-      : this.binding.host;
+    return isObject(address) ? address.address : this.binding.host;
   }
 
   get port() {
     const address = this.server.address();
 
-    return typeof address === "object" && address !== null
-      ? address.port
-      : this.binding.port;
+    return isObject(address) ? address.port : this.binding.port;
   }
 
   async listen() {

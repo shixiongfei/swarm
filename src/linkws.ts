@@ -82,8 +82,13 @@ export class LinkWs extends Link {
     this.events.emit("close");
   };
 
-  constructor(socket: WebSocket, nodeId: string, local: boolean) {
-    super(nodeId);
+  constructor(
+    socket: WebSocket,
+    nodeId: string,
+    local: boolean,
+    onError?: (error: unknown) => void,
+  ) {
+    super(nodeId, onError);
 
     this.socket = socket;
     this.local = local;

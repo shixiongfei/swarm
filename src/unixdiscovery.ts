@@ -24,6 +24,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { eventlite } from "eventlite.js";
+import { rethrowAsync } from "./events.ts";
 import type { Socket } from "node:net";
 
 export type UnixDiscoveryConfig = {
@@ -32,6 +33,7 @@ export type UnixDiscoveryConfig = {
   secret: string;
   dir?: string;
   interval?: number;
+  onError?: (error: unknown) => void;
 };
 
 export type UnixDiscoveryEvents = {
@@ -53,12 +55,13 @@ const pipePrefix = "\\\\.\\pipe\\swarm";
 
 export class UnixDiscovery {
   readonly events = eventlite<UnixDiscoveryEvents>({
-    isolate: true,
+    isolate: { onError: (error) => this.onError(error) },
   });
 
   readonly dir: string;
 
   private readonly ownsDir: boolean;
+  private readonly onError: (error: unknown) => void;
   private readonly pipe: string;
   private readonly key: string;
   private readonly interval: number;
@@ -81,6 +84,7 @@ export class UnixDiscovery {
     this.interval =
       config.interval !== undefined ? config.interval : defaultInterval;
     this.staleAfter = Math.max(this.interval * staleTicks, minStaleAfter);
+    this.onError = config.onError ?? rethrowAsync;
   }
 
   get active() {

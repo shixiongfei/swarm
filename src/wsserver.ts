@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { WebSocket, WebSocketServer } from "ws";
 import { SwarmError } from "./errors.ts";
+import { isObject } from "./object.ts";
 import { maxEnvelopeSize } from "./codec.ts";
 import { Server } from "./server.ts";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
@@ -104,17 +105,13 @@ export class WsServer extends Server<WebSocket> {
   get host() {
     const address = this.http.address();
 
-    return typeof address === "object" && address !== null
-      ? address.address
-      : this.binding.host;
+    return isObject(address) ? address.address : this.binding.host;
   }
 
   get port() {
     const address = this.http.address();
 
-    return typeof address === "object" && address !== null
-      ? address.port
-      : this.binding.port;
+    return isObject(address) ? address.port : this.binding.port;
   }
 
   async listen() {

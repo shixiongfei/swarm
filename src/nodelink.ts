@@ -11,6 +11,7 @@
 
 import { eventlite } from "eventlite.js";
 import { isRetriable, SwarmError } from "./errors.ts";
+import { rethrowAsync } from "./events.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
 import { Registry } from "./registry.ts";
@@ -76,16 +77,19 @@ export type NodeLinkConfig = {
   maxInflight?: number;
   maxInbound?: number;
   maxInboundTimeout?: number;
+  onError?: (error: unknown) => void;
 };
 
 export class NodeLink implements Observable {
   readonly events = eventlite<NodeLinkEvents>({
     allowDuplicate: true,
-    isolate: true,
+    isolate: { onError: (error) => this.onError(error) },
   });
   readonly secret: string;
   readonly cluster: string;
   readonly passive: false | PassiveMode;
+
+  private readonly onError: (error: unknown) => void;
 
   private readonly registry = new Registry();
   private readonly pending = new PendingCalls();
@@ -375,6 +379,8 @@ export class NodeLink implements Observable {
   };
 
   constructor(link: Link, config: NodeLinkConfig) {
+    this.onError =
+      config.onError !== undefined ? config.onError : rethrowAsync;
     this.link = link;
     this.provider = config.provider;
     this.startup = config.startup;

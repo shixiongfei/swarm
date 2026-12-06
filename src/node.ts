@@ -174,7 +174,9 @@ export class Node implements Provider {
   );
   private readonly nodeLinks: NodeLink[] = [];
   private readonly nodeHub: NodeHub;
-  private readonly watcher = new Watcher();
+  private readonly watcher = new Watcher((error) =>
+    reportError(this.events, error),
+  );
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly dialer: Dialer;
@@ -408,6 +410,7 @@ export class Node implements Provider {
       maxInflight: this.maxInflight,
       maxInbound: this.maxInbound,
       maxInboundTimeout: this.maxInboundTimeout,
+      onError: (error) => reportError(this.events, error),
     });
 
     this.nodeHub.events.on("open", (nodeLink) => {
@@ -560,14 +563,20 @@ export class Node implements Provider {
 
   attach(port: MessagePort, secret?: string) {
     this.checkOpen();
-    this.attachLink(new LinkPort(port, this.nodeId), secret);
+    this.attachLink(
+      new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
+      secret,
+    );
 
     return this;
   }
 
   join(port: MessagePort, secret?: string) {
     this.checkOpen();
-    this.nodeHub.join(new LinkPort(port, this.nodeId), secret);
+    this.nodeHub.join(
+      new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
+      secret,
+    );
 
     return this;
   }
@@ -1049,6 +1058,7 @@ export class Node implements Provider {
       heartbeatTimeout: this.heartbeatTimeout,
       handshakeTimeout: this.handshakeTimeout,
       maxInboundTimeout: this.maxInboundTimeout,
+      onError: (error) => reportError(this.events, error),
     });
 
     if (addr !== undefined) {

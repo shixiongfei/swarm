@@ -125,6 +125,111 @@ describe("defineService", () => {
     assert.equal(failed.local.state, undefined);
   });
 
+  test("a throwing onChange reports to node events and keeps delivering", async (t) => {
+    const { a, b } = await pair("shared-onchange");
+    const counter = counterService();
+    const errors: Error[] = [];
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    b.events.on("error", (error) => errors.push(error));
+
+    await counter.serve().attach(a);
+
+    const view = counter.follow(b);
+
+    await view.ready();
+
+    view.local.onChange(() => {
+      throw new Error("boom-change");
+    });
+    view.local.onChange((next) => seen.push(next));
+
+    await view.remote().add(3);
+    await waitFor(() => seen.length === 1);
+
+    assert.equal(view.local.state, 3);
+    assert.deepEqual(seen, [3]);
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom-change"],
+    );
+  });
+
+  test("a throwing onChange during pull reports to node events", async (t) => {
+    const { a, b } = await pair("shared-pull");
+    const errors: Error[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    b.events.on("error", (error) => errors.push(error));
+
+    a.register("manual", { $snapshot: () => ({ version: 1, value: 5 }) });
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "manual"),
+    );
+
+    const manual = defineService({ name: "manual", state: () => 0 });
+    const view = manual.follow(b);
+
+    view.local.onChange(() => {
+      throw new Error("boom-pull");
+    });
+
+    await waitFor(() => errors.length === 1);
+
+    assert.equal(view.local.state, 5);
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom-pull"],
+    );
+  });
+
+  test("a throwing follow onError reports to node events", async (t) => {
+    const { a, b } = await pair("shared-onerror");
+    const errors: Error[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    b.events.on("error", (error) => errors.push(error));
+
+    a.register("broken", {
+      $snapshot: () => {
+        throw new SwarmError("failed", "FAILED", "boom", false);
+      },
+    });
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "broken"),
+    );
+
+    const broken = defineService({ name: "broken", state: () => 0 });
+
+    broken.follow(b, {
+      onError: () => {
+        throw new Error("boom-onError");
+      },
+    });
+
+    await waitFor(() => errors.length === 2);
+
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom", "boom-onError"],
+    );
+  });
+
   test("serves state and actions initialized asynchronously", async (t) => {
     const { a, b } = await pair("shared-async");
     const counter = defineService({

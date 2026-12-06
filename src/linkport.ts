@@ -24,8 +24,12 @@ export class LinkPort extends Link {
   private readonly dispose: () => void;
   private closed = false;
 
-  constructor(port: MessagePort, nodeId: string) {
-    super(nodeId);
+  constructor(
+    port: MessagePort,
+    nodeId: string,
+    onError?: (error: unknown) => void,
+  ) {
+    super(nodeId, onError);
 
     if (linked.has(port)) {
       throw new SwarmError("rejected", "REJECTED", "port is already linked");

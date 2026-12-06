@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { LinkPort } from "./linkport.ts";
 import { frame } from "./frame.ts";
-import type { SwarmError } from "./errors.ts";
+import { SwarmError } from "./errors.ts";
 import type { Envelope } from "./envelope.ts";
 
 const pub = (data: unknown, topic = "news", from = "node-a") => ({
@@ -229,4 +229,28 @@ describe("LinkPort", () => {
       assert.equal(count, 1);
     },
   );
+
+  test("a throwing drop listener reaches the configured onError", (t) => {
+    const { port1, port2 } = new MessageChannel();
+    const errors: unknown[] = [];
+    const link = new LinkPort(port1, "node-a", (error) => errors.push(error));
+
+    t.after(() => {
+      link.close();
+      port2.close();
+    });
+
+    link.events.on("drop", () => {
+      throw new Error("boom-drop");
+    });
+    link.events.emit(
+      "drop",
+      new SwarmError("failed", "FRAME_DROPPED", "bad frame", false),
+    );
+
+    assert.deepEqual(
+      errors.map((error) => (error as Error).message),
+      ["boom-drop"],
+    );
+  });
 });

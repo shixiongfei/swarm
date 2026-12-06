@@ -37,7 +37,7 @@ function makeDiscovery(
     self: () => [],
     join: () => {},
     attach: () => {},
-    onError: (error) => errors.push(error),
+    onError: (error) => errors.push(error as Error),
     onReady: (directory) => ready.push(directory),
   });
 
@@ -155,7 +155,7 @@ describe("Discovery", () => {
       self: () => [],
       join: () => {},
       attach: () => {},
-      onError: (error) => errors.push(error),
+      onError: (error) => errors.push(error as Error),
       onReady: (directory) => ready.push(directory),
     });
 

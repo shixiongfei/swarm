@@ -11,7 +11,7 @@
 
 import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
-import { hasOwn } from "./object.ts";
+import { hasOwn, isObject } from "./object.ts";
 import type { Node } from "./node.ts";
 
 export type Snapshot<T> = {
@@ -23,8 +23,7 @@ export const sharedTopic = (name: string) => `$swarm:${name}`;
 
 export function isSnapshot(value: unknown): value is Snapshot<unknown> {
   return (
-    typeof value === "object" &&
-    value !== null &&
+    isObject(value) &&
     Number.isInteger((value as Snapshot<unknown>).version) &&
     hasOwn(value, "value")
   );
@@ -101,7 +100,11 @@ export function createFeed<T>(
         view.value = value;
 
         for (const handler of view.handlers) {
-          handler(value);
+          try {
+            handler(value);
+          } catch (error) {
+            reportError(node.events, error);
+          }
         }
       }
     },
@@ -122,7 +125,11 @@ export function createFeed<T>(
           }
 
           for (const view of feed.views) {
-            view.onError?.(error);
+            try {
+              view.onError?.(error);
+            } catch (thrown) {
+              reportError(node.events, thrown);
+            }
           }
         },
       );

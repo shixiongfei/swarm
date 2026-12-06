@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { SwarmError, toSwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
 
 export type Check<G extends readonly unknown[]> = (
@@ -51,13 +51,7 @@ export function guard(
       try {
         verdict = check(ctx, ...args);
       } catch (error) {
-        if (error instanceof SwarmError) {
-          throw error;
-        }
-
-        throw forbidden(
-          error instanceof Error ? error.message : String(error),
-        );
+        throw toSwarmError(error, "FORBIDDEN", "rejected");
       }
 
       if (verdict === false || typeof verdict === "string") {

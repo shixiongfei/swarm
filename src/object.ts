@@ -18,6 +18,13 @@ export function isObject(value: unknown): value is object {
   return value !== null && typeof value === "object";
 }
 
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (isObject(value) || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
 export function isPlainObject(value: object) {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;

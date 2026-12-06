@@ -10,10 +10,10 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { SwarmError } from "./errors.ts";
+import { SwarmError, toSwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
 import { rethrowAsync } from "./events.ts";
-import { hasOwn } from "./object.ts";
+import { hasOwn, isThenable } from "./object.ts";
 import type { EventLite } from "eventlite.js";
 
 export type CallContext = {
@@ -117,14 +117,26 @@ export class Local {
       );
     }
 
-    const value = handler.call(methods, ctx, ...args);
+    let value;
+
+    try {
+      value = handler.call(methods, ctx, ...args);
+    } catch (error) {
+      throw toSwarmError(error, "FAILED");
+    }
+
+    const result = isThenable(value)
+      ? Promise.resolve(value).catch((error: unknown) => {
+          throw toSwarmError(error, "FAILED");
+        })
+      : value;
 
     if (timeout === undefined) {
-      return value;
+      return result;
     }
 
     return withTimeout(
-      value,
+      result,
       { timeout },
       {
         timeoutError: () =>

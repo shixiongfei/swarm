@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { hasOwn } from "./object.ts";
+import { hasOwn, isObject } from "./object.ts";
 import { isMetaData } from "./registry.ts";
 import { isTimeout } from "./timeout.ts";
 import { errorCodes, errorKinds } from "./errors.ts";
@@ -93,7 +93,7 @@ function shape<
   const optionalNames: string[] = [];
 
   for (const [name, token] of Object.entries(fields)) {
-    if (typeof token === "object" && token !== null && "optional" in token) {
+    if (isObject(token) && "optional" in token) {
       optionalNames.push(name);
     } else {
       required.push(name);

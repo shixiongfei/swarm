@@ -39,7 +39,7 @@ export type TransportOptions = {
     addr?: string,
     auto?: boolean,
   ) => NodeLink | void;
-  onError: (error: Error) => void;
+  onError: (error: unknown) => void;
 };
 
 export class Transport {
@@ -123,7 +123,7 @@ export class Transport {
         this.remember(
           client,
           this.attach(
-            new LinkStream(socket, this.nodeId),
+            new LinkStream(socket, this.nodeId, undefined, this.onError),
             secret,
             expected,
             String(url),
@@ -141,7 +141,7 @@ export class Transport {
       this.remember(
         client,
         this.attach(
-          new LinkWs(socket, this.nodeId, isLoopback(host)),
+          new LinkWs(socket, this.nodeId, isLoopback(host), this.onError),
           secret,
           expected,
           String(url),
@@ -308,7 +308,10 @@ export class Transport {
       const tcpServer = new TcpServer(host, port, backlog);
 
       tcpServer.events.on("online", (socket) => {
-        this.join(new LinkStream(socket, this.nodeId), secret);
+        this.join(
+          new LinkStream(socket, this.nodeId, undefined, this.onError),
+          secret,
+        );
       });
       tcpServer.events.on("error", (error) => this.onError(error));
 
@@ -329,6 +332,7 @@ export class Transport {
           socket as unknown as WebSocket,
           this.nodeId,
           isLoopback(remoteAddress),
+          this.onError,
         ),
         secret,
       );

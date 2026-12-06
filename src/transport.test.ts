@@ -15,7 +15,7 @@ import { createConnection, createServer } from "node:net";
 import { WebSocket } from "ws";
 import { Transport } from "./transport.ts";
 import { waitFor, within } from "./testutil.ts";
-import type { SwarmError } from "./errors.ts";
+import { SwarmError } from "./errors.ts";
 import type { Link } from "./link.ts";
 import type { Socket, AddressInfo } from "node:net";
 
@@ -38,7 +38,7 @@ function makeTransport() {
     attach: (link, secret, expected, addr, auto) => {
       attaches.push({ link, secret, expected, addr, auto });
     },
-    onError: (error) => errors.push(error),
+    onError: (error) => errors.push(error as Error),
   });
 
   return { transport, joins, attaches, errors };
@@ -132,6 +132,49 @@ describe("Transport", () => {
         client.once("error", reject);
       });
     }
+  });
+
+  test("web socket links report listener failures to the configured onError", async (t) => {
+    const { transport, joins, attaches, errors } = makeTransport();
+    const sockets: WebSocket[] = [];
+
+    t.after(() => {
+      for (const socket of sockets) {
+        socket.terminate();
+      }
+
+      closeLinks(
+        joins,
+        attaches.map((attach) => attach.link),
+      );
+      transport.dispose();
+    });
+
+    const server = await transport.open("ws://127.0.0.1:0");
+
+    await server.listen();
+
+    sockets.push(new WebSocket(`ws://127.0.0.1:${server.port}`));
+
+    await waitFor(() => joins.length === 1);
+    await transport.connect(`ws://127.0.0.1:${server.port}`);
+
+    assert.equal(attaches.length, 1);
+
+    for (const link of [joins[0], attaches[0].link]) {
+      link.events.on("drop", () => {
+        throw new Error("boom-drop");
+      });
+      link.events.emit(
+        "drop",
+        new SwarmError("failed", "FRAME_DROPPED", "bad frame", false),
+      );
+    }
+
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom-drop", "boom-drop"],
+    );
   });
 
   test("open rejects web socket options on a tcp url", async (t) => {

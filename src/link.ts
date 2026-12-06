@@ -10,9 +10,11 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { SwarmError } from "./errors.ts";
+import { SwarmError, toSwarmError } from "./errors.ts";
+import { rethrowAsync } from "./events.ts";
 import { frame } from "./frame.ts";
 import { protocolVersion } from "./envelope.ts";
+import type { EventLite } from "eventlite.js";
 import type { Frame } from "./frame.ts";
 import type { Envelope, EnvelopeHandler, PassiveMode } from "./envelope.ts";
 
@@ -28,16 +30,17 @@ export abstract class Link {
   readonly nodeId: string;
   abstract readonly transport: LinkTransport;
   abstract readonly local: boolean;
-  readonly events = eventlite<LinkEvents>({
-    allowDuplicate: true,
-    isolate: true,
-  });
+  readonly events: EventLite<LinkEvents>;
 
   abstract send(frame: Frame): void;
   abstract close(): void;
 
-  constructor(nodeId: string) {
+  constructor(nodeId: string, onError: (error: unknown) => void = rethrowAsync) {
     this.nodeId = nodeId;
+    this.events = eventlite<LinkEvents>({
+      allowDuplicate: true,
+      isolate: { onError },
+    });
   }
 
   protected drop(message: string) {
@@ -137,10 +140,7 @@ export abstract class Link {
   }
 
   fail(id: string, to: string, error: unknown) {
-    const kind = error instanceof SwarmError ? error.kind : "failed";
-    const code = error instanceof SwarmError ? error.code : "FAILED";
-    const retriable = error instanceof SwarmError ? error.retriable : false;
-    const message = error instanceof Error ? error.message : String(error);
+    const failure = toSwarmError(error, "FAILED");
 
     this.send(
       frame({
@@ -148,10 +148,10 @@ export abstract class Link {
         id,
         from: this.nodeId,
         to,
-        kind,
-        code,
-        retriable,
-        message,
+        kind: failure.kind,
+        code: failure.code,
+        retriable: failure.retriable,
+        message: failure.message,
       }),
     );
   }

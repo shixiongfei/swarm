@@ -315,4 +315,26 @@ setTimeout(() => console.log("survived"), 100);
     assert.match(result.stderr, /boom-watch/);
     assert.doesNotMatch(result.stdout, /survived/);
   });
+
+  test("a custom onError receives what a watch handler throws", () => {
+    const errors: unknown[] = [];
+    const watcher = new Watcher((error) => errors.push(error));
+    const local = new Registry();
+    const global: WatchEvent["type"][] = [];
+
+    watcher.addSource(local);
+    watcher.watch("math", () => {
+      throw new Error("boom-watch");
+    });
+    watcher.watch((event) => global.push(event.type));
+
+    local.add("math", "node-a");
+    local.remove("math", "node-a");
+
+    assert.deepEqual(errors.map((error) => (error as Error).message), [
+      "boom-watch",
+      "boom-watch",
+    ]);
+    assert.deepEqual(global, ["up", "down"]);
+  });
 });

@@ -10,7 +10,7 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { SwarmError } from "./errors.ts";
+import { SwarmError, toSwarmError } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
 import type { EventLite } from "eventlite.js";
 import type { Methods } from "./local.ts";
@@ -314,15 +314,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private fail(error: unknown) {
-    const failure =
-      error instanceof SwarmError
-        ? error
-        : new SwarmError(
-            "failed",
-            "SETUP_FAILED",
-            error instanceof Error ? error.message : String(error),
-            false,
-          );
+    const failure = toSwarmError(error, "SETUP_FAILED");
 
     this.detach();
 
