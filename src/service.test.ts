@@ -35,7 +35,7 @@ describe("Service", () => {
 
     db.attach(node);
 
-    await waitFor(() => db.state === "ready");
+    await waitFor(() => db.status === "ready");
     assert.equal(registered(node, "db"), true);
   });
 
@@ -51,14 +51,14 @@ describe("Service", () => {
 
     api.attach(node);
 
-    assert.equal(api.state, "waiting");
+    assert.equal(api.status, "waiting");
     assert.equal(registered(node, "api"), false);
 
     const db = createService({ name: "db", setup: () => ({ get: () => 1 }) });
 
     db.attach(node);
 
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
     assert.equal(registered(node, "api"), true);
 
     let release!: () => void;
@@ -81,7 +81,7 @@ describe("Service", () => {
     release();
     await attaching;
 
-    assert.equal(slow.state, "ready");
+    assert.equal(slow.status, "ready");
     assert.equal(registered(node, "slow"), true);
   });
 
@@ -99,16 +99,16 @@ describe("Service", () => {
     db.attach(node);
     api.attach(node);
 
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
 
     db.detach();
 
-    await waitFor(() => api.state === "waiting");
+    await waitFor(() => api.status === "waiting");
     assert.equal(registered(node, "api"), false);
 
     db.attach(node);
 
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
     assert.equal(registered(node, "api"), true);
   });
 
@@ -144,15 +144,15 @@ describe("Service", () => {
     db.attach(node);
     api.attach(node);
 
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
 
     db.detach();
-    await waitFor(() => api.state === "waiting");
+    await waitFor(() => api.status === "waiting");
 
     assert.equal(closed, false);
 
     db.attach(node);
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
 
     assert.equal(calls, 1);
     assert.equal(await node.call("api", "ping"), "pong");
@@ -174,12 +174,12 @@ describe("Service", () => {
 
     db.attach(node);
 
-    await waitFor(() => db.state === "ready");
+    await waitFor(() => db.status === "ready");
 
     db.detach();
     db.attach(node);
 
-    await waitFor(() => db.state === "ready");
+    await waitFor(() => db.status === "ready");
 
     assert.equal(calls, 2);
   });
@@ -300,7 +300,7 @@ setTimeout(() => console.log("survived"), 100);
     db.attach(node);
     release();
 
-    await waitFor(() => db.state === "ready");
+    await waitFor(() => db.status === "ready");
 
     assert.equal(calls, 2);
     assert.equal(await node.call("db", "generation"), 2);
@@ -345,7 +345,7 @@ setTimeout(() => console.log("survived"), 100);
     db.attach(target);
     reject(new Error("stale"));
 
-    await waitFor(() => db.state === "ready");
+    await waitFor(() => db.status === "ready");
 
     assert.equal(calls, 2);
     assert.deepEqual(errors, []);
@@ -408,11 +408,11 @@ setTimeout(() => console.log("survived"), 500);
     db.attach(hub);
     api.attach(peer);
 
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
 
     db.detach();
 
-    await waitFor(() => api.state === "waiting");
+    await waitFor(() => api.status === "waiting");
   });
 
   test("detach resets the state and releases only its own registration", async (t) => {
@@ -433,22 +433,22 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => node.close());
 
     db.events.on("attached", (attached) =>
-      seen.push(`${attached.nodeId}:${db.state}`),
+      seen.push(`${attached.nodeId}:${db.status}`),
     );
-    db.events.on("detached", () => seen.push(`detached:${db.state}`));
+    db.events.on("detached", () => seen.push(`detached:${db.status}`));
 
     await db.attach(node);
     await taken.attach(node);
 
-    assert.equal(db.state, "ready");
+    assert.equal(db.status, "ready");
     assert.deepEqual(seen, [`${node.nodeId}:ready`]);
 
     node.register("taken", { get: () => 2 });
     db.detach();
     taken.detach();
 
-    assert.equal(db.state, "idle");
-    assert.equal(taken.state, "idle");
+    assert.equal(db.status, "idle");
+    assert.equal(taken.status, "idle");
     assert.equal(registered(node, "db"), false);
     assert.equal(node.has("taken"), true);
     assert.equal(await node.call("taken", "get"), 2);
@@ -485,7 +485,7 @@ setTimeout(() => console.log("survived"), 500);
     dropped.detach();
     dep.detach();
 
-    await waitFor(() => flapped.state === "waiting");
+    await waitFor(() => flapped.status === "waiting");
 
     assert.deepEqual(disposed, ["dropped", "dep"]);
 
@@ -540,7 +540,7 @@ setTimeout(() => console.log("survived"), 500);
     db.attach(source);
     api.attach(source);
 
-    await waitFor(() => api.state === "ready");
+    await waitFor(() => api.status === "ready");
 
     api.detach();
     db.detach();
@@ -548,7 +548,7 @@ setTimeout(() => console.log("survived"), 500);
 
     await Promise.resolve();
 
-    assert.equal(api.state, "waiting");
+    assert.equal(api.status, "waiting");
     assert.equal(registered(target, "api"), false);
   });
 
@@ -581,7 +581,7 @@ setTimeout(() => console.log("survived"), 500);
 
     await Promise.resolve();
 
-    assert.equal(service.state, "idle");
+    assert.equal(service.status, "idle");
   });
 
   test("rejects attach to a closed or draining node, a taken name, or twice", async (t) => {
@@ -613,7 +613,7 @@ setTimeout(() => console.log("survived"), 500);
       db.attach(closed),
       (err: SwarmError) => err.code === "CLOSED",
     );
-    assert.equal(db.state, "idle");
+    assert.equal(db.status, "idle");
 
     const closing = draining.close({ drain: 1000 });
 
@@ -622,7 +622,7 @@ setTimeout(() => console.log("survived"), 500);
       (err: SwarmError) => err.code === "CLOSED",
     );
     assert.equal(db.node, undefined);
-    assert.equal(db.state, "idle");
+    assert.equal(db.status, "idle");
 
     await closing;
 
@@ -636,7 +636,7 @@ setTimeout(() => console.log("survived"), 500);
     await assert.rejects(second.attach(node), (err: SwarmError) => {
       return err.kind === "rejected" && err.code === "SERVICE_DUPLICATE";
     });
-    assert.equal(second.state, "idle");
+    assert.equal(second.status, "idle");
     assert.equal(await node.call("math", "add"), 1);
   });
 
@@ -655,7 +655,7 @@ setTimeout(() => console.log("survived"), 500);
       return err.code === "SETUP_FAILED" && err.message === "boom";
     });
 
-    assert.equal(broken.state, "idle");
+    assert.equal(broken.status, "idle");
     assert.equal(registered(node, "broken"), false);
   });
 
@@ -683,7 +683,7 @@ setTimeout(() => console.log("survived"), 500);
 
     assert.equal(err.code, "SETUP_FAILED");
     assert.equal(err.message, "boom");
-    assert.equal(api.state, "idle");
+    assert.equal(api.status, "idle");
   });
 
   test("closing the node resets the service", async (t) => {
@@ -692,10 +692,10 @@ setTimeout(() => console.log("survived"), 500);
 
     db.attach(node);
 
-    await waitFor(() => db.state === "ready");
+    await waitFor(() => db.status === "ready");
 
     node.close();
 
-    assert.equal(db.state, "idle");
+    assert.equal(db.status, "idle");
   });
 });

@@ -40,6 +40,7 @@ export const errorCodes = deepFreeze([
   "MULTICAST_UNAVAILABLE",
   "NO_STATE",
   "NOT_FOUND",
+  "NOT_OWNER",
   "PUB_DROPPED",
   "REJECTED",
   "RESERVED_ACTION",

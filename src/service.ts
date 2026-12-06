@@ -17,7 +17,7 @@ import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
 import type { MetaData, WatchEvent } from "./registry.ts";
 
-export type ServiceState = "idle" | "waiting" | "ready";
+export type ServiceStatus = "idle" | "waiting" | "ready";
 
 export type ServiceEvents = {
   attached: (node: Node) => void;
@@ -38,7 +38,7 @@ export type ServiceOptions<M extends Methods> = {
 export type Service<M extends Methods = Methods> = {
   readonly name: string;
   readonly node: Node | undefined;
-  readonly state: ServiceState;
+  readonly status: ServiceStatus;
   readonly events: EventLite<ServiceEvents>;
   attach(node: Node): Promise<Service<M>>;
   detach(): void;
@@ -57,7 +57,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   private readonly unsubscribes: Array<() => void> = [];
   private host: Node | undefined;
   private methods: M | undefined;
-  private current: ServiceState = "idle";
+  private current: ServiceStatus = "idle";
   private registered = false;
   private preparing = false;
   private attaching = false;
@@ -79,7 +79,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     return this.host;
   }
 
-  get state() {
+  get status() {
     return this.current;
   }
 

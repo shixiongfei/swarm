@@ -19,12 +19,20 @@ import type { Snapshot } from "./feed.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
 import type { WatchEvent } from "./registry.ts";
-import type { Service, ServiceEvents, ServiceState } from "./service.ts";
+import type { Service, ServiceEvents, ServiceStatus } from "./service.ts";
 
 export type StateApi<T> = {
   get(): T;
   set(next: T): void;
   update(updater: (previous: T) => T): void;
+};
+
+export type StatefulService<T, M extends Methods = Methods> = Omit<
+  Service<M>,
+  "attach"
+> & {
+  readonly state: StateApi<T>;
+  attach(node: Node): Promise<StatefulService<T, M>>;
 };
 
 export function createOwnerService<T, M extends Methods>(
@@ -38,7 +46,7 @@ export function createOwnerService<T, M extends Methods>(
   >,
   requires: string[] = [],
   resetState = false,
-): Service<M> {
+): StatefulService<T, M> {
   const topic = sharedTopic(name);
   const candidate = `${topic}:candidate`;
   const events = eventlite<ServiceEvents>({
@@ -49,7 +57,7 @@ export function createOwnerService<T, M extends Methods>(
   const providers = new Map<string, Set<string>>();
 
   let host: Node | undefined;
-  let phase: ServiceState = "idle";
+  let phase: ServiceStatus = "idle";
   let running = false;
   let registered = false;
   let starting = false;
@@ -60,6 +68,7 @@ export function createOwnerService<T, M extends Methods>(
   let publish: (() => void) | undefined;
   let cached: Snapshot<T> | undefined;
   let unsubscribes: Array<() => void> = [];
+  let active: StateApi<T> | undefined;
 
   const inner = createService<M>({
     name,
@@ -116,9 +125,26 @@ export function createOwnerService<T, M extends Methods>(
 
       publish = emit;
 
+      const owned = () => {
+        if (active !== state) {
+          throw new SwarmError(
+            "rejected",
+            "NOT_OWNER",
+            `service ${name} is not the state owner`,
+            false,
+          );
+        }
+      };
+
       const state: StateApi<T> = {
-        get: () => current,
+        get: () => {
+          owned();
+
+          return current;
+        },
         set: (next) => {
+          owned();
+
           if (Object.is(current, next)) {
             return;
           }
@@ -131,6 +157,8 @@ export function createOwnerService<T, M extends Methods>(
           state.set(updater(current));
         },
       };
+
+      active = state;
 
       const methods = await buildMethods(node, state);
 
@@ -174,6 +202,12 @@ export function createOwnerService<T, M extends Methods>(
     return true;
   };
 
+  const teardown = () => {
+    publish = undefined;
+    active = undefined;
+    inner.detach();
+  };
+
   const stepDown = () => {
     if (!registered) {
       return;
@@ -181,9 +215,8 @@ export function createOwnerService<T, M extends Methods>(
 
     registered = false;
     asserted = false;
-    publish = undefined;
     phase = "waiting";
-    inner.detach();
+    teardown();
   };
 
   const win = async (node: Node) => {
@@ -201,7 +234,7 @@ export function createOwnerService<T, M extends Methods>(
       }
 
       if (!present()) {
-        inner.detach();
+        teardown();
         return;
       }
 
@@ -219,7 +252,7 @@ export function createOwnerService<T, M extends Methods>(
           node.unregister(candidate, candidateMethods);
         }
 
-        inner.detach();
+        teardown();
         phase = "waiting";
         queueMicrotask(() => evaluate());
       }
@@ -396,6 +429,7 @@ export function createOwnerService<T, M extends Methods>(
     providers.clear();
     asserted = false;
     publish = undefined;
+    active = undefined;
     cached = undefined;
 
     registered = false;
@@ -413,14 +447,26 @@ export function createOwnerService<T, M extends Methods>(
     }
   };
 
-  const service: Service<M> = {
+  const service: StatefulService<T, M> = {
     name,
     events,
     get node() {
       return host;
     },
-    get state() {
+    get status() {
       return phase;
+    },
+    get state() {
+      if (active === undefined) {
+        throw new SwarmError(
+          "rejected",
+          "NOT_OWNER",
+          `service ${name} is not the state owner`,
+          false,
+        );
+      }
+
+      return active;
     },
     async attach(node) {
       if (host !== undefined) {
@@ -475,7 +521,7 @@ export function createOwnerService<T, M extends Methods>(
             phase = "ready";
             evaluate();
           } else {
-            inner.detach();
+            teardown();
           }
         } catch (error) {
           if (

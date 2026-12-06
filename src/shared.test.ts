@@ -404,6 +404,49 @@ describe("defineService", () => {
     assert.equal(await host.remote().read(), 7);
   });
 
+  test("an owner writes state through the service", async (t) => {
+    const node = new Node({ cluster: "shared-owner" });
+
+    t.after(() => node.close());
+
+    const player = defineService({
+      name: "player",
+      state: () => ({ hp: 100 }),
+      actions: ({ state }) => {
+        const initial = state.get().hp;
+
+        return {
+          initial: (_ctx: CallContext) => initial,
+        };
+      },
+    });
+
+    const service = player.serve();
+
+    assert.throws(() => service.state, /not the state owner/);
+
+    await service.attach(node);
+
+    const view = player.follow(node);
+
+    await view.ready();
+
+    assert.equal(await view.remote().initial(), 100);
+
+    service.state.update((current) => ({ hp: current.hp - 1 }));
+
+    assert.equal(service.state.get().hp, 99);
+    await waitFor(() => view.local.state?.hp === 99);
+
+    const stale = service.state;
+
+    node.close();
+
+    assert.throws(() => service.state, /not the state owner/);
+    assert.throws(() => stale.get(), /not the state owner/);
+    assert.throws(() => stale.set({ hp: 1 }), /not the state owner/);
+  });
+
   test("rejects a state that cannot be encoded", async (t) => {
     const node = new Node({ cluster: "shared-encode" });
 
@@ -834,7 +877,7 @@ describe("defineService", () => {
 
     assert.equal(errors.length, 1);
     assert.equal(errors[0].message, "initial boom");
-    assert.equal(services[1].state, "waiting");
+    assert.equal(services[1].status, "waiting");
     assert.equal(await defs[2].follow(ranked[2]).remote().value(), 0);
   });
 
@@ -945,7 +988,7 @@ describe("defineService", () => {
     await pending;
 
     assert.equal(a.has("counter"), false);
-    assert.equal(service.state, "idle");
+    assert.equal(service.status, "idle");
     assert.equal(service.node, undefined);
 
     await service.attach(b);
@@ -1495,6 +1538,6 @@ describe("defineService", () => {
     await pending;
 
     assert.equal(a.has("slow"), false);
-    assert.equal(slowService.state, "waiting");
+    assert.equal(slowService.status, "waiting");
   });
 });

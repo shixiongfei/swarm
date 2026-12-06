@@ -61,7 +61,7 @@ describe("App", () => {
 
     assert.equal(await app.start(), app);
 
-    assert.equal(math.state, "ready");
+    assert.equal(math.status, "ready");
     assert.equal(await app.node.call("math", "add", [1, 2]), 3);
 
     assert.equal(await app.add(late), late);
@@ -75,7 +75,7 @@ describe("App", () => {
     }
 
     await assert.rejects(app.add(flaky), { code: "SETUP_FAILED" });
-    assert.equal(flaky.state, "idle");
+    assert.equal(flaky.status, "idle");
     assert.equal(await app.node.call("late", "add", [2, 3]), 5);
 
     assert.equal(await app.add(flaky), flaky);
@@ -83,7 +83,7 @@ describe("App", () => {
 
     app.remove(late);
 
-    assert.equal(late.state, "idle");
+    assert.equal(late.status, "idle");
     assert.equal(services.length, 1);
     await assert.rejects(app.node.call("late", "add", [2, 3]), {
       code: "NOT_FOUND",
@@ -127,8 +127,8 @@ describe("App", () => {
     await app.start();
 
     await assert.rejects(app.add(second), { code: "SERVICE_DUPLICATE" });
-    assert.equal(second.state, "idle");
-    assert.equal(taken.state, "ready");
+    assert.equal(second.status, "idle");
+    assert.equal(taken.status, "ready");
     assert.equal(await app.node.call("math", "ping"), "math");
   });
 
@@ -153,7 +153,7 @@ describe("App", () => {
 
     app.remove(math);
 
-    assert.equal(math.state, "ready");
+    assert.equal(math.status, "ready");
     assert.equal(await other.call("math", "add", [1, 2]), 3);
   });
 
@@ -255,7 +255,7 @@ describe("App", () => {
 
     await app.start();
 
-    assert.equal(suicide.state, "idle");
+    assert.equal(suicide.status, "idle");
     await assert.rejects(app.node.call("suicide", "ping"), {
       code: "NOT_FOUND",
     });
@@ -277,7 +277,7 @@ describe("App", () => {
       return err.code === "SETUP_FAILED" && err.message === "db is down";
     });
 
-    assert.equal(broken.state, "idle");
+    assert.equal(broken.status, "idle");
     assert.equal(app.node.isClosed, true);
   });
 
@@ -442,11 +442,11 @@ describe("App", () => {
     t.after(() => app.stop());
 
     await app.start();
-    await waitFor(() => math.state === "ready");
+    await waitFor(() => math.status === "ready");
 
     app.node.close();
 
-    assert.equal(math.state, "idle");
+    assert.equal(math.status, "idle");
 
     await assert.rejects(app.start(), (err: SwarmError) => {
       return err.code === "APP_CLOSED";
@@ -483,7 +483,7 @@ describe("App", () => {
 
     await assert.rejects(() => app.start());
 
-    assert.equal(math.state, "idle");
+    assert.equal(math.status, "idle");
     assert.equal(app.node.isClosed, true);
 
     await assert.rejects(app.start(), (err: SwarmError) => {
@@ -546,7 +546,7 @@ describe("App", () => {
 
       await assert.rejects(starting, isClosed);
 
-      assert.equal(service.state, "idle");
+      assert.equal(service.status, "idle");
       assert.equal(app.node.isClosed, true);
     }
 
@@ -581,7 +581,7 @@ describe("App", () => {
 
       await assert.rejects(adding, isClosed);
 
-      assert.equal(service.state, "idle");
+      assert.equal(service.status, "idle");
     }
   });
 

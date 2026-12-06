@@ -167,7 +167,7 @@ class AppImpl implements App {
       }
 
       for (;;) {
-        const service = this.services.find((item) => item.state === "idle");
+        const service = this.services.find((item) => item.status === "idle");
 
         if (service === undefined) {
           break;

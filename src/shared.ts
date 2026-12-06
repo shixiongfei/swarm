@@ -19,7 +19,7 @@ import type { Feed, View } from "./feed.ts";
 import type { WaitOptions } from "./timeout.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { CallOptions, Node } from "./node.ts";
-import type { StateApi } from "./owner.ts";
+import type { StateApi, StatefulService } from "./owner.ts";
 import type { CallResult } from "./router.ts";
 import type { Service } from "./service.ts";
 
@@ -73,6 +73,12 @@ export type ServiceDefinition<T, M extends Methods> = {
   follow(node: Node, options?: FollowOptions): ServiceView<T, M>;
 };
 
+export type StatefulDefinition<T, M extends Methods> = {
+  readonly name: string;
+  serve(): StatefulService<T, M>;
+  follow(node: Node, options?: FollowOptions): ServiceView<T, M>;
+};
+
 export type StatefulOptions<T, M extends Methods> = {
   name: string;
   requires?: string[];
@@ -109,13 +115,13 @@ function actionProxy<T>(
 
 export function defineService<T, M extends Methods>(
   options: StatefulOptions<T, M>,
-): ServiceDefinition<T, M>;
+): StatefulDefinition<T, M>;
 export function defineService<M extends Methods>(
   options: StatelessOptions<M>,
 ): ServiceDefinition<undefined, M>;
 export function defineService<T, M extends Methods>(
   options: StatefulOptions<T, M> | StatelessOptions<M>,
-): ServiceDefinition<T, M> {
+): StatefulDefinition<T, M> | ServiceDefinition<undefined, M> {
   const name = options.name;
   const topic = sharedTopic(name);
   const initial = options.state;
@@ -213,7 +219,7 @@ export function defineService<T, M extends Methods>(
   return {
     name,
 
-    serve() {
+    serve(): StatefulService<T, M> | Service<M> {
       if (initial === undefined) {
         return createService<M>({
           name,
@@ -322,7 +328,10 @@ export function defineService<T, M extends Methods>(
           opened?.close();
         },
 
-        subscribe(handler, options: FollowOptions = {}) {
+        subscribe(
+          handler: (state: T, remote: RemoteApi<M>) => void,
+          options: FollowOptions = {},
+        ) {
           if (initial === undefined) {
             throw noState();
           }
@@ -343,5 +352,5 @@ export function defineService<T, M extends Methods>(
         },
       };
     },
-  };
+  } as StatefulDefinition<T, M> | ServiceDefinition<undefined, M>;
 }
