@@ -13,7 +13,14 @@ import { SwarmError } from "./errors.ts";
 
 export type WaitOptions = {
   timeout?: number;
-  signal?: AbortSignal;
+  signal?: AbortSignal | readonly AbortSignal[];
+};
+
+export type SettleReason = "value" | "timeout" | "cancelled";
+
+export type WaitHooks = {
+  timeoutError?: () => SwarmError;
+  onSettle?: (reason: SettleReason) => void;
 };
 
 export function isTimeout(value: unknown): value is number {
@@ -31,65 +38,69 @@ export function assertTimeout(timeout: number) {
   }
 }
 
-export function withCancel<T>(
-  promise: T | Promise<T>,
-  signal?: AbortSignal,
-): Promise<Awaited<T>> {
-  if (signal === undefined) {
-    return Promise.resolve(promise) as Promise<Awaited<T>>;
-  }
-
-  if (signal.aborted) {
-    return Promise.reject(
-      new SwarmError("cancelled", "CANCELLED", "call was cancelled"),
-    );
-  }
-
-  return new Promise((resolve, reject) => {
-    const onAbort = () =>
-      reject(new SwarmError("cancelled", "CANCELLED", "call was cancelled"));
-
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    Promise.resolve(promise).then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
+export function cancelled() {
+  return new SwarmError("cancelled", "CANCELLED", "cancelled");
 }
 
-export function withWait<T>(
-  value: T | Promise<T>,
-  options: WaitOptions,
-  timeoutError: () => SwarmError,
-  onSettle?: () => void,
-): Promise<Awaited<T>> {
-  const { timeout, signal } = options;
+function isAbortList(
+  signal: AbortSignal | readonly AbortSignal[],
+): signal is readonly AbortSignal[] {
+  return Array.isArray(signal);
+}
 
-  if (signal !== undefined && signal.aborted) {
-    onSettle?.();
-
-    Promise.resolve(value).then(
-      () => {},
-      () => {},
-    );
-
-    return Promise.reject(
-      new SwarmError("cancelled", "CANCELLED", "wait was cancelled", false),
-    );
+export function toSignals(
+  signal?: AbortSignal | readonly AbortSignal[],
+): readonly AbortSignal[] {
+  if (signal === undefined) {
+    return [];
   }
+
+  return isAbortList(signal) ? signal : [signal];
+}
+
+export function withTimeout<T>(
+  value: T | Promise<T>,
+  options: WaitOptions = {},
+  hooks: WaitHooks = {},
+): Promise<Awaited<T>> {
+  const { timeout } = options;
+  const signals = toSignals(options.signal);
+
+  if (timeout !== undefined) {
+    try {
+      assertTimeout(timeout);
+    } catch (err) {
+      Promise.resolve(value).then(
+        () => {},
+        () => {},
+      );
+      hooks.onSettle?.("timeout");
+
+      return Promise.reject(err);
+    }
+  }
+
+  for (const signal of signals) {
+    if (signal.aborted) {
+      Promise.resolve(value).then(
+        () => {},
+        () => {},
+      );
+      hooks.onSettle?.("cancelled");
+
+      return Promise.reject(cancelled());
+    }
+  }
+
+  const timeoutError =
+    hooks.timeoutError ??
+    (() => new SwarmError("timeout", "TIMEOUT", "wait timed out"));
 
   return new Promise<Awaited<T>>((resolve, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const finish = (settle: () => void) => {
+    function finish(reason: SettleReason, settle: () => void) {
       if (settled) {
         return;
       }
@@ -100,63 +111,32 @@ export function withWait<T>(
         clearTimeout(timer);
       }
 
-      if (signal !== undefined) {
+      for (const signal of signals) {
         signal.removeEventListener("abort", onAbort);
       }
 
       settle();
-      onSettle?.();
-    };
+      hooks.onSettle?.(reason);
+    }
 
-    const onAbort = () =>
-      finish(() =>
-        reject(
-          new SwarmError("cancelled", "CANCELLED", "wait was cancelled", false),
-        ),
-      );
+    function onAbort() {
+      finish("cancelled", () => reject(cancelled()));
+    }
 
-    if (signal !== undefined) {
+    for (const signal of signals) {
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
     if (timeout !== undefined) {
       timer = setTimeout(
-        () => finish(() => reject(timeoutError())),
+        () => finish("timeout", () => reject(timeoutError())),
         timeout,
       );
     }
 
     Promise.resolve(value).then(
-      (result) => finish(() => resolve(result)),
-      (cause) => finish(() => reject(cause)),
-    );
-  });
-}
-
-export function withTimeout<T>(
-  value: T | Promise<T>,
-  timeout: number,
-  error: () => SwarmError,
-  onTimeout?: () => void,
-) {
-  return new Promise<Awaited<T>>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (onTimeout !== undefined) {
-        onTimeout();
-      }
-
-      reject(error());
-    }, timeout);
-
-    Promise.resolve(value).then(
-      (result) => {
-        clearTimeout(timer);
-        resolve(result);
-      },
-      (cause) => {
-        clearTimeout(timer);
-        reject(cause);
-      },
+      (result) => finish("value", () => resolve(result)),
+      (cause) => finish("value", () => reject(cause)),
     );
   });
 }

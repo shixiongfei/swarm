@@ -430,17 +430,17 @@ export class NodeLink implements Observable {
     }
 
     return new Promise<void>((resolve, reject) => {
-      const offs = [
+      const unsubscribes = [
         this.events.on("open", () => {
-          for (const off of offs) {
-            off();
+          for (const unsubscribe of unsubscribes) {
+            unsubscribe();
           }
 
           resolve();
         }),
         this.events.on("close", () => {
-          for (const off of offs) {
-            off();
+          for (const unsubscribe of unsubscribes) {
+            unsubscribe();
           }
 
           reject(this.closeError());

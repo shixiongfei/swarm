@@ -25,7 +25,7 @@ import { PubSub } from "./pubsub.ts";
 import { Router, maxHopsLimit } from "./router.ts";
 import { Transport } from "./transport.ts";
 import { Watcher } from "./watcher.ts";
-import { assertTimeout, isTimeout, withCancel } from "./timeout.ts";
+import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
 import { isMetaData } from "./registry.ts";
 import { assertEncodable, maxEnvelopeSize } from "./codec.ts";
@@ -689,7 +689,7 @@ export class Node implements Provider {
         assertHops(options.ttl);
       }
 
-      return withCancel(
+      return withTimeout(
         this.invoke(
           service,
           method,
@@ -700,7 +700,7 @@ export class Node implements Provider {
           undefined,
           options.signal,
         ),
-        options.signal,
+        { signal: options.signal },
       );
     } catch (err) {
       return Promise.reject(err);
@@ -724,7 +724,7 @@ export class Node implements Provider {
         assertHops(options.ttl);
       }
 
-      return withCancel(
+      return withTimeout(
         this.invoke(
           service,
           method,
@@ -735,7 +735,7 @@ export class Node implements Provider {
           nodeId,
           options.signal,
         ),
-        options.signal,
+        { signal: options.signal },
       );
     } catch (err) {
       return Promise.reject(err);
@@ -789,107 +789,36 @@ export class Node implements Provider {
   waitFor(service: string, options: WaitOptions = {}) {
     try {
       this.checkOpen();
-
-      if (options.timeout !== undefined) {
-        assertTimeout(options.timeout);
-      }
     } catch (err) {
       return Promise.reject(err);
     }
 
-    const { timeout, signal } = options;
+    const unsubscribes: Array<() => void> = [];
 
-    if (signal !== undefined && signal.aborted) {
-      return Promise.reject(
-        new SwarmError("cancelled", "CANCELLED", "wait was cancelled", false),
-      );
-    }
-
-    return new Promise<Instance>((resolve, reject) => {
-      const unsubscribes: Array<() => void> = [];
-      let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-
-      const dispose = () => {
-        if (settled) {
-          return false;
-        }
-
-        settled = true;
-
-        for (const unsubscribe of unsubscribes) {
-          unsubscribe();
-        }
-
-        if (timer !== undefined) {
-          clearTimeout(timer);
-        }
-
-        return true;
-      };
-
-      const succeed = (instance: Instance) => {
-        if (dispose()) {
-          resolve(instance);
-        }
-      };
-
-      const fail = (error: SwarmError) => {
-        if (dispose()) {
-          reject(error);
-        }
-      };
-
-      const track = (unsubscribe: () => void) => {
-        if (settled) {
-          unsubscribe();
-        } else {
-          unsubscribes.push(unsubscribe);
-        }
-      };
-
-      track(
+    const value = new Promise<Instance>((resolve, reject) => {
+      unsubscribes.push(
         this.watch(service, (event) => {
           if (event.type === "up") {
-            succeed(event.instance);
+            resolve(event.instance);
           }
         }),
       );
 
-      track(
+      unsubscribes.push(
         this.events.on("close", () =>
-          fail(new SwarmError("rejected", "CLOSED", "node is closed", false)),
+          reject(new SwarmError("rejected", "CLOSED", "node is closed", false)),
         ),
       );
+    });
 
-      if (signal !== undefined) {
-        const cancel = () =>
-          fail(
-            new SwarmError(
-              "cancelled",
-              "CANCELLED",
-              "wait was cancelled",
-              false,
-            ),
-          );
-
-        signal.addEventListener("abort", cancel, { once: true });
-        track(() => signal.removeEventListener("abort", cancel));
-      }
-
-      if (!settled && timeout !== undefined) {
-        timer = setTimeout(
-          () =>
-            fail(
-              new SwarmError(
-                "timeout",
-                "TIMEOUT",
-                `wait timed out: ${service}`,
-              ),
-            ),
-          timeout,
-        );
-      }
+    return withTimeout(value, options, {
+      timeoutError: () =>
+        new SwarmError("timeout", "TIMEOUT", `wait timed out: ${service}`),
+      onSettle: () => {
+        for (const unsubscribe of unsubscribes) {
+          unsubscribe();
+        }
+      },
     });
   }
 

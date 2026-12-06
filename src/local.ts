@@ -125,13 +125,15 @@ export class Local {
 
     return withTimeout(
       value,
-      timeout,
-      () =>
-        new SwarmError(
-          "timeout",
-          "TIMEOUT",
-          `call timed out: ${service}.${method}`,
-        ),
+      { timeout },
+      {
+        timeoutError: () =>
+          new SwarmError(
+            "timeout",
+            "TIMEOUT",
+            `call timed out: ${service}.${method}`,
+          ),
+      },
     );
   }
 

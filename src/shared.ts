@@ -14,7 +14,7 @@ import { createFeed, sharedTopic } from "./feed.ts";
 import { hasOwn } from "./object.ts";
 import { createOwnerService } from "./owner.ts";
 import { createService } from "./service.ts";
-import { assertTimeout, withWait } from "./timeout.ts";
+import { toSignals, withTimeout } from "./timeout.ts";
 import type { Feed, View } from "./feed.ts";
 import type { WaitOptions } from "./timeout.ts";
 import type { CallContext, Methods } from "./local.ts";
@@ -315,46 +315,18 @@ export function defineService<T, M extends Methods>(
         remote,
 
         ready(options: WaitOptions = {}) {
-          const { timeout, signal } = options;
-
-          if (timeout !== undefined) {
-            try {
-              assertTimeout(timeout);
-            } catch (err) {
-              return Promise.reject(err);
-            }
-          }
-
           const call = new AbortController();
-          const releases: Array<() => void> = [];
 
-          for (const source of [closed.signal, signal]) {
-            if (source === undefined) {
-              continue;
-            }
-
-            if (source.aborted) {
-              call.abort();
-              continue;
-            }
-
-            const onAbort = () => call.abort();
-
-            source.addEventListener("abort", onAbort, { once: true });
-            releases.push(() => source.removeEventListener("abort", onAbort));
-          }
-
-          return withWait(
+          return withTimeout(
             current({ signal: call.signal }),
-            { timeout, signal: call.signal },
-            () =>
-              new SwarmError("timeout", "TIMEOUT", `wait timed out: ${name}`),
-            () => {
-              for (const off of releases) {
-                off();
-              }
-
-              call.abort();
+            {
+              timeout: options.timeout,
+              signal: [...toSignals(options.signal), closed.signal],
+            },
+            {
+              timeoutError: () =>
+                new SwarmError("timeout", "TIMEOUT", `wait timed out: ${name}`),
+              onSettle: () => call.abort(),
             },
           );
         },

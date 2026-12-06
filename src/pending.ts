@@ -10,14 +10,13 @@
  */
 
 import { randomId } from "./random.ts";
-import { withTimeout } from "./timeout.ts";
+import { cancelled, withTimeout } from "./timeout.ts";
 import { SwarmError } from "./errors.ts";
 import type { ErrorCode } from "./errors.ts";
 
 type Entry = {
   resolve(value: unknown): void;
   reject(error: SwarmError): void;
-  detach?: () => void;
   abandon?: (code?: ErrorCode) => void;
 };
 
@@ -35,6 +34,10 @@ export class PendingCalls {
     sendError: (cause: unknown) => SwarmError,
     signal?: AbortSignal,
   ) {
+    if (signal !== undefined && signal.aborted) {
+      return Promise.reject(cancelled());
+    }
+
     const id = randomId();
 
     const reply = new Promise<unknown>((resolve, reject) => {
@@ -42,44 +45,26 @@ export class PendingCalls {
 
       this.entries.set(id, entry);
 
-      if (signal !== undefined && signal.aborted) {
-        this.entries.delete(id);
-        reject(new SwarmError("cancelled", "CANCELLED", "call was cancelled"));
-        return;
-      }
-
       try {
         entry.abandon = send(id) ?? undefined;
       } catch (err) {
         this.entries.delete(id);
         reject(sendError(err));
-        return;
       }
+    });
 
-      if (signal !== undefined) {
-        const onAbort = () => {
-          const current = this.entries.get(id);
-
-          if (current === undefined) {
-            return;
-          }
-
-          this.take(id);
-          current.abandon?.();
-          current.reject(
-            new SwarmError("cancelled", "CANCELLED", "call was cancelled"),
+    return withTimeout(
+      reply,
+      { timeout, signal },
+      {
+        timeoutError,
+        onSettle: (reason) => {
+          this.take(id)?.abandon?.(
+            reason === "timeout" ? "TIMEOUT" : undefined,
           );
-        };
-
-        signal.addEventListener("abort", onAbort, { once: true });
-
-        entry.detach = () => signal.removeEventListener("abort", onAbort);
-      }
-    });
-
-    return withTimeout(reply, timeout, timeoutError, () => {
-      this.take(id)?.abandon?.("TIMEOUT");
-    });
+        },
+      },
+    );
   }
 
   settle(id: string, value: unknown) {
@@ -110,10 +95,6 @@ export class PendingCalls {
     const failure = error();
 
     for (const entry of this.entries.values()) {
-      if (entry.detach !== undefined) {
-        entry.detach();
-      }
-
       entry.reject(failure);
     }
 
@@ -128,10 +109,6 @@ export class PendingCalls {
     }
 
     this.entries.delete(id);
-
-    if (entry.detach !== undefined) {
-      entry.detach();
-    }
 
     return entry;
   }

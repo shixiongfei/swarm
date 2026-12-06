@@ -10,7 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import { withCancel } from "./timeout.ts";
+import { withTimeout } from "./timeout.ts";
 import { Balancer } from "./balancer.ts";
 import type { NodeLocal } from "./nodelocal.ts";
 import type { NodeLink } from "./nodelink.ts";
@@ -199,7 +199,7 @@ export class Router {
       );
     }
 
-    return withCancel(
+    return withTimeout(
       Promise.all(
         instances.map((instance) => {
           const promise = Promise.resolve().then(() =>
@@ -221,7 +221,7 @@ export class Router {
           );
         }),
       ),
-      options.signal,
+      { signal: options.signal },
     );
   }
 }

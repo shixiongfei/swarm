@@ -125,7 +125,7 @@ describe("Router", () => {
     assert.equal(link.calls.length, 0);
   });
 
-  test("withCancel resolves a synchronous local handler", async () => {
+  test("resolves a synchronous local handler", async () => {
     const local = new NodeLocal("self");
 
     local.register("math", { add: () => 42 });

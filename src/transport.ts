@@ -10,7 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import { withCancel } from "./timeout.ts";
+import { withTimeout } from "./timeout.ts";
 import { isLoopback, normalizePath, parseUrl } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
@@ -94,7 +94,7 @@ export class Transport {
     const pending = this.pendingConnects.get(addr);
 
     if (pending !== undefined) {
-      return await withCancel(pending, options.signal);
+      return await withTimeout(pending, { signal: options.signal });
     }
 
     const connecting = this.connectOnce(addr, url, options).finally(() => {
