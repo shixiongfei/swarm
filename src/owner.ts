@@ -11,11 +11,14 @@
 
 import { eventlite } from "eventlite.js";
 import { assertEncodable } from "./codec.ts";
-import { SwarmError } from "./errors.ts";
+import { diffState } from "./delta.ts";
+import { SwarmError, isRetriable } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
-import { isSnapshot, sharedTopic } from "./feed.ts";
+import { sharedTopic } from "./feed.ts";
 import { createService } from "./service.ts";
-import type { Snapshot } from "./feed.ts";
+import { createStore } from "./store.ts";
+import type { Delta } from "./delta.ts";
+import type { Snapshot } from "./store.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
 import type { WatchEvent } from "./registry.ts";
@@ -65,8 +68,8 @@ export function createOwnerService<T, M extends Methods>(
   let startup = 0;
   let asserted = false;
   let candidateMethods: Methods | undefined;
-  let publish: (() => void) | undefined;
-  let cached: Snapshot<T> | undefined;
+  let publish: ((snapshot?: boolean) => void) | undefined;
+  const store = createStore<T>();
   let unsubscribes: Array<() => void> = [];
   let active: StateApi<T> | undefined;
 
@@ -78,16 +81,18 @@ export function createOwnerService<T, M extends Methods>(
       let version = 0;
       let dirty = false;
       let scheduled = false;
+      let sent = false;
+      let baseline: T | undefined;
 
-      if (cached !== undefined && !resetState) {
-        current = cached.value;
-        version = cached.version;
+      if (store.raw !== undefined && !resetState) {
+        current = store.raw;
+        version = store.version;
       } else {
         current = await initial();
         version =
-          cached === undefined
+          store.raw === undefined
             ? Date.now()
-            : Math.max(Date.now(), cached.version + 1);
+            : Math.max(Date.now(), store.version + 1);
       }
 
       assertEncodable(current);
@@ -105,14 +110,32 @@ export function createOwnerService<T, M extends Methods>(
           return;
         }
 
+        if (!sent) {
+          sent = true;
+          baseline = current;
+          version = Math.max(Date.now(), version + 1);
+          node.publish(topic, { version, value: current } satisfies Snapshot<T>);
+          return;
+        }
+
+        const ops = diffState(baseline, current);
+
+        if (ops.length === 0) {
+          return;
+        }
+
+        const from = version;
+
         version = Math.max(Date.now(), version + 1);
-        node.publish(topic, {
-          version,
-          value: current,
-        } satisfies Snapshot<T>);
+        baseline = current;
+        node.publish(topic, { version, from, ops } satisfies Delta);
       };
 
-      const emit = () => {
+      const emit = (snapshot = false) => {
+        if (snapshot) {
+          sent = false;
+        }
+
         dirty = true;
 
         if (scheduled) {
@@ -208,6 +231,37 @@ export function createOwnerService<T, M extends Methods>(
     inner.detach();
   };
 
+  const refresh = () => {
+    const node = host;
+
+    if (node === undefined || !running) {
+      return;
+    }
+
+    const settle = (failure: unknown) => {
+      if (host !== node || !node.isOpen) {
+        return;
+      }
+
+      const error =
+        failure instanceof Error ? failure : new Error(String(failure));
+
+      if (!isRetriable(error)) {
+        reportError(node.events, error);
+      }
+    };
+
+    try {
+      node.call(name, "$snapshot").then((snapshot) => {
+        if (host === node) {
+          store.apply(snapshot);
+        }
+      }, settle);
+    } catch (error) {
+      settle(error);
+    }
+  };
+
   const stepDown = () => {
     if (!registered) {
       return;
@@ -293,7 +347,7 @@ export function createOwnerService<T, M extends Methods>(
 
       if (!asserted) {
         asserted = true;
-        publish?.();
+        publish?.(true);
       }
 
       return;
@@ -321,6 +375,14 @@ export function createOwnerService<T, M extends Methods>(
           ? meta.startup
           : Number.POSITIVE_INFINITY,
       );
+
+      if (
+        target === owners &&
+        nodeId !== host?.nodeId &&
+        store.raw === undefined
+      ) {
+        refresh();
+      }
     } else {
       target.delete(nodeId);
     }
@@ -397,11 +459,12 @@ export function createOwnerService<T, M extends Methods>(
       }),
       node.watch(name, (event) => track(owners, event)),
       node.subscribe(topic, (input) => {
-        if (
-          isSnapshot(input) &&
-          (cached === undefined || input.version > cached.version)
-        ) {
-          cached = input as Snapshot<T>;
+        if (active !== undefined) {
+          return;
+        }
+
+        if (store.apply(input) === "gap") {
+          refresh();
         }
       }),
       node.events.on("close", () => dispose()),
@@ -430,7 +493,7 @@ export function createOwnerService<T, M extends Methods>(
     asserted = false;
     publish = undefined;
     active = undefined;
-    cached = undefined;
+    store.reset();
 
     registered = false;
     inner.detach();

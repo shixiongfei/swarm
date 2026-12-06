@@ -24,7 +24,7 @@ const packr = new Packr({
   },
 });
 
-const unpackr = new Unpackr({ useRecords: false });
+const unpackr = new Unpackr({ useRecords: false, copyBuffers: true });
 
 type Shape = (typeof shapes)[number];
 

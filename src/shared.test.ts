@@ -288,6 +288,182 @@ describe("defineService", () => {
     }
   });
 
+  test("sends only the paths that changed", async (t) => {
+    const { a, b } = await pair("shared-delta");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "player",
+      state: () => ({
+        hp: 100,
+        team: { id: "red", score: 0 },
+        inventory: ["sword", "shield", "potion"],
+      }),
+      actions: ({ state }) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({ ...current, hp: current.hp - amount })),
+      }),
+    });
+
+    await player.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "player"),
+    );
+
+    b.subscribe(sharedTopic("player"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = player.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    await view.remote().damage(10);
+    await waitFor(() => frames.length > 0);
+
+    assert.equal(frames.length, 1);
+    assert.deepEqual(frames[0]!.ops, [["set", ["hp"], 90]]);
+    assert.equal(view.local.state!.hp, 90);
+  });
+
+  test("applies array growth, shrinking, and element replacement", async (t) => {
+    const { a, b } = await pair("shared-delta-array");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const bag = defineService({
+      name: "bag",
+      state: () => ({ items: ["sword", "shield"] }),
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, item: string) =>
+          state.update((current) => ({
+            ...current,
+            items: [...current.items, item],
+          })),
+        drop: (_ctx: CallContext) =>
+          state.update((current) => ({
+            ...current,
+            items: current.items.slice(0, -1),
+          })),
+        swap: (_ctx: CallContext, index: number, item: string) =>
+          state.update((current) => ({
+            ...current,
+            items: current.items.map((value, at) => (at === index ? item : value)),
+          })),
+      }),
+    });
+
+    await bag.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "bag"),
+    );
+
+    b.subscribe(sharedTopic("bag"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = bag.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    await view.remote().add("potion");
+    await waitFor(() => frames.length === 1);
+    assert.deepEqual(frames[0]!.ops, [["push", ["items"], ["potion"]]]);
+    assert.deepEqual(view.local.state!.items, ["sword", "shield", "potion"]);
+
+    await view.remote().swap(0, "axe");
+    await waitFor(() => frames.length === 2);
+    assert.deepEqual(frames[1]!.ops, [["set", ["items", 0], "axe"]]);
+    assert.deepEqual(view.local.state!.items, ["axe", "shield", "potion"]);
+
+    await view.remote().drop();
+    await waitFor(() => frames.length === 3);
+    assert.deepEqual(frames[2]!.ops, [["cut", ["items"], 2]]);
+    assert.deepEqual(view.local.state!.items, ["axe", "shield"]);
+  });
+
+  test("reapplies a full snapshot when a delta is missed", async (t) => {
+    const { a, b } = await pair("shared-delta-gap");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "gap",
+      state: () => ({ hp: 100 }),
+      actions: ({ state }) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({ ...current, hp: current.hp - amount })),
+      }),
+    });
+
+    await player.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "gap"),
+    );
+
+    const view = player.follow(b);
+
+    await view.ready();
+
+    await view.remote().damage(10);
+    await waitFor(() => view.local.state!.hp === 90);
+
+    a.publish(sharedTopic("gap"), {
+      version: Date.now() + 60_000,
+      from: -1,
+      ops: [["set", ["hp"], 1]],
+    });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+
+    assert.equal(view.local.state!.hp, 90);
+  });
+
+  test("keeps the previous frame intact while applying a delta", async (t) => {
+    const node = new Node({ cluster: "shared-delta-frame" });
+
+    t.after(() => node.close());
+
+    const player = defineService({
+      name: "frame",
+      state: () => ({ hp: 100, team: { id: "red" } }),
+      actions: ({ state }) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({ ...current, hp: current.hp - amount })),
+      }),
+    });
+
+    await player.serve().attach(node);
+
+    const view = player.follow(node);
+
+    await view.ready();
+
+    const first = view.local.state!;
+
+    assert.equal(first.hp, 100);
+
+    await view.remote().damage(10);
+    await waitFor(() => view.local.state!.hp === 90);
+
+    assert.equal(first.hp, 100);
+    assert.notEqual(first, view.local.state);
+  });
+
   test("reads a frozen state through a follower view", async (t) => {
     const { a, b } = await pair("shared-frozen");
 
@@ -529,6 +705,106 @@ describe("defineService", () => {
 
     assert.equal(changes, 0);
     assert.deepEqual(view.local.state, { count: 0 });
+  });
+
+  test("skips a frame when a replaced root has no diff", async (t) => {
+    const { a, b } = await pair("shared-no-diff");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "no-diff",
+      state: () => ({ count: 0, list: [1, 2] }),
+      actions: ({ state }) => ({
+        copy: (_ctx: CallContext) => state.set({ ...state.get() }),
+      }),
+    });
+
+    await player.serve().attach(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "no-diff"),
+    );
+
+    b.subscribe(sharedTopic("no-diff"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = player.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    let changes = 0;
+
+    view.local.onChange(() => (changes += 1));
+
+    await view.remote().copy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(frames.length, 0);
+    assert.equal(changes, 0);
+    assert.deepEqual(view.local.state, { count: 0, list: [1, 2] });
+  });
+
+  test("does not follow a value the owner mutated in place", async (t) => {
+    const { a, b } = await pair("shared-in-place");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "in-place",
+      state: () => ({ list: [1, 2], count: 0 }),
+      actions: ({ state }) => ({
+        grow: (_ctx: CallContext) => {
+          const current = state.get();
+          current.list.push(3);
+          state.set({ ...current });
+        },
+        mixed: (_ctx: CallContext) => {
+          const current = state.get();
+          current.list.push(4);
+          state.set({ ...current, count: 1 });
+        },
+      }),
+    });
+
+    const service = await player.serve().attach(a);
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "in-place"),
+    );
+
+    b.subscribe(sharedTopic("in-place"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = player.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    await view.remote().grow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(frames.length, 0);
+    assert.deepEqual(view.local.state, { list: [1, 2], count: 0 });
+    assert.deepEqual(service.state.get(), { list: [1, 2, 3], count: 0 });
+
+    await view.remote().mixed();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(frames.length, 1);
+    assert.deepEqual(frames[0]!.ops, [["set", ["count"], 1]]);
+    assert.deepEqual(view.local.state, { list: [1, 2], count: 1 });
+    assert.deepEqual(service.state.get(), { list: [1, 2, 3, 4], count: 1 });
   });
 
   test("a throwing onChange reports to node events and keeps delivering", async (t) => {

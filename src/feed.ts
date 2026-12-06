@@ -11,23 +11,11 @@
 
 import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
-import { hasOwn, isObject, readonly } from "./object.ts";
+import { readonly } from "./object.ts";
+import { createStore } from "./store.ts";
 import type { Node } from "./node.ts";
 
-export type Snapshot<T> = {
-  version: number;
-  value: T;
-};
-
 export const sharedTopic = (name: string) => `$swarm:${name}`;
-
-export function isSnapshot(value: unknown): value is Snapshot<unknown> {
-  return (
-    isObject(value) &&
-    Number.isInteger((value as Snapshot<unknown>).version) &&
-    hasOwn(value, "value")
-  );
-}
 
 export type View<T> = {
   value: T | undefined;
@@ -62,6 +50,7 @@ export function createFeed<T>(
   });
 
   const unsubscribes: Array<() => void> = [];
+  const store = createStore<T>();
 
   const feed: Feed<T> = {
     version: Number.NEGATIVE_INFINITY,
@@ -85,13 +74,20 @@ export function createFeed<T>(
     },
 
     apply(input) {
-      if (!isSnapshot(input) || input.version <= feed.version) {
+      const result = store.apply(input);
+
+      if (result === "gap") {
+        void feed.pull();
         return;
       }
 
-      const value = readonly(input.value as T);
+      if (result !== "applied") {
+        return;
+      }
 
-      feed.version = input.version;
+      const value = readonly(store.raw as T);
+
+      feed.version = store.version;
       feed.value = value;
       feed.hasValue = true;
       feed.resolveReady();
@@ -147,6 +143,7 @@ export function createFeed<T>(
 
     dispose() {
       feed.resolveReady();
+      store.reset();
 
       for (const unsubscribe of unsubscribes) {
         unsubscribe();
