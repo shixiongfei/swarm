@@ -64,6 +64,7 @@ export class Multicast {
   private socket: Socket | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private settleOpen: (() => void) | undefined;
   private closed = false;
 
   constructor(config: MulticastConfig) {
@@ -102,9 +103,21 @@ export class Multicast {
     this.socket = socket;
 
     await new Promise<void>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        this.settleOpen = undefined;
+
+        if (error === undefined) {
+          resolve();
+        } else {
+          reject(error);
+        }
+      };
+
+      this.settleOpen = () => finish();
+
       const onError = (err: Error) => {
         this.dropSocket();
-        reject(err);
+        finish(err);
       };
 
       socket.once("error", onError);
@@ -121,13 +134,13 @@ export class Multicast {
           socket.addMembership(this.group, this.iface);
         } catch (err) {
           this.dropSocket();
-          reject(err);
+          finish(err);
           return;
         }
 
         if (this.closed) {
           this.dropSocket();
-          resolve();
+          finish();
           return;
         }
 
@@ -138,7 +151,7 @@ export class Multicast {
 
         this.timer = setInterval(() => this.announce(), this.interval);
 
-        resolve();
+        finish();
       });
     });
   }
@@ -186,6 +199,12 @@ export class Multicast {
     }
 
     this.dropSocket();
+
+    const settleOpen = this.settleOpen;
+
+    this.settleOpen = undefined;
+
+    settleOpen?.();
   }
 
   private recover(socket: Socket) {

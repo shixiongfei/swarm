@@ -175,6 +175,24 @@ describe("Multicast", () => {
       "239.83.104.105",
     );
 
+    sender.send(
+      JSON.stringify({
+        t: "advertise",
+        cluster: "multicast",
+        from: "bogus-addr",
+        addr: "bogus",
+        startup: 1,
+        sig: sign("", {
+          cluster: "multicast",
+          from: "bogus-addr",
+          addr: "bogus",
+          startup: 1,
+        }),
+      }),
+      port,
+      "239.83.104.105",
+    );
+
     assert.equal(await within(leaked, 300), undefined);
 
     const received = new Promise<PeerEntry[]>((resolve) =>
@@ -358,6 +376,34 @@ describe("Multicast", () => {
     multicast.close();
 
     assert.doesNotThrow(() => multicast.close());
+  });
+
+  test("settles an open that is closed before the socket binds", async (t) => {
+    const port = await freeUdpPort();
+    const multicast = new Multicast({
+      cluster: "multicast",
+      nodeId: "a",
+      secret: "",
+      port,
+      interface: "127.0.0.1",
+    });
+
+    t.after(() => multicast.close());
+
+    const opening = multicast.open(() => []);
+
+    multicast.close();
+
+    const settled = await within(
+      opening.then(
+        () => "settled",
+        () => "settled",
+      ),
+      1_000,
+    );
+
+    assert.equal(settled, "settled");
+    assert.equal(multicast.active, false);
   });
 
   test("recovers after a socket error", async (t) => {

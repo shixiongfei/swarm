@@ -405,13 +405,21 @@ describe("UnixDiscovery", () => {
     },
   );
 
-  test("close during open leaves no scan timer", async (t) => {
+  test("leaves nothing behind when closed during open", async (t) => {
     const dir = await tempDir();
+    const lateDir = await tempDir();
     const discovery = new UnixDiscovery({
       nodeId: "f".repeat(16),
       cluster: "race",
       secret: "",
       dir,
+      interval: 20,
+    });
+    const late = new UnixDiscovery({
+      nodeId: "e".repeat(16),
+      cluster: "race",
+      secret: "",
+      dir: lateDir,
       interval: 20,
     });
     const probe = discovery as unknown as {
@@ -425,7 +433,9 @@ describe("UnixDiscovery", () => {
       }
 
       discovery.close();
+      late.close();
       await rm(dir, { recursive: true, force: true });
+      await rm(lateDir, { recursive: true, force: true });
     });
 
     let release!: () => void;
@@ -446,6 +456,14 @@ describe("UnixDiscovery", () => {
     await opening;
 
     assert.equal(probe.timer, undefined);
+
+    const pending = late.open();
+
+    late.close();
+    await pending;
+
+    assert.equal(late.active, false);
+    assert.equal(await isEmpty(lateDir), true);
   });
 
   test("a throwing error listener reaches the configured onError", async (t) => {

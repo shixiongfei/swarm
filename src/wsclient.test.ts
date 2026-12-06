@@ -205,6 +205,29 @@ describe("WsClient", () => {
     client.close();
   });
 
+  test("rejects a client when websocket is unavailable", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+
+    Object.defineProperty(globalThis, "WebSocket", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      assert.throws(() => new WsClient(`ws://${host}:1`), {
+        code: "FAILED",
+        message: "websocket is unavailable",
+      });
+    } finally {
+      if (descriptor === undefined) {
+        Reflect.deleteProperty(globalThis, "WebSocket");
+      } else {
+        Object.defineProperty(globalThis, "WebSocket", descriptor);
+      }
+    }
+  });
+
   test("abort cancels a pending connect", async (t) => {
     const sockets: Socket[] = [];
     const server = createServer((socket) => sockets.push(socket));

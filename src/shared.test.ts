@@ -623,6 +623,56 @@ describe("defineService", () => {
     assert.throws(() => stale.set({ hp: 1 }), /not the state owner/);
   });
 
+  test("rejects an attach it cannot complete", async (t) => {
+    const node = new Node({ cluster: "shared-attach" });
+    const closed = new Node({ cluster: "shared-attach-closed" });
+    const draining = new Node({ cluster: "shared-attach-draining" });
+
+    t.after(() => {
+      node.close();
+      closed.close();
+      draining.close();
+    });
+
+    closed.close();
+
+    const pending = draining.close({ drain: 50 });
+
+    const player = defineService({
+      name: "player",
+      state: () => ({ hp: 100 }),
+    });
+
+    const service = player.serve();
+
+    await assert.rejects(player.serve().attach(draining), {
+      code: "CLOSED",
+      message: "node is draining",
+    });
+
+    await pending;
+
+    await assert.rejects(service.attach(closed), {
+      code: "CLOSED",
+      message: "node is closed",
+    });
+
+    assert.equal(service.status, "idle");
+    assert.throws(() => service.state, /not the state owner/);
+
+    await service.attach(node);
+
+    await assert.rejects(service.attach(node), { code: "SERVICE_ATTACHED" });
+
+    const second = player.serve();
+
+    await assert.rejects(second.attach(node), { code: "SERVICE_DUPLICATE" });
+
+    assert.equal(second.status, "idle");
+    assert.equal(service.status, "ready");
+    assert.equal(service.state.get().hp, 100);
+  });
+
   test("rejects a state that cannot be encoded", async (t) => {
     const node = new Node({ cluster: "shared-encode" });
 
