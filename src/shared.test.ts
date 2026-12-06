@@ -700,6 +700,11 @@ describe("defineService", () => {
       state: () => ({ count: 0 }) as { count: number; extra?: unknown },
       actions: ({ state }) => ({
         broken: () => state.update((current) => ({ ...current, extra: new Map() })),
+        nested: () =>
+          state.update((current) => ({
+            ...current,
+            extra: { inner: new Map() },
+          })),
         add: () =>
           state.update((current) => ({ count: current.count + 1 })),
         value: (_ctx: CallContext) => state.get(),
@@ -714,6 +719,11 @@ describe("defineService", () => {
 
     await assert.rejects(
       view.remote().broken(),
+      (error: SwarmError) => error.code === "ENVELOPE_INVALID",
+    );
+
+    await assert.rejects(
+      view.remote().nested(),
       (error: SwarmError) => error.code === "ENVELOPE_INVALID",
     );
 

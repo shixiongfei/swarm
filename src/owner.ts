@@ -30,6 +30,14 @@ export type StateApi<T> = {
   update(updater: (previous: T) => T): void;
 };
 
+function assertChange<T>(previous: T, next: T) {
+  for (const op of diffState(previous, next)) {
+    if (op[0] === "set" || op[0] === "push") {
+      assertEncodable(op[2]);
+    }
+  }
+}
+
 export type StatefulService<T, M extends Methods = Methods> = Omit<
   Service<M>,
   "attach"
@@ -172,7 +180,7 @@ export function createOwnerService<T, M extends Methods>(
             return;
           }
 
-          assertEncodable(next);
+          assertChange(current, next);
           current = next;
           publish?.();
         },

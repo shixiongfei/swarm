@@ -543,6 +543,26 @@ describe("codec", () => {
     );
   });
 
+  test("encodes payloads nested deeply", () => {
+    let payload: Record<string, unknown> = { leaf: 1 };
+
+    for (let index = 0; index < 500; index++) {
+      payload = { next: payload };
+    }
+
+    assert.doesNotThrow(() =>
+      encode({
+        t: "call",
+        id: "call-1",
+        from: "node-a",
+        to: "node-b",
+        service: "math",
+        method: "add",
+        args: [payload],
+      }),
+    );
+  });
+
   test("turns unexpected payload errors into an encode error", () => {
     const hostile = new Proxy(
       {},

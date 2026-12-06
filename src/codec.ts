@@ -17,6 +17,8 @@ import type { Envelope } from "./envelope.ts";
 
 export const maxEnvelopeSize = 8 * 1024 * 1024;
 
+const maxEncodeDepth = 1024;
+
 const packr = new Packr({
   useRecords: false,
   writeFunction: () => {
@@ -55,13 +57,12 @@ function encodeField(
   value: Record<string, unknown>,
   shape: Shape,
   field: string,
-  seen: WeakSet<object>,
 ): unknown {
   const item = value[field];
   const elements = shapesOf(shape, field);
 
   if (elements === undefined || !Array.isArray(item)) {
-    assertEncodable(item, seen);
+    assertEncodable(item);
 
     return item;
   }
@@ -84,7 +85,7 @@ function encodeField(
     }
 
     if (single) {
-      assertEncodable(record, seen);
+      assertEncodable(record);
 
       if (!isObject(record) || !isPlainObject(record)) {
         throw new SwarmError(
@@ -96,19 +97,15 @@ function encodeField(
       }
     }
 
-    return encodeShape(record, shapeOf, seen);
+    return encodeShape(record, shapeOf);
   });
 }
 
-function encodeShape(
-  value: Record<string, unknown>,
-  shape: Shape,
-  seen: WeakSet<object>,
-): unknown[] {
+function encodeShape(value: Record<string, unknown>, shape: Shape): unknown[] {
   const row: unknown[] = [shape.code];
 
   for (const field of shape.required) {
-    row.push(encodeField(value, shape, field, seen));
+    row.push(encodeField(value, shape, field));
   }
 
   let opts: unknown[] | undefined;
@@ -119,7 +116,7 @@ function encodeShape(
     }
 
     opts ??= [];
-    opts.push(fieldIds[field], encodeField(value, shape, field, seen));
+    opts.push(fieldIds[field], encodeField(value, shape, field));
   }
 
   if (opts !== undefined) {
@@ -226,10 +223,7 @@ function decodeShape(value: unknown): Record<string, unknown> | undefined {
   return message;
 }
 
-export function assertEncodable(
-  value: unknown,
-  seen: WeakSet<object> = new WeakSet(),
-) {
+export function assertEncodable(value: unknown, depth = 0) {
   if (typeof value === "function" || typeof value === "symbol") {
     throw new SwarmError(
       "failed",
@@ -274,7 +268,7 @@ export function assertEncodable(
     );
   }
 
-  if (seen.has(value)) {
+  if (depth >= maxEncodeDepth) {
     throw new SwarmError(
       "failed",
       "ENVELOPE_INVALID",
@@ -283,19 +277,19 @@ export function assertEncodable(
     );
   }
 
-  seen.add(value);
-
   if (Array.isArray(value)) {
-    for (const item of value) {
-      assertEncodable(item, seen);
+    for (let index = 0; index < value.length; index++) {
+      assertEncodable(value[index], depth + 1);
     }
-  } else {
-    for (const key of Object.keys(value)) {
-      assertEncodable((value as Record<string, unknown>)[key], seen);
-    }
+
+    return;
   }
 
-  seen.delete(value);
+  const record = value as Record<string, unknown>;
+
+  for (const key of Object.keys(record)) {
+    assertEncodable(record[key], depth + 1);
+  }
 }
 
 export function encode(message: Envelope): Uint8Array {
@@ -312,11 +306,7 @@ export function encode(message: Envelope): Uint8Array {
     }
 
     return packr.pack(
-      encodeShape(
-        message as unknown as Record<string, unknown>,
-        shape,
-        new WeakSet(),
-      ),
+      encodeShape(message as unknown as Record<string, unknown>, shape),
     );
   } catch (err) {
     if (err instanceof SwarmError) {
