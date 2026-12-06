@@ -29,6 +29,7 @@ export const errorCodes = deepFreeze([
   "CONGESTED",
   "DUPLICATE_CALL",
   "ENVELOPE_INVALID",
+  "FORBIDDEN",
   "FRAME_DROPPED",
   "HANDSHAKE_FAILED",
   "HANDSHAKE_REJECTED",
