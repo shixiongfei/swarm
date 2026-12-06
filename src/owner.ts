@@ -206,6 +206,14 @@ export function createOwnerService<T, M extends Methods>(
         !(error instanceof SwarmError && error.code === "SERVICE_DUPLICATE")
       ) {
         reportError(node.events, error);
+
+        if (candidateMethods !== undefined && candidates.delete(node.nodeId)) {
+          node.unregister(candidate, candidateMethods);
+        }
+
+        inner.detach();
+        phase = "waiting";
+        queueMicrotask(() => evaluate());
       }
     } finally {
       starting = false;

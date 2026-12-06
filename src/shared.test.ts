@@ -288,6 +288,79 @@ describe("defineService", () => {
     }
   });
 
+  test("hands over to the next candidate when an owner's initial throws", async (t) => {
+    const nodes = [0, 1, 2].map(
+      () => new Node({ cluster: "shared-owner-throws" }),
+    );
+    const ranked = [...nodes].sort(
+      (x, y) => x.startup - y.startup || x.nodeId.localeCompare(y.nodeId),
+    );
+    const failing = ranked[1];
+
+    const defs = ranked.map((node) =>
+      defineService({
+        name: "counter",
+        resetState: true,
+        state: () => {
+          if (node === failing) {
+            throw new Error("initial boom");
+          }
+
+          return 0;
+        },
+        actions: ({ state }) => ({
+          value: (_ctx: CallContext) => state.get(),
+        }),
+      }),
+    );
+
+    const first = `tcp://127.0.0.1:${await freePort()}`;
+    const second = `tcp://127.0.0.1:${await freePort()}`;
+
+    t.after(() => {
+      for (const node of nodes) {
+        node.close();
+      }
+    });
+
+    await nodes[0].listen(first);
+    await nodes[1].listen(second);
+    await nodes[1].connect(first);
+    await nodes[2].connect(first);
+    await nodes[2].connect(second);
+
+    const errors: Error[] = [];
+
+    for (const node of nodes) {
+      node.events.on("error", (error) => errors.push(error));
+    }
+
+    const services = defs.map((def) => def.serve());
+
+    await services[0].attach(ranked[0]);
+
+    await Promise.all(
+      ranked
+        .slice(1)
+        .map((node) => node.waitFor("counter", { timeout: 2000 })),
+    );
+
+    await services[1].attach(ranked[1]);
+    await services[2].attach(ranked[2]);
+
+    await waitFor(() => ranked[0].has("counter"));
+    assert.equal(errors.length, 0);
+
+    services[0].detach();
+
+    await waitFor(() => ranked[2].has("counter"), 3000);
+
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].message, "initial boom");
+    assert.equal(services[1].state, "waiting");
+    assert.equal(await defs[2].remote(ranked[2]).value(), 0);
+  });
+
   test("resets above a snapshot whose version is ahead of the clock", async (t) => {
     const { a, b } = await pair("shared-reset-version");
     const counter = counterService(true);
