@@ -23,6 +23,8 @@ type AppListen = string | URL | { url: string | URL; advertise?: string | URL };
 export type AppOptions = {
   node: NodeConfig;
   listen?: AppListen[];
+  attach?: MessagePort;
+  join?: MessagePort;
   services?: Service[];
   drain?: number;
   onError?: NodeEvents["error"];
@@ -83,6 +85,8 @@ class AppImpl implements App {
   readonly node: Node;
 
   private readonly listenEntries: AppListen[];
+  private readonly attachPort: MessagePort | undefined;
+  private readonly joinPort: MessagePort | undefined;
   private readonly services: Service[];
   private readonly unsubscribes = new Map<object, () => void>();
   private readonly drain: number | undefined;
@@ -94,6 +98,8 @@ class AppImpl implements App {
 
   constructor(options: AppOptions) {
     this.listenEntries = options.listen === undefined ? [] : options.listen;
+    this.attachPort = options.attach;
+    this.joinPort = options.join;
     this.services = options.services === undefined ? [] : [...options.services];
     this.drain = options.drain === 0 ? undefined : options.drain;
 
@@ -152,6 +158,14 @@ class AppImpl implements App {
 
   private async boot(): Promise<App> {
     try {
+      if (this.attachPort !== undefined) {
+        this.node.attach(this.attachPort);
+      }
+
+      if (this.joinPort !== undefined) {
+        this.node.join(this.joinPort);
+      }
+
       for (const entry of this.listenEntries) {
         const plain = typeof entry === "string" || entry instanceof URL;
         const url = plain ? entry : entry.url;

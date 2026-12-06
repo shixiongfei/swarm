@@ -669,4 +669,49 @@ describe("App", () => {
       assert.equal(unfollowed, 1);
     }
   });
+
+  test("start attaches and joins the configured ports", async (t) => {
+    const { port1, port2 } = new MessageChannel();
+    const left = createService({
+      name: "left",
+      setup: () => ({ ping: () => "left" }),
+    });
+    const right = createService({
+      name: "right",
+      setup: () => ({ ping: () => "right" }),
+    });
+    const a = createApp({
+      node: { cluster: "ports" },
+      attach: port1,
+      services: [left],
+    });
+    const b = createApp({
+      node: { cluster: "ports" },
+      join: port2,
+      services: [right],
+    });
+
+    t.after(async () => {
+      await Promise.all([a.stop(), b.stop()]);
+      port1.close();
+      port2.close();
+    });
+
+    assert.equal(a.node.snapshot().links.length, 0);
+    assert.equal(b.node.snapshot().links.length, 0);
+
+    await Promise.all([a.start(), b.start()]);
+
+    await a.node.waitFor("right", { timeout: 1000 });
+    await b.node.waitFor("left", { timeout: 1000 });
+
+    assert.equal(await a.node.call("right", "ping"), "right");
+    assert.equal(await b.node.call("left", "ping"), "left");
+
+    await a.stop();
+    await b.stop();
+
+    assert.equal(a.node.snapshot().links.length, 0);
+    assert.equal(b.node.snapshot().links.length, 0);
+  });
 });
