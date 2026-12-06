@@ -15,7 +15,6 @@ import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { createApp } from "./app.ts";
 import { createService } from "./service.ts";
-import { defineService } from "./shared.ts";
 import { Node } from "./node.ts";
 import { freePort, waitFor } from "./testutil.ts";
 import type { SwarmError } from "./errors.ts";
@@ -398,49 +397,15 @@ describe("App", () => {
       services: [make("math"), make("cache")],
     });
 
-    let unfollowed = 0;
-    let unsubscribed = 0;
-    const definition = {
-      name: "view",
-      subscribe: () => {
-        unsubscribed++;
-
-        return () => {
-          unsubscribed--;
-        };
-      },
-      follow: async () => ({
-        local: {
-          state: 1,
-          ready: Promise.resolve(),
-          onChange: () => () => {},
-          unfollow: () => {
-            unfollowed++;
-          },
-        },
-      }),
-    };
-
     t.after(() => app.stop());
 
     await app.start();
     await waitFor(() => app.node.snapshot().services.length === 2);
 
-    const typed = definition as unknown as Parameters<typeof app.follow>[0];
-    const view = await app.follow(typed);
-
-    assert.equal(view.local.state, 1);
-    assert.equal(unfollowed, 0);
-
-    app.subscribe(typed, () => {});
-    assert.equal(unsubscribed, 1);
-
     await app.stop();
 
     assert.deepEqual(disposed, ["math", "cache"]);
     assert.equal(app.node.snapshot().services.length, 0);
-    assert.equal(unfollowed, 1);
-    assert.equal(unsubscribed, 0);
   });
 
   test("stop is idempotent and terminal", async (t) => {
@@ -457,17 +422,10 @@ describe("App", () => {
     await used.start();
     await used.stop();
 
-    const counter = defineService({ name: "counter", state: () => 0 });
-
     for (const app of [fresh, used]) {
       await assert.rejects(app.start(), (err: SwarmError) => {
         return err.code === "APP_CLOSED";
       });
-
-      assert.throws(
-        () => app.subscribe(counter, () => {}),
-        (err: SwarmError) => err.code === "APP_CLOSED",
-      );
     }
   });
 
@@ -550,7 +508,7 @@ describe("App", () => {
     });
   });
 
-  test("stop wins over an in-flight start, add or follow", async (t) => {
+  test("stop wins over an in-flight start or add", async (t) => {
     const gated = (name: string) => {
       let release!: () => void;
       let entered!: () => void;
@@ -624,49 +582,6 @@ describe("App", () => {
       await assert.rejects(adding, isClosed);
 
       assert.equal(service.state, "idle");
-    }
-
-    {
-      let unfollowed = 0;
-      let release!: () => void;
-      let entered!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      const opened = new Promise<void>((resolve) => (entered = resolve));
-      const definition = {
-        name: "view",
-        follow: async () => {
-          entered();
-          await gate;
-
-          return {
-            local: {
-              state: 1,
-              ready: Promise.resolve(),
-              onChange: () => () => {},
-              unfollow: () => {
-                unfollowed++;
-              },
-            },
-          };
-        },
-      };
-      const app = createApp({ node: { cluster: "app" } });
-
-      t.after(() => app.stop());
-
-      await app.start();
-
-      const following = app.follow(
-        definition as unknown as Parameters<typeof app.follow>[0],
-      );
-
-      await opened;
-      await app.stop();
-      release();
-
-      await assert.rejects(following, isClosed);
-
-      assert.equal(unfollowed, 1);
     }
   });
 

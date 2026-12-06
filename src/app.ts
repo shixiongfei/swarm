@@ -12,9 +12,6 @@
 import { SwarmError } from "./errors.ts";
 import { assertTimeout } from "./timeout.ts";
 import { Node } from "./node.ts";
-import type { FollowOptions } from "./feed.ts";
-import type { ServiceDefinition, ServiceView } from "./shared.ts";
-import type { Methods } from "./local.ts";
 import type { NodeConfig, NodeEvents } from "./node.ts";
 import type { Service } from "./service.ts";
 
@@ -37,15 +34,6 @@ export type App = {
   stop(): Promise<void>;
   add(service: Service): Promise<Service>;
   remove(service: Service): void;
-  follow<T, M extends Methods>(
-    definition: ServiceDefinition<T, M>,
-    options?: FollowOptions,
-  ): Promise<ServiceView<T, M>>;
-  subscribe<T, M extends Methods>(
-    definition: ServiceDefinition<T, M>,
-    handler: (state: T) => void,
-    options?: FollowOptions,
-  ): () => void;
 };
 
 function duplicate(service: Service) {
@@ -265,49 +253,6 @@ class AppImpl implements App {
     }
 
     this.unsubscribe(service);
-  }
-
-  async follow<T, M extends Methods>(
-    definition: ServiceDefinition<T, M>,
-    options?: FollowOptions,
-  ) {
-    if (this.stopped) {
-      throw closed();
-    }
-
-    const view = await definition.follow(this.node, options);
-
-    if (this.stopped) {
-      view.local.unfollow();
-
-      throw closed();
-    }
-
-    this.unsubscribes.set(view, view.local.unfollow);
-
-    return view;
-  }
-
-  subscribe<T, M extends Methods>(
-    definition: ServiceDefinition<T, M>,
-    handler: (state: T) => void,
-    options?: FollowOptions,
-  ) {
-    if (this.stopped) {
-      throw closed();
-    }
-
-    const unsubscribe = definition.subscribe(this.node, handler, options);
-
-    if (this.stopped) {
-      unsubscribe();
-
-      throw closed();
-    }
-
-    this.unsubscribes.set(unsubscribe, unsubscribe);
-
-    return unsubscribe;
   }
 
   stop() {
