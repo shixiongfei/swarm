@@ -586,7 +586,8 @@ describe("App", () => {
   });
 
   test("start attaches and joins the configured ports", async (t) => {
-    const { port1, port2 } = new MessageChannel();
+    const first = new MessageChannel();
+    const second = new MessageChannel();
     const left = createService({
       name: "left",
       setup: () => ({ ping: () => "left" }),
@@ -597,25 +598,30 @@ describe("App", () => {
     });
     const a = createApp({
       node: { cluster: "ports" },
-      attach: port1,
+      attach: [first.port1, second.port1],
       services: [left],
     });
     const b = createApp({
       node: { cluster: "ports" },
-      join: port2,
+      join: [first.port2, second.port2],
       services: [right],
     });
 
     t.after(async () => {
       await Promise.all([a.stop(), b.stop()]);
-      port1.close();
-      port2.close();
+      first.port1.close();
+      first.port2.close();
+      second.port1.close();
+      second.port2.close();
     });
 
     assert.equal(a.node.snapshot().links.length, 0);
     assert.equal(b.node.snapshot().links.length, 0);
 
     await Promise.all([a.start(), b.start()]);
+
+    assert.equal(a.node.snapshot().links.length, 2);
+    assert.equal(b.node.snapshot().links.length, 2);
 
     await a.node.waitFor("right", { timeout: 1000 });
     await b.node.waitFor("left", { timeout: 1000 });
