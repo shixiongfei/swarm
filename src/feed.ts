@@ -25,7 +25,6 @@ export type View<T> = {
 };
 
 export type Feed<T> = {
-  version: number;
   value: T | undefined;
   hasValue: boolean;
   ready: Promise<void>;
@@ -53,7 +52,6 @@ export function createFeed<T>(
   const store = createStore<T>();
 
   const feed: Feed<T> = {
-    version: Number.NEGATIVE_INFINITY,
     value: undefined,
     hasValue: false,
     ready,
@@ -86,7 +84,6 @@ export function createFeed<T>(
         return;
       }
 
-      feed.version = store.version;
       feed.hasValue = true;
       feed.resolveReady();
 

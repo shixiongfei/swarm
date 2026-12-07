@@ -99,8 +99,15 @@ function compareObject(
       continue;
     }
 
+    const before = previous[key];
+    const after = next[key];
+
+    if (Object.is(before, after)) {
+      continue;
+    }
+
     path.push(key);
-    compare(previous[key], next[key], path, ops);
+    compare(before, after, path, ops);
     path.pop();
   }
 
@@ -127,8 +134,15 @@ function compareArray(
   const shared = Math.min(previous.length, next.length);
 
   for (let index = 0; index < shared; index++) {
+    const before = previous[index];
+    const after = next[index];
+
+    if (Object.is(before, after)) {
+      continue;
+    }
+
     path.push(index);
-    compare(previous[index], next[index], path, ops);
+    compare(before, after, path, ops);
     path.pop();
   }
 

@@ -698,19 +698,20 @@ export class Node implements Provider {
         assertHops(options.ttl);
       }
 
-      return withTimeout(
-        this.invoke(
-          service,
-          method,
-          args,
-          timeout,
-          options.ttl === undefined ? this.maxHops : options.ttl,
-          undefined,
-          undefined,
-          options.signal,
-        ),
-        { signal: options.signal },
+      const result = this.invoke(
+        service,
+        method,
+        args,
+        timeout,
+        options.ttl === undefined ? this.maxHops : options.ttl,
+        undefined,
+        undefined,
+        options.signal,
       );
+
+      return options.signal === undefined
+        ? result
+        : withTimeout(result, { signal: options.signal });
     } catch (err) {
       return Promise.reject(err);
     }
@@ -733,19 +734,20 @@ export class Node implements Provider {
         assertHops(options.ttl);
       }
 
-      return withTimeout(
-        this.invoke(
-          service,
-          method,
-          args,
-          timeout,
-          options.ttl === undefined ? this.maxHops : options.ttl,
-          undefined,
-          nodeId,
-          options.signal,
-        ),
-        { signal: options.signal },
+      const result = this.invoke(
+        service,
+        method,
+        args,
+        timeout,
+        options.ttl === undefined ? this.maxHops : options.ttl,
+        undefined,
+        nodeId,
+        options.signal,
       );
+
+      return options.signal === undefined
+        ? result
+        : withTimeout(result, { signal: options.signal });
     } catch (err) {
       return Promise.reject(err);
     }

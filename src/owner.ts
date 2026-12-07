@@ -17,7 +17,7 @@ import { reportError, rethrowAsync } from "./events.ts";
 import { sharedTopic } from "./feed.ts";
 import { createService } from "./service.ts";
 import { createStore, snapshotMethod, snapshotReply } from "./store.ts";
-import type { Delta } from "./delta.ts";
+import type { Delta, StateOp } from "./delta.ts";
 import type { Snapshot } from "./store.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
@@ -30,12 +30,16 @@ export type StateApi<T> = {
   update(updater: (previous: T) => T): void;
 };
 
-function assertChange<T>(previous: T, next: T) {
-  for (const op of diffState(previous, next)) {
+function assertChange<T>(previous: T, next: T): StateOp[] {
+  const ops = diffState(previous, next);
+
+  for (const op of ops) {
     if (op[0] === "set" || op[0] === "push") {
       assertEncodable(op[2]);
     }
   }
+
+  return ops;
 }
 
 export type StatefulService<T, M extends Methods = Methods> = Omit<
@@ -91,6 +95,7 @@ export function createOwnerService<T, M extends Methods>(
       let scheduled = false;
       let sent = false;
       let baseline: T | undefined;
+      let prepared: { from: T; to: T; ops: StateOp[] } | undefined;
 
       if (store.raw !== undefined && !resetState) {
         current = store.raw;
@@ -121,12 +126,20 @@ export function createOwnerService<T, M extends Methods>(
         if (!sent) {
           sent = true;
           baseline = current;
+          prepared = undefined;
           version = Math.max(Date.now(), version + 1);
           node.publish(topic, { version, value: current } satisfies Snapshot<T>);
           return;
         }
 
-        const ops = diffState(baseline, current);
+        const ops =
+          prepared !== undefined &&
+          prepared.from === baseline &&
+          prepared.to === current
+            ? prepared.ops
+            : diffState(baseline, current);
+
+        prepared = undefined;
 
         if (ops.length === 0) {
           return;
@@ -180,7 +193,11 @@ export function createOwnerService<T, M extends Methods>(
             return;
           }
 
-          assertChange(current, next);
+          prepared = undefined;
+
+          const ops = assertChange(current, next);
+
+          prepared = { from: current, to: next, ops };
           current = next;
           publish?.();
         },
