@@ -50,6 +50,7 @@ export function createFeed<T>(
 
   const unsubscribes: Array<() => void> = [];
   const store = createStore<T>();
+  let repull = false;
 
   const feed: Feed<T> = {
     value: undefined,
@@ -76,6 +77,10 @@ export function createFeed<T>(
       const result = store.apply(input);
 
       if (result === "gap") {
+        if (feed.pulling !== undefined) {
+          repull = true;
+        }
+
         void feed.pull();
         return;
       }
@@ -140,6 +145,11 @@ export function createFeed<T>(
       void task.then(() => {
         if (feed.pulling === task) {
           feed.pulling = undefined;
+
+          if (repull) {
+            repull = false;
+            void feed.pull();
+          }
         }
       });
 
@@ -147,6 +157,7 @@ export function createFeed<T>(
     },
 
     dispose() {
+      repull = false;
       feed.resolveReady();
       store.reset();
 

@@ -199,29 +199,30 @@ export class Router {
       );
     }
 
-    return withTimeout(
-      Promise.all(
-        instances.map((instance) => {
-          const promise = Promise.resolve().then(() =>
-            this.invoke(
-              service,
-              method,
-              args,
-              timeout,
-              options.ttl === undefined ? this.maxHops : options.ttl,
-              undefined,
-              instance.nodeId,
-              options.signal,
-            ),
-          );
+    const results = Promise.all(
+      instances.map((instance) => {
+        const promise = Promise.resolve().then(() =>
+          this.invoke(
+            service,
+            method,
+            args,
+            timeout,
+            options.ttl === undefined ? this.maxHops : options.ttl,
+            undefined,
+            instance.nodeId,
+            options.signal,
+          ),
+        );
 
-          return promise.then(
-            (value) => ({ nodeId: instance.nodeId, ok: true as const, value }),
-            (error) => ({ nodeId: instance.nodeId, ok: false as const, error }),
-          );
-        }),
-      ),
-      { signal: options.signal },
+        return promise.then(
+          (value) => ({ nodeId: instance.nodeId, ok: true as const, value }),
+          (error) => ({ nodeId: instance.nodeId, ok: false as const, error }),
+        );
+      }),
     );
+
+    return options.signal === undefined
+      ? results
+      : withTimeout(results, { signal: options.signal });
   }
 }

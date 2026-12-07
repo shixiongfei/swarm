@@ -14,7 +14,7 @@ import { getEventListeners } from "node:events";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { defineService } from "./shared.ts";
-import { sharedTopic } from "./feed.ts";
+import { createFeed, sharedTopic } from "./feed.ts";
 import { snapshotMethod } from "./store.ts";
 import type { CallResult } from "./router.ts";
 import { freePort, waitFor } from "./testutil.ts";
@@ -1755,6 +1755,58 @@ describe("defineService", () => {
     await waitFor(() => view.local.state === 7);
 
     assert.equal(view.local.state, 7);
+  });
+
+  test("pulls again when a gap lands while a pull is in flight", async () => {
+    let receive!: (input: unknown) => void;
+    let rise!: (event: { type: "up" | "down"; instance: never }) => void;
+    let answer!: (value: unknown) => void;
+    const calls: unknown[][] = [];
+
+    const node = {
+      subscribe: (_topic: string, handler: (input: unknown) => void) => {
+        receive = handler;
+        return () => {};
+      },
+      watch: (_name: string, handler: typeof rise) => {
+        rise = handler;
+        return () => {};
+      },
+      events: {
+        on: () => () => {},
+        listenerCount: () => 0,
+        emit: () => {},
+      },
+      call: (_name: string, _method: string, args: unknown[]) => {
+        calls.push(args);
+
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      },
+    } as unknown as Node;
+
+    const feed = createFeed<{ v: number }>(node, "gap-pull", "$swarm:gap-pull");
+    feed.start();
+
+    receive({ version: 1, value: { v: 1 } });
+    rise({ type: "up", instance: undefined as never });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(calls, [[1]]);
+
+    receive({ version: 3, since: 2, ops: [["set", ["v"], 2]] });
+    answer({ version: 3, since: 1, ops: [["set", ["v"], 3]] });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], [null]);
+
+    answer({ version: 3, value: { v: 3 } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(feed.value?.v, 3);
+    feed.dispose();
   });
 
   test("answers a pull with the smallest frame that fits the caller", async (t) => {
