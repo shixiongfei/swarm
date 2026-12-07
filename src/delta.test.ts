@@ -151,13 +151,15 @@ describe("delta helpers", () => {
   });
 
   test("a delta over a long array collapses into one replacement", () => {
-    const before = Array.from({ length: 100 }, (_, index) => index);
-    const after = before.map((value) => value + 1);
-    const ops = diffState(before, after);
+    for (const length of [100, 2000]) {
+      const before = Array.from({ length }, (_, index) => index);
+      const after = before.map((value) => value + 1);
+      const ops = diffState(before, after);
 
-    assert.equal(ops.length, 1);
-    assert.deepEqual(ops[0], ["set", [], after]);
-    assert.deepEqual(applyDelta(before, frame(ops)), after);
+      assert.equal(ops.length, 1, `length ${length}`);
+      assert.deepEqual(ops[0], ["set", [], after]);
+      assert.deepEqual(applyDelta(before, frame(ops)), after);
+    }
   });
 
   test("a delta over a long array appends without copying the whole array", () => {
@@ -177,10 +179,17 @@ describe("delta helpers", () => {
       Object.entries(before).map(([key, value]) => [key, value + 1]),
     );
     const trimmed = Object.fromEntries(Object.entries(before).slice(0, 5));
+    const extended = Object.fromEntries(
+      Array.from({ length: 200 }, (_, index) => [`n${index}`, index]),
+    );
 
     assert.equal(diffState(before, changed).length, 40);
     assert.deepEqual(diffState(before, trimmed), [["set", [], trimmed]]);
     assert.deepEqual(applyDelta(before, frame(diffState(before, changed))), changed);
+
+    const grown = { ...trimmed, ...extended };
+    assert.deepEqual(diffState(before, grown), [["set", [], grown]]);
+    assert.deepEqual(applyDelta(before, frame(diffState(before, grown))), grown);
   });
 
   test("a delta round-trips randomly mutated states", () => {

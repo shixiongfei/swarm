@@ -96,6 +96,13 @@ function compareObject(
     if (!hasOwn(next, key)) {
       ops.push(["del", [...path, key]]);
       direct += 1;
+
+      if (direct > replaceThreshold && direct * 2 > keys.length) {
+        ops.length = start;
+        ops.push(["set", path.slice(), next]);
+        return;
+      }
+
       continue;
     }
 
@@ -115,6 +122,12 @@ function compareObject(
     if (!hasOwn(previous, key)) {
       ops.push(["set", [...path, key], next[key]]);
       direct += 1;
+
+      if (direct > replaceThreshold && direct * 2 > keys.length) {
+        ops.length = start;
+        ops.push(["set", path.slice(), next]);
+        return;
+      }
     }
   }
 
@@ -144,6 +157,14 @@ function compareArray(
     path.push(index);
     compare(before, after, path, ops);
     path.pop();
+
+    const changed = ops.length - start;
+
+    if (changed > replaceThreshold && changed * 2 > shared) {
+      ops.length = start;
+      ops.push(["set", path.slice(), next]);
+      return;
+    }
   }
 
   if (next.length > previous.length) {
