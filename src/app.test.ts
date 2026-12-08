@@ -661,4 +661,25 @@ describe("App", () => {
     await c.node.waitFor("right", { timeout: 1000 });
     assert.equal(await c.node.call("right", "ping"), "right");
   });
+
+  test("passes the node config through, including passive", async (t) => {
+    const math = createService({
+      name: "math",
+      setup: () => ({ add: (_ctx, a: number, b: number) => a + b }),
+    });
+    const app = createApp({
+      node: { cluster: "app-passive", passive: "ghost" },
+      services: [math],
+    });
+
+    t.after(() => app.stop());
+
+    assert.equal(app.node.passive, "ghost");
+
+    await app.start();
+
+    assert.equal(app.node.passive, "ghost");
+    assert.equal(math.status, "ready");
+    assert.equal(await app.node.call("math", "add", [1, 2]), 3);
+  });
 });

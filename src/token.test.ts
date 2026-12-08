@@ -16,29 +16,14 @@ import { signToken, verifyToken } from "./token.ts";
 import { sign } from "./jwt.ts";
 
 describe("token", () => {
-  test("accepts a token it signed", async () => {
-    const token = await signToken("s3cret", "peer");
-
-    assert.equal(await verifyToken(token, "s3cret", "peer"), true);
-  });
-
-  test("rejects a token for another node", async () => {
-    const token = await signToken("s3cret", "peer");
-
-    assert.equal(await verifyToken(token, "s3cret", "other"), false);
-  });
-
-  test("rejects a token signed with another secret", async () => {
-    const token = await signToken("s3cret", "peer");
-
-    assert.equal(await verifyToken(token, "wrong-secret", "peer"), false);
-  });
-
-  test("rejects a tampered token", async () => {
+  test("verifies the signer and the node the token names", async () => {
     const token = await signToken("s3cret", "peer");
     const [header, payload, signature] = token.split(".");
     const forged = `${header}.${payload}x.${signature}`;
 
+    assert.equal(await verifyToken(token, "s3cret", "peer"), true);
+    assert.equal(await verifyToken(token, "s3cret", "other"), false);
+    assert.equal(await verifyToken(token, "wrong-secret", "peer"), false);
     assert.equal(await verifyToken(forged, "s3cret", "peer"), false);
   });
 
@@ -49,44 +34,44 @@ describe("token", () => {
     assert.equal(await verifyToken("a.b.c", "s3cret", "peer"), false);
   });
 
-  test("rejects an expired token", async () => {
+  test("enforces expiry within the clock skew", async () => {
     const token = await signToken("s3cret", "peer");
     const now = Date.now;
-
-    Date.now = () => now() + 120 * 1000;
+    const at = (offset: number) => {
+      Date.now = () => now() + offset;
+    };
 
     try {
+      at(120 * 1000);
       assert.equal(await verifyToken(token, "s3cret", "peer"), false);
-    } finally {
-      Date.now = now;
-    }
-  });
 
-  test("accepts a token that just expired within the clock skew", async () => {
-    const token = await signToken("s3cret", "peer");
-    const now = Date.now;
-
-    Date.now = () => now() + 63 * 1000;
-
-    try {
+      at(63 * 1000);
       assert.equal(await verifyToken(token, "s3cret", "peer"), true);
     } finally {
       Date.now = now;
     }
-  });
 
-  test("accepts a token from a clock running ahead", async () => {
-    const iat = Math.floor(Date.now() / 1000) + 30;
-    const token = sign("s3cret", { from: "peer", iat, exp: iat + 60 });
+    const ahead = Math.floor(Date.now() / 1000) + 30;
 
-    assert.equal(await verifyToken(token, "s3cret", "peer"), true);
-  });
+    assert.equal(
+      await verifyToken(
+        sign("s3cret", { from: "peer", iat: ahead, exp: ahead + 60 }),
+        "s3cret",
+        "peer",
+      ),
+      true,
+    );
 
-  test("rejects a token from a clock running far ahead", async () => {
-    const iat = Math.floor(Date.now() / 1000) + 600;
-    const token = sign("s3cret", { from: "peer", iat, exp: iat + 60 });
+    const far = Math.floor(Date.now() / 1000) + 600;
 
-    assert.equal(await verifyToken(token, "s3cret", "peer"), false);
+    assert.equal(
+      await verifyToken(
+        sign("s3cret", { from: "peer", iat: far, exp: far + 60 }),
+        "s3cret",
+        "peer",
+      ),
+      false,
+    );
   });
 
   test("works without webcrypto", async () => {

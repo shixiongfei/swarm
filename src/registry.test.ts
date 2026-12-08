@@ -453,7 +453,7 @@ describe("Registry", () => {
 });
 
 describe("sameMeta", () => {
-  test("compares nested plain objects and arrays", () => {
+  test("compares plain objects, arrays, dates, maps and sets", () => {
     assert.equal(
       sameMeta({ build: 1, tags: ["a", "b"] }, { build: 1, tags: ["a", "b"] }),
       true,
@@ -463,32 +463,21 @@ describe("sameMeta", () => {
       false,
     );
     assert.equal(sameMeta({ build: 1 }, { build: "1" }), false);
-  });
 
-  test("compares dates by their time", () => {
     assert.equal(sameMeta({ at: new Date(1) }, { at: new Date(1) }), true);
     assert.equal(sameMeta({ at: new Date(1) }, { at: new Date(2) }), false);
     assert.equal(sameMeta({ at: new Date(NaN) }, { at: new Date(NaN) }), true);
-  });
 
-  test("compares maps by size, keys and values", () => {
-    assert.equal(
-      sameMeta(
-        {
-          m: new Map([
-            ["a", 1],
-            ["b", 2],
-          ]),
-        },
-        {
-          m: new Map([
-            ["b", 2],
-            ["a", 1],
-          ]),
-        },
-      ),
-      true,
-    );
+    const map = new Map([
+      ["a", 1],
+      ["b", 2],
+    ]);
+    const flipped = new Map([
+      ["b", 2],
+      ["a", 1],
+    ]);
+
+    assert.equal(sameMeta({ m: map }, { m: flipped }), true);
     assert.equal(
       sameMeta({ m: new Map([["a", 1]]) }, { m: new Map([["a", 2]]) }),
       false,
@@ -500,9 +489,7 @@ describe("sameMeta", () => {
       ),
       true,
     );
-  });
 
-  test("compares sets by size and membership", () => {
     assert.equal(
       sameMeta({ s: new Set([1, 2]) }, { s: new Set([2, 1]) }),
       true,
@@ -511,7 +498,7 @@ describe("sameMeta", () => {
     assert.equal(sameMeta({ s: new Set([1, 2]) }, { s: new Set([1]) }), false);
   });
 
-  test("compares cyclic objects without recursing forever", () => {
+  test("compares cyclic values without recursing forever", () => {
     const a: Record<string, unknown> = { build: 1 };
     const b: Record<string, unknown> = { build: 1 };
     a.self = a;
@@ -522,15 +509,13 @@ describe("sameMeta", () => {
     b.build = 2;
 
     assert.equal(sameMeta(a, b), false);
-  });
 
-  test("compares cyclic maps without recursing forever", () => {
-    const a = new Map<string, unknown>();
-    const b = new Map<string, unknown>();
-    a.set("self", a);
-    b.set("self", b);
+    const left = new Map<string, unknown>();
+    const right = new Map<string, unknown>();
+    left.set("self", left);
+    right.set("self", right);
 
-    assert.equal(sameMeta({ m: a }, { m: b }), true);
-    assert.equal(sameMeta({ m: a }, { m: new Map() }), false);
+    assert.equal(sameMeta({ m: left }, { m: right }), true);
+    assert.equal(sameMeta({ m: left }, { m: new Map() }), false);
   });
 });

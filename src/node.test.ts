@@ -520,36 +520,7 @@ describe("Node", () => {
     );
   });
 
-  test("call rejects a timeout that is not a positive finite number", async (t) => {
-    const node = makeNode();
-
-    t.after(() => node.close());
-
-    node.register("math", { add: (_ctx, a: number, b: number) => a + b });
-
-    const rejected = (err: SwarmError) =>
-      err.kind === "rejected" && err.code === "INVALID_TIMEOUT";
-
-    for (const timeout of [Infinity, NaN, 0, -1]) {
-      await assert.rejects(
-        node.call("math", "add", [1, 2], { timeout }),
-        rejected,
-      );
-      await assert.rejects(
-        node.callTo(node.nodeId, "math", "add", [1, 2], { timeout }),
-        rejected,
-      );
-      await assert.rejects(
-        node.callAll("math", "add", [1, 2], { timeout }),
-        rejected,
-      );
-      await assert.rejects(node.waitFor("math", { timeout }), rejected);
-    }
-
-    assert.equal(await node.call("math", "add", [1, 2]), 3);
-  });
-
-  test("call rejects args that are not an array", async (t) => {
+  test("rejects invalid call arguments", async (t) => {
     const node = makeNode();
 
     t.after(() => node.close());
@@ -563,8 +534,26 @@ describe("Node", () => {
       },
     });
 
+    const timeout = (err: SwarmError) =>
+      err.kind === "rejected" && err.code === "INVALID_TIMEOUT";
     const rejected = (err: SwarmError) =>
       err.kind === "rejected" && err.code === "REJECTED";
+
+    for (const value of [Infinity, NaN, 0, -1]) {
+      await assert.rejects(
+        node.call("math", "add", [1, 2], { timeout: value }),
+        timeout,
+      );
+      await assert.rejects(
+        node.callTo(node.nodeId, "math", "add", [1, 2], { timeout: value }),
+        timeout,
+      );
+      await assert.rejects(
+        node.callAll("math", "add", [1, 2], { timeout: value }),
+        timeout,
+      );
+      await assert.rejects(node.waitFor("math", { timeout: value }), timeout);
+    }
 
     const malformed = "oops" as unknown as number[];
 
@@ -574,27 +563,6 @@ describe("Node", () => {
       rejected,
     );
     await assert.rejects(node.callAll("math", "add", malformed), rejected);
-
-    assert.equal(calls, 0);
-    assert.equal(await node.call("math", "add", [1, 2]), 3);
-  });
-
-  test("call rejects a service or method that is not a string", async (t) => {
-    const node = makeNode();
-
-    t.after(() => node.close());
-
-    let calls = 0;
-
-    node.register("math", {
-      add: () => {
-        calls += 1;
-        return 0;
-      },
-    });
-
-    const rejected = (err: SwarmError) =>
-      err.kind === "rejected" && err.code === "REJECTED";
 
     const bad = 7 as unknown as string;
 
@@ -606,6 +574,7 @@ describe("Node", () => {
     await assert.rejects(node.callAll("math", bad, []), rejected);
 
     assert.equal(calls, 0);
+    assert.equal(await node.call("math", "add", [1, 2]), 3);
   });
 
   test("does not send traffic to a link that has not authenticated", async (t) => {
@@ -721,27 +690,6 @@ describe("Node", () => {
     await waitFor(
       () => dropped.some((error) => error.code === "FRAME_DROPPED"),
       1000,
-    );
-  });
-
-  test("a node rejects an invalid default call timeout", () => {
-    for (const callTimeout of [Infinity, NaN, 0, -1]) {
-      assert.throws(
-        () => new Node({ cluster: "test", callTimeout }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
-      );
-    }
-  });
-
-  test("a closed node reports the CLOSED code", async () => {
-    const node = makeNode();
-
-    node.close();
-
-    await assert.rejects(
-      node.call("math", "add"),
-      (err: SwarmError) => err.code === "CLOSED",
     );
   });
 
@@ -2038,7 +1986,7 @@ setTimeout(() => console.log("survived"), 500);
     );
     await assert.rejects(
       node.call("math", "add"),
-      (err: SwarmError) => err.kind === "rejected",
+      (err: SwarmError) => err.kind === "rejected" && err.code === "CLOSED",
     );
   });
 
@@ -5721,8 +5669,19 @@ describe("Node transport and mesh", () => {
     assert.equal(link.maxInboundTimeout, 42);
   });
 
-  test("rejects a heartbeat timeout that is not greater than its interval", () => {
-    const cases: [number | undefined, number | undefined][] = [
+  test("rejects invalid configuration", () => {
+    const timeout = (err: SwarmError) =>
+      err.kind === "rejected" && err.code === "INVALID_TIMEOUT";
+    const hops = (err: SwarmError) =>
+      err.kind === "rejected" && err.code === "INVALID_HOPS";
+    const rejected = (err: SwarmError) =>
+      err.kind === "rejected" && err.code === "REJECTED";
+
+    for (const callTimeout of [Infinity, NaN, 0, -1]) {
+      assert.throws(() => new Node({ cluster: "test", callTimeout }), timeout);
+    }
+
+    const heartbeat: [number | undefined, number | undefined][] = [
       [1000, 1000],
       [1000, 500],
       [undefined, 1000],
@@ -5732,23 +5691,40 @@ describe("Node transport and mesh", () => {
       [1000, Infinity],
     ];
 
-    for (const [heartbeatInterval, heartbeatTimeout] of cases) {
+    for (const [heartbeatInterval, heartbeatTimeout] of heartbeat) {
       assert.throws(
         () =>
           new Node({ cluster: "node", heartbeatInterval, heartbeatTimeout }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
+        timeout,
       );
     }
-  });
 
-  test("rejects a non-positive maxInflight", () => {
-    for (const maxInflight of [0, -1, 1.5, NaN]) {
-      assert.throws(
-        () => new Node({ cluster: "node", maxInflight }),
-        (err: SwarmError) => err.kind === "rejected" && err.code === "REJECTED",
-      );
+    for (const maxHops of [0, -1, 1.5, NaN, Infinity, 65]) {
+      assert.throws(() => new Node({ cluster: "node", maxHops }), hops);
     }
+
+    for (const dialTtl of [0, -1, 1.5, NaN, Infinity]) {
+      assert.throws(() => new Node({ cluster: "node", dialTtl }), timeout);
+    }
+
+    for (const memberTtl of [0, -1, 1.5, NaN]) {
+      assert.throws(() => new Node({ cluster: "node", memberTtl }), timeout);
+    }
+
+    for (const key of ["handshakeTimeout", "maxInboundTimeout"] as const) {
+      for (const value of [0, -1, NaN, Infinity]) {
+        assert.throws(() => new Node({ cluster: "node", [key]: value }), timeout);
+      }
+    }
+
+    for (const maxInflight of [0, -1, 1.5, NaN]) {
+      assert.throws(() => new Node({ cluster: "node", maxInflight }), rejected);
+    }
+
+    assert.throws(
+      () => new Node({ cluster: "node", passive: "spy" as unknown as "leaf" }),
+      rejected,
+    );
   });
 
   test("a multicast failure crashes the process when nobody listens", () => {
@@ -5780,53 +5756,6 @@ setTimeout(() => console.log("survived"), 500);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /MULTICAST_UNAVAILABLE/);
     assert.doesNotMatch(result.stdout, /survived/);
-  });
-
-  test("rejects invalid hop, dial and handshake configuration", () => {
-    for (const maxHops of [0, -1, 1.5, NaN, Infinity, 65]) {
-      assert.throws(
-        () => new Node({ cluster: "node", maxHops }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_HOPS",
-      );
-    }
-
-    for (const dialTtl of [0, -1, 1.5, NaN, Infinity]) {
-      assert.throws(
-        () => new Node({ cluster: "node", dialTtl }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
-      );
-    }
-
-    assert.throws(
-      () =>
-        new Node({
-          cluster: "node",
-          passive: "spy" as unknown as "leaf",
-        }),
-      (err: SwarmError) => err.kind === "rejected" && err.code === "REJECTED",
-    );
-
-    for (const key of ["handshakeTimeout", "maxInboundTimeout"] as const) {
-      for (const value of [0, -1, NaN, Infinity]) {
-        assert.throws(
-          () => new Node({ cluster: "node", [key]: value }),
-          (err: SwarmError) =>
-            err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
-        );
-      }
-    }
-  });
-
-  test("rejects a non-positive memberTtl", () => {
-    for (const memberTtl of [0, -1, 1.5, NaN]) {
-      assert.throws(
-        () => new Node({ cluster: "node", memberTtl }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
-      );
-    }
   });
 
   test("connect rejects a url with a fragment", async (t) => {

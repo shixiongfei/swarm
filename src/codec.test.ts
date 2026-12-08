@@ -362,8 +362,8 @@ describe("codec", () => {
     assert.equal(decode(encoded), undefined);
   });
 
-  test("rejects data that is not binary", () => {
-    const values: unknown[] = [
+  test("rejects input that is not a valid envelope", () => {
+    const input: unknown[] = [
       undefined,
       null,
       "text",
@@ -373,13 +373,11 @@ describe("codec", () => {
       new DataView(new ArrayBuffer(8)),
     ];
 
-    for (const value of values) {
+    for (const value of input) {
       assert.equal(decode(value), undefined);
     }
-  });
 
-  test("rejects packed values that are not envelopes", () => {
-    const values: unknown[] = [
+    const packed: unknown[] = [
       null,
       42,
       "hello",
@@ -389,23 +387,20 @@ describe("codec", () => {
       { t: "hello", from: 1, version: 1 },
     ];
 
-    for (const value of values) {
+    for (const value of packed) {
       assert.equal(decode(pack(value)), undefined);
     }
-  });
 
-  test("rejects corrupt data", () => {
     const encoded = encode({
       t: "changes",
       items: [{ t: "down", from: "node-a", service: "math" }],
     });
-    const values: Uint8Array[] = [
+
+    for (const value of [
       new Uint8Array(),
       new Uint8Array([0xc1, 0xc1]),
       encoded.slice(0, 2),
-    ];
-
-    for (const value of values) {
+    ]) {
       assert.equal(decode(value), undefined);
     }
   });

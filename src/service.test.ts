@@ -83,6 +83,28 @@ describe("Service", () => {
 
     assert.equal(slow.status, "ready");
     assert.equal(registered(node, "slow"), true);
+
+    const leaf = new Node({ cluster: "service", passive: "leaf" });
+    const edgeCache = createService({
+      name: "edge-cache",
+      setup: () => ({ get: () => 1 }),
+    });
+    const edgeApi = createService({
+      name: "edge-api",
+      requires: ["edge-cache"],
+      setup: () => ({ ping: () => "pong" }),
+    });
+
+    t.after(() => leaf.close());
+
+    await edgeApi.attach(leaf);
+
+    assert.equal(edgeApi.status, "waiting");
+
+    await edgeCache.attach(leaf);
+
+    await waitFor(() => edgeApi.status === "ready");
+    assert.equal(registered(leaf, "edge-api"), true);
   });
 
   test("unregisters when its dependency disappears and returns", async (t) => {

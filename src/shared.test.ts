@@ -20,6 +20,7 @@ import type { CallResult } from "./router.ts";
 import { freePort, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
+import type { PassiveMode } from "./envelope.ts";
 
 function counterService(resetState?: boolean) {
   return defineService({
@@ -43,9 +44,9 @@ function workerService() {
   });
 }
 
-async function pair(cluster: string) {
+async function pair(cluster: string, passive?: PassiveMode) {
   const a = new Node({ cluster });
-  const b = new Node({ cluster });
+  const b = new Node(passive === undefined ? { cluster } : { cluster, passive });
   const addr = `tcp://127.0.0.1:${await freePort()}`;
 
   await a.listen(addr);
@@ -1150,18 +1151,34 @@ describe("defineService", () => {
   });
 
   test("elects one writer and hands over state when it closes", async (t) => {
-    const scenarios = [
+    const scenarios: Array<{
+      cluster: string;
+      resetState?: boolean;
+      expected: number;
+      passive?: PassiveMode;
+    }> = [
       { cluster: "shared-owner", resetState: undefined, expected: 5 },
       { cluster: "shared-owner-reset", resetState: true, expected: 0 },
+      {
+        cluster: "shared-owner-ghost",
+        resetState: undefined,
+        expected: 5,
+        passive: "ghost",
+      },
     ];
 
     for (const scenario of scenarios) {
-      const { a, b } = await pair(scenario.cluster);
+      const { a, b } = await pair(scenario.cluster, scenario.passive);
 
       t.after(() => {
         a.close();
         b.close();
       });
+
+      if (scenario.passive !== undefined) {
+        assert.equal(a.passive, false);
+        assert.equal(b.passive, scenario.passive);
+      }
 
       const counter = counterService(scenario.resetState);
 

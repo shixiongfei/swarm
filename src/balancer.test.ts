@@ -35,26 +35,23 @@ function link(peerId: string, call: () => Promise<unknown>) {
 }
 
 describe("Balancer", () => {
-  test("orders port links before socket links", () => {
+  test("orders candidates by transport, latency and service", () => {
     const balancer = new Balancer();
     const socket = stub("socket", "math");
     const port = stub("port", "math");
 
     assert.deepEqual(balancer.order("math", [socket, port]), [port, socket]);
-  });
 
-  test("rotates port links on each call", () => {
-    const balancer = new Balancer();
-    const a = stub("port", "math");
-    const b = stub("port", "math");
+    const measured = stub("socket", "math");
+    const unknown = stub("socket", "math");
 
-    assert.deepEqual(balancer.order("math", [a, b]), [a, b]);
-    assert.deepEqual(balancer.order("math", [a, b]), [b, a]);
-    assert.deepEqual(balancer.order("math", [a, b]), [a, b]);
-  });
+    measured.latency = 30;
 
-  test("rotates port links and orders sockets by latency", () => {
-    const balancer = new Balancer();
+    assert.deepEqual(balancer.order("math", [unknown, measured]), [
+      measured,
+      unknown,
+    ]);
+
     const p1 = stub("port", "math");
     const p2 = stub("port", "math");
     const s1 = stub("socket", "math");
@@ -69,74 +66,68 @@ describe("Balancer", () => {
       s2,
       s1,
     ]);
-    assert.deepEqual(balancer.order("math", [p1, p2], [s1, s2]), [
-      p2,
-      p1,
-      s2,
-      s1,
-    ]);
-  });
 
-  test("rotates sockets inside the same latency bucket", () => {
-    const balancer = new Balancer();
-    const a = stub("socket", "math");
-    const b = stub("socket", "math");
+    const math = stub("port", "math");
+    const echo = stub("port", "echo");
 
-    a.latency = 12;
-    b.latency = 14;
-
-    assert.deepEqual(balancer.order("math", [a, b]), [a, b]);
-    assert.deepEqual(balancer.order("math", [a, b]), [b, a]);
-  });
-
-  test("places sockets without a measurement after measured ones", () => {
-    const balancer = new Balancer();
-    const measured = stub("socket", "math");
-    const unknown = stub("socket", "math");
-
-    measured.latency = 30;
-
-    assert.deepEqual(balancer.order("math", [unknown, measured]), [
-      measured,
-      unknown,
-    ]);
-  });
-
-  test("rotates across sets", () => {
-    const balancer = new Balancer();
-    const a = stub("port", "math");
-    const b = stub("port", "math");
-
-    assert.deepEqual(balancer.order("math", [a], [b]), [a, b]);
-    assert.deepEqual(balancer.order("math", [a], [b]), [b, a]);
-  });
-
-  test("skips links that do not serve the service", () => {
-    const balancer = new Balancer();
-    const a = stub("port", "math");
-    const b = stub("port", "echo");
-
-    assert.deepEqual(balancer.order("math", [a, b]), [a]);
-    assert.deepEqual(balancer.order("echo", [a, b]), [b]);
-  });
-
-  test("returns an empty list when nothing serves the service", () => {
-    const balancer = new Balancer();
-    const a = stub("port", "math");
-
-    assert.deepEqual(balancer.order("nope", [a]), []);
+    assert.deepEqual(balancer.order("math", [math, echo]), [math]);
+    assert.deepEqual(balancer.order("echo", [math, echo]), [echo]);
+    assert.deepEqual(balancer.order("nope", [math]), []);
     assert.deepEqual(balancer.order("nope"), []);
   });
 
-  test("keeps a separate cursor per service", () => {
+  test("rotates the candidates it serves", () => {
     const balancer = new Balancer();
-    const a = stub("port", "math", "echo");
-    const b = stub("port", "math", "echo");
+    const a = stub("port", "rot-a");
+    const b = stub("port", "rot-a");
 
-    assert.deepEqual(balancer.order("math", [a, b]), [a, b]);
-    assert.deepEqual(balancer.order("echo", [a, b]), [a, b]);
-    assert.deepEqual(balancer.order("math", [a, b]), [b, a]);
-    assert.deepEqual(balancer.order("echo", [a, b]), [b, a]);
+    assert.deepEqual(balancer.order("rot-a", [a, b]), [a, b]);
+    assert.deepEqual(balancer.order("rot-a", [a, b]), [b, a]);
+    assert.deepEqual(balancer.order("rot-a", [a, b]), [a, b]);
+
+    const s1 = stub("socket", "rot-b");
+    const s2 = stub("socket", "rot-b");
+
+    s1.latency = 12;
+    s2.latency = 14;
+
+    assert.deepEqual(balancer.order("rot-b", [s1, s2]), [s1, s2]);
+    assert.deepEqual(balancer.order("rot-b", [s1, s2]), [s2, s1]);
+
+    const x = stub("port", "rot-c");
+    const y = stub("port", "rot-c");
+
+    assert.deepEqual(balancer.order("rot-c", [x], [y]), [x, y]);
+    assert.deepEqual(balancer.order("rot-c", [x], [y]), [y, x]);
+
+    const m1 = stub("port", "rot-d", "rot-e");
+    const m2 = stub("port", "rot-d", "rot-e");
+
+    assert.deepEqual(balancer.order("rot-d", [m1, m2]), [m1, m2]);
+    assert.deepEqual(balancer.order("rot-e", [m1, m2]), [m1, m2]);
+    assert.deepEqual(balancer.order("rot-d", [m1, m2]), [m2, m1]);
+    assert.deepEqual(balancer.order("rot-e", [m1, m2]), [m2, m1]);
+
+    const p1 = stub("port", "rot-f");
+    const p2 = stub("port", "rot-f");
+    const q1 = stub("socket", "rot-f");
+    const q2 = stub("socket", "rot-f");
+
+    q1.latency = 10;
+    q2.latency = 2;
+
+    assert.deepEqual(balancer.order("rot-f", [p1, p2], [q1, q2]), [
+      p1,
+      p2,
+      q2,
+      q1,
+    ]);
+    assert.deepEqual(balancer.order("rot-f", [p1, p2], [q1, q2]), [
+      p2,
+      p1,
+      q2,
+      q1,
+    ]);
   });
 
   test("caps the cursor table when service names are dynamic", () => {
