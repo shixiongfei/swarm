@@ -10,7 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import { toArray } from "./object.ts";
+import { hasOwn, toArray } from "./object.ts";
 import { assertTimeout } from "./timeout.ts";
 import { Node } from "./node.ts";
 import type { NodeConfig, NodeEvents } from "./node.ts";
@@ -57,6 +57,20 @@ function attached(service: Service) {
 
 function closed() {
   return new SwarmError("rejected", "APP_CLOSED", "app is stopped", false);
+}
+
+function assertCompatible(
+  service: Service,
+  passive: NodeConfig["passive"],
+) {
+  if (passive === "leaf" && hasOwn(service, "state")) {
+    throw new SwarmError(
+      "rejected",
+      "STATEFUL_ON_LEAF",
+      `stateful service ${service.name} cannot attach to a leaf node`,
+      false,
+    );
+  }
 }
 
 function addressOf(url: string | URL, host: string, port: number) {
@@ -106,6 +120,8 @@ class AppImpl implements App {
       if (names.has(service.name)) {
         throw duplicate(service);
       }
+
+      assertCompatible(service, options.node.passive);
 
       names.add(service.name);
     }
@@ -218,6 +234,8 @@ class AppImpl implements App {
     if (service.node !== undefined) {
       throw attached(service);
     }
+
+    assertCompatible(service, this.node.passive);
 
     this.services.push(service);
     this.track(service);

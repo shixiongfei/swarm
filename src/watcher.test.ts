@@ -248,16 +248,16 @@ describe("Watcher", () => {
 
     watcher.addSource(source);
 
-    const offService = watcher.watch("math", () => {
+    const unsubscribeService = watcher.watch("math", () => {
       service.push("first");
-      offService();
+      unsubscribeService();
     });
 
     watcher.watch("math", () => service.push("second"));
 
-    const offGlobal = watcher.watch(() => {
+    const unsubscribeGlobal = watcher.watch(() => {
       global.push("first");
-      offGlobal();
+      unsubscribeGlobal();
     });
 
     watcher.watch(() => global.push("second"));

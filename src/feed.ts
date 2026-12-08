@@ -158,7 +158,6 @@ export function createFeed<T>(
 
     dispose() {
       repull = false;
-      feed.resolveReady();
       store.reset();
 
       for (const unsubscribe of unsubscribes) {

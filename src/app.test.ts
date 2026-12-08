@@ -14,6 +14,7 @@ import { describe, test } from "node:test";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { createApp } from "./app.ts";
+import { defineService } from "./shared.ts";
 import { createService } from "./service.ts";
 import { Node } from "./node.ts";
 import { freePort, waitFor } from "./testutil.ts";
@@ -681,5 +682,37 @@ describe("App", () => {
     assert.equal(app.node.passive, "ghost");
     assert.equal(math.status, "ready");
     assert.equal(await app.node.call("math", "add", [1, 2]), 3);
+
+    const counter = defineService({ name: "counter", state: () => 0 }).serve();
+
+    assert.throws(
+      () =>
+        createApp({
+          node: { cluster: "app-leaf", passive: "leaf" },
+          services: [counter],
+        }),
+      {
+        code: "STATEFUL_ON_LEAF",
+        message: "stateful service counter cannot attach to a leaf node",
+      },
+    );
+
+    const edge = createService({ name: "edge", setup: () => ({}) });
+    const leaf = createApp({
+      node: { cluster: "app-leaf", passive: "leaf" },
+      services: [edge],
+    });
+
+    t.after(() => leaf.stop());
+
+    await assert.rejects(leaf.add(counter), {
+      code: "STATEFUL_ON_LEAF",
+      message: "stateful service counter cannot attach to a leaf node",
+    });
+
+    await leaf.start();
+
+    assert.equal(leaf.node.passive, "leaf");
+    assert.equal(edge.status, "ready");
   });
 });

@@ -260,27 +260,21 @@ export function defineService<T, M extends Methods>(
       const closed = new AbortController();
 
       const current = (options: WaitOptions) => {
-        const instance = node.waitFor(name, options).then(
-          () => {},
-          (error: unknown) => {
-            if (error instanceof SwarmError && error.code === "CLOSED") {
-              return;
-            }
-            throw error;
-          },
-        );
+        const instance = node.waitFor(name, options).then(() => {});
 
         return feed === undefined
           ? instance
           : Promise.all([feed.ready, instance]).then(() => {});
       };
 
+      const unsubscribes = new Set<() => void>();
+
       const local: LocalState<T> = {
         get state() {
           return view?.value;
         },
         onChange(handler) {
-          if (view === undefined) {
+          if (view === undefined || !view.active) {
             return () => {};
           }
 
@@ -292,18 +286,36 @@ export function defineService<T, M extends Methods>(
         },
       };
 
+      const assertLive = () => {
+        if (closed.signal.aborted) {
+          throw new SwarmError(
+            "cancelled",
+            "CANCELLED",
+            `service ${name} view is closed`,
+            false,
+          );
+        }
+      };
+
       const remote = Object.assign(
-        (options?: CallOptions) =>
-          actionProxy<RemoteActions<M>>((method, args) =>
+        (options?: CallOptions) => {
+          assertLive();
+
+          return actionProxy<RemoteActions<M>>((method, args) =>
             node.call(name, method, args, options),
-          ),
+          );
+        },
         {
           to(nodeId: string, options?: CallOptions) {
+            assertLive();
+
             return actionProxy<RemoteActions<M>>((method, args) =>
               node.callTo(nodeId, name, method, args, options),
             );
           },
           all(options?: CallOptions) {
+            assertLive();
+
             return actionProxy<RemoteAll<M>>((method, args) =>
               node.callAll(name, method, args, options),
             );
@@ -336,6 +348,10 @@ export function defineService<T, M extends Methods>(
         unfollow() {
           closed.abort();
           opened?.close();
+
+          for (const unsubscribe of [...unsubscribes]) {
+            unsubscribe();
+          }
         },
 
         subscribe(
@@ -346,10 +362,20 @@ export function defineService<T, M extends Methods>(
             throw noState();
           }
 
+          assertLive();
+
           const feed = obtain(node);
           const subscription = open(node, feed, options);
           const deliver = (state: T) => handler(state, remote);
+          const unsubscribe = () => {
+            if (!unsubscribes.delete(unsubscribe)) {
+              return;
+            }
 
+            subscription.close();
+          };
+
+          unsubscribes.add(unsubscribe);
           subscription.view.handlers.add(deliver);
 
           if (feed.hasValue) {
@@ -358,7 +384,7 @@ export function defineService<T, M extends Methods>(
             void feed.pull();
           }
 
-          return subscription.close;
+          return unsubscribe;
         },
       };
     },

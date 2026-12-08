@@ -101,7 +101,17 @@ describe("defineService", () => {
 
     view.unfollow();
 
-    await view.remote().add(1);
+    for (const open of [
+      () => view.remote(),
+      () => view.remote.to(b.nodeId),
+      () => view.remote.all(),
+    ]) {
+      assert.throws(open, {
+        code: "CANCELLED",
+        message: "service counter view is closed",
+      });
+    }
+
     assert.equal(view.local.state, 3);
 
     a.register("broken", {
@@ -1443,7 +1453,7 @@ describe("defineService", () => {
     assert.ok(publishes >= 1);
   });
 
-  test("ready settles when the node closes before a snapshot arrives", async (t) => {
+  test("fails ready when the node closes before a snapshot arrives", async (t) => {
     const node = new Node({ cluster: "ready-close" });
     node.events.on("error", () => {});
     t.after(() => node.close());
@@ -1452,13 +1462,11 @@ describe("defineService", () => {
 
     node.close();
 
-    assert.equal(
-      await Promise.race([
-        view.ready().then(() => "settled"),
-        new Promise((resolve) => setTimeout(() => resolve("pending"), 200)),
-      ]),
-      "settled",
-    );
+    await assert.rejects(view.ready(), {
+      code: "CLOSED",
+      message: "node is closed",
+    });
+    assert.equal(view.local.state, undefined);
   });
 
   test("ready waits for an instance when the feed holds a stale value", async (t) => {
@@ -1503,11 +1511,11 @@ describe("defineService", () => {
     node.watch = ((...args: Parameters<typeof node.watch>) => {
       open++;
 
-      const off = originalWatch(...args);
+      const unsubscribe = originalWatch(...args);
 
       return () => {
         open--;
-        off();
+        unsubscribe();
       };
     }) as typeof node.watch;
 
@@ -1605,11 +1613,11 @@ describe("defineService", () => {
     const hooks: Error[] = [];
 
     const view = counter.follow(b);
-    const off = view.subscribe((next) => seen.push(next), {
+    const unsubscribe = view.subscribe((next) => seen.push(next), {
       onError: (error) => hooks.push(error),
     });
 
-    assert.equal(typeof off, "function");
+    assert.equal(typeof unsubscribe, "function");
     assert.deepEqual(seen, []);
     await waitFor(() => hooks.length === 1);
     assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
@@ -1621,7 +1629,7 @@ describe("defineService", () => {
 
     const replayed: number[] = [];
     const remotes: unknown[] = [];
-    const offReplay = view.subscribe((next, remote) => {
+    const unsubscribeReplay = view.subscribe((next, remote) => {
       replayed.push(next);
       remotes.push(remote);
     });
@@ -1632,14 +1640,31 @@ describe("defineService", () => {
     await view.remote().add(3);
     await waitFor(() => seen.length === 2);
 
-    off();
-    offReplay();
+    unsubscribe();
+    unsubscribeReplay();
 
     await view.remote().add(4);
     assert.deepEqual(seen, [0, 3]);
     assert.deepEqual(replayed, [0, 3]);
 
-    off();
+    unsubscribe();
+
+    const after: number[] = [];
+
+    view.subscribe((next) => after.push(next));
+    assert.deepEqual(after, [7]);
+
+    view.unfollow();
+
+    await b.call("counter", "add", [1]);
+    assert.equal(await b.call("counter", "value"), 8);
+    assert.deepEqual(after, [7]);
+    assert.equal(view.local.state, 7);
+
+    assert.throws(() => view.subscribe(() => {}), {
+      code: "CANCELLED",
+      message: "service counter view is closed",
+    });
   });
 
   test("shares one feed between followers and releases it with the last view", async (t) => {
@@ -1688,7 +1713,7 @@ describe("defineService", () => {
 
     await watcher.ready();
 
-    const off = watcher.subscribe((next) => subscribed.push(next));
+    const unsubscribe = watcher.subscribe((next) => subscribed.push(next));
 
     for (let i = 0; i < 100; i++) {
       views.push(counter.follow(b));
@@ -1718,7 +1743,7 @@ describe("defineService", () => {
     last.unfollow();
 
     assert.deepEqual(subscribed, [0, 2]);
-    off();
+    unsubscribe();
     watcher.unfollow();
 
     const fresh = counter.follow(b);
