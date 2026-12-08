@@ -284,7 +284,7 @@ describe("App", () => {
   test("addresses report the bound port and advertise joins the mesh", async (t) => {
     const app = createApp({
       node: { cluster: "app" },
-      listen: [{ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0" }],
+      listen: { url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0" },
     });
 
     t.after(() => app.stop());
@@ -634,5 +634,31 @@ describe("App", () => {
 
     assert.equal(a.node.snapshot().links.length, 0);
     assert.equal(b.node.snapshot().links.length, 0);
+
+    const single = new MessageChannel();
+    const c = createApp({
+      node: { cluster: "ports-single" },
+      attach: single.port1,
+      services: [left],
+    });
+    const d = createApp({
+      node: { cluster: "ports-single" },
+      join: single.port2,
+      services: [right],
+    });
+
+    t.after(async () => {
+      await Promise.all([c.stop(), d.stop()]);
+      single.port1.close();
+      single.port2.close();
+    });
+
+    await Promise.all([c.start(), d.start()]);
+
+    assert.equal(c.node.snapshot().links.length, 1);
+    assert.equal(d.node.snapshot().links.length, 1);
+
+    await c.node.waitFor("right", { timeout: 1000 });
+    assert.equal(await c.node.call("right", "ping"), "right");
   });
 });

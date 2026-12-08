@@ -30,6 +30,20 @@ export function isPlainObject(value: object) {
   return proto === Object.prototype || proto === null;
 }
 
+function isList<T>(value: T | readonly T[]): value is readonly T[] {
+  return Array.isArray(value);
+}
+
+export function toArray<T>(
+  value: T | readonly T[] | undefined,
+): readonly T[] {
+  if (value === undefined) {
+    return [];
+  }
+
+  return isList(value) ? value : [value];
+}
+
 export function readonly<T>(value: T): T {
   return readonlyValue(value, new WeakMap());
 }

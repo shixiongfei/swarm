@@ -11,11 +11,11 @@
 
 import { SwarmError } from "./errors.ts";
 import { createFeed, sharedTopic } from "./feed.ts";
-import { hasOwn } from "./object.ts";
+import { hasOwn, toArray } from "./object.ts";
 import { createOwnerService } from "./owner.ts";
 import { createService } from "./service.ts";
 import { snapshotMethod } from "./store.ts";
-import { toSignals, withTimeout } from "./timeout.ts";
+import { withTimeout } from "./timeout.ts";
 import type { Feed, View } from "./feed.ts";
 import type { WaitOptions } from "./timeout.ts";
 import type { CallContext, Methods } from "./local.ts";
@@ -314,7 +314,7 @@ export function defineService<T, M extends Methods>(
             current({ signal: call.signal }),
             {
               timeout: options.timeout,
-              signal: [...toSignals(options.signal), closed.signal],
+              signal: [...toArray(options.signal), closed.signal],
             },
             {
               timeoutError: () =>

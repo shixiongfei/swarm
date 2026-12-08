@@ -10,6 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
+import { toArray } from "./object.ts";
 import { assertTimeout } from "./timeout.ts";
 import { Node } from "./node.ts";
 import type { NodeConfig, NodeEvents } from "./node.ts";
@@ -19,9 +20,9 @@ type AppListen = string | URL | { url: string | URL; advertise?: string | URL };
 
 export type AppOptions = {
   node: NodeConfig;
-  listen?: AppListen[];
-  attach?: MessagePort[];
-  join?: MessagePort[];
+  listen?: AppListen | AppListen[];
+  attach?: MessagePort | MessagePort[];
+  join?: MessagePort | MessagePort[];
   services?: Service[];
   drain?: number;
   onError?: NodeEvents["error"];
@@ -72,7 +73,7 @@ function addressOf(url: string | URL, host: string, port: number) {
 class AppImpl implements App {
   readonly node: Node;
 
-  private readonly listenEntries: AppListen[];
+  private readonly listenEntries: readonly AppListen[];
   private readonly attachPorts: readonly MessagePort[];
   private readonly joinPorts: readonly MessagePort[];
   private readonly services: Service[];
@@ -85,9 +86,9 @@ class AppImpl implements App {
   private closing?: Promise<void>;
 
   constructor(options: AppOptions) {
-    this.listenEntries = options.listen === undefined ? [] : options.listen;
-    this.attachPorts = options.attach ?? [];
-    this.joinPorts = options.join ?? [];
+    this.listenEntries = toArray(options.listen);
+    this.attachPorts = toArray(options.attach);
+    this.joinPorts = toArray(options.join);
     this.services = options.services === undefined ? [] : [...options.services];
     this.drain = options.drain === 0 ? undefined : options.drain;
 

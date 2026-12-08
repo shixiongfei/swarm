@@ -11,7 +11,13 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { deepFreeze, hasOwn, isObject, isPlainObject } from "./object.ts";
+import {
+  deepFreeze,
+  hasOwn,
+  isObject,
+  isPlainObject,
+  toArray,
+} from "./object.ts";
 
 describe("object helpers", () => {
   test("hasOwn ignores inherited properties", () => {
@@ -20,6 +26,14 @@ describe("object helpers", () => {
     assert.equal(hasOwn(value, "own"), true);
     assert.equal(hasOwn(value, "inherited"), false);
     assert.equal(hasOwn(value, "toString"), false);
+  });
+
+  test("toArray normalizes a single value, a list, and nothing", () => {
+    const list = [1, 2];
+
+    assert.deepEqual(toArray(undefined), []);
+    assert.deepEqual(toArray(1), [1]);
+    assert.equal(toArray(list), list);
   });
 
   test("isPlainObject tells plain objects from everything else", () => {

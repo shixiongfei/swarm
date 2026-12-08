@@ -10,6 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
+import { toArray } from "./object.ts";
 
 export type WaitOptions = {
   timeout?: number;
@@ -42,29 +43,13 @@ export function cancelled() {
   return new SwarmError("cancelled", "CANCELLED", "cancelled");
 }
 
-function isAbortList(
-  signal: AbortSignal | readonly AbortSignal[],
-): signal is readonly AbortSignal[] {
-  return Array.isArray(signal);
-}
-
-export function toSignals(
-  signal?: AbortSignal | readonly AbortSignal[],
-): readonly AbortSignal[] {
-  if (signal === undefined) {
-    return [];
-  }
-
-  return isAbortList(signal) ? signal : [signal];
-}
-
 export function withTimeout<T>(
   value: T | Promise<T>,
   options: WaitOptions = {},
   hooks: WaitHooks = {},
 ): Promise<Awaited<T>> {
   const { timeout } = options;
-  const signals = toSignals(options.signal);
+  const signals = toArray(options.signal);
 
   if (timeout !== undefined) {
     try {
