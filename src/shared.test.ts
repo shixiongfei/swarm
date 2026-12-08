@@ -628,11 +628,13 @@ describe("defineService", () => {
     const node = new Node({ cluster: "shared-attach" });
     const closed = new Node({ cluster: "shared-attach-closed" });
     const draining = new Node({ cluster: "shared-attach-draining" });
+    const leaf = new Node({ cluster: "shared-attach-leaf", passive: "leaf" });
 
     t.after(() => {
       node.close();
       closed.close();
       draining.close();
+      leaf.close();
     });
 
     closed.close();
@@ -672,6 +674,46 @@ describe("defineService", () => {
     assert.equal(second.status, "idle");
     assert.equal(service.status, "ready");
     assert.equal(service.state.get().hp, 100);
+
+    await assert.rejects(player.serve().attach(leaf), {
+      code: "STATEFUL_ON_LEAF",
+      message: "stateful service player cannot attach to a leaf node",
+    });
+
+    const stateless = defineService({
+      name: "leaf-worker",
+      actions: () => ({ id: () => "leaf" }),
+    }).serve();
+
+    await stateless.attach(leaf);
+
+    assert.equal(stateless.status, "ready");
+  });
+
+  test("rejects a follow on a leaf node", async (t) => {
+    const leaf = new Node({ cluster: "shared-follow-leaf", passive: "leaf" });
+    const node = new Node({ cluster: "shared-follow-leaf-normal" });
+
+    t.after(() => {
+      leaf.close();
+      node.close();
+    });
+
+    const stateful = defineService({
+      name: "counter",
+      state: () => 0,
+    });
+    const stateless = defineService({ name: "worker", actions: () => ({}) });
+
+    for (const definition of [stateful, stateless]) {
+      assert.throws(() => definition.follow(leaf), {
+        code: "FOLLOW_ON_LEAF",
+        message: `service ${definition.name} cannot be followed on a leaf node`,
+      });
+    }
+
+    assert.doesNotThrow(() => stateful.follow(node));
+    assert.doesNotThrow(() => stateless.follow(node));
   });
 
   test("rejects a state that cannot be encoded", async (t) => {

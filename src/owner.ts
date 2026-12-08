@@ -590,6 +590,15 @@ export function createOwnerService<T, M extends Methods>(
         );
       }
 
+      if (node.passive === "leaf") {
+        throw new SwarmError(
+          "rejected",
+          "STATEFUL_ON_LEAF",
+          `stateful service ${name} cannot attach to a leaf node`,
+          false,
+        );
+      }
+
       host = node;
       start(node);
 

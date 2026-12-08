@@ -30,6 +30,7 @@ export const errorCodes = deepFreeze([
   "DUPLICATE_CALL",
   "ENVELOPE_INVALID",
   "FORBIDDEN",
+  "FOLLOW_ON_LEAF",
   "FRAME_DROPPED",
   "HANDSHAKE_FAILED",
   "HANDSHAKE_REJECTED",
@@ -48,6 +49,7 @@ export const errorCodes = deepFreeze([
   "SERVICE_DUPLICATE",
   "SETUP_FAILED",
   "SIGNATURE_INVALID",
+  "STATEFUL_ON_LEAF",
   "TIMEOUT",
   "VERSION_MISMATCH",
 ] as const);
