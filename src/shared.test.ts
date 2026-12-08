@@ -690,7 +690,7 @@ describe("defineService", () => {
     assert.equal(stateless.status, "ready");
   });
 
-  test("rejects a follow on a leaf node", async (t) => {
+  test("rejects a stateful follow on a leaf node", async (t) => {
     const leaf = new Node({ cluster: "shared-follow-leaf", passive: "leaf" });
     const node = new Node({ cluster: "shared-follow-leaf-normal" });
 
@@ -703,17 +703,25 @@ describe("defineService", () => {
       name: "counter",
       state: () => 0,
     });
-    const stateless = defineService({ name: "worker", actions: () => ({}) });
+    const stateless = defineService({
+      name: "worker",
+      actions: () => ({ id: () => "leaf" }),
+    });
 
-    for (const definition of [stateful, stateless]) {
-      assert.throws(() => definition.follow(leaf), {
-        code: "FOLLOW_ON_LEAF",
-        message: `service ${definition.name} cannot be followed on a leaf node`,
-      });
-    }
+    assert.throws(() => stateful.follow(leaf), {
+      code: "STATEFUL_ON_LEAF",
+      message: "stateful service counter cannot be followed on a leaf node",
+    });
 
     assert.doesNotThrow(() => stateful.follow(node));
-    assert.doesNotThrow(() => stateless.follow(node));
+    assert.doesNotThrow(() => stateless.follow(leaf));
+
+    await stateless.serve().attach(leaf);
+    const view = stateless.follow(leaf);
+
+    await view.ready({ timeout: 500 });
+
+    assert.equal(await view.remote({ timeout: 500 }).id(), "leaf");
   });
 
   test("rejects a state that cannot be encoded", async (t) => {

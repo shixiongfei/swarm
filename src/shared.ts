@@ -239,11 +239,11 @@ export function defineService<T, M extends Methods>(
     },
 
     follow(node: Node, followOptions: FollowOptions = {}) {
-      if (node.passive === "leaf") {
+      if (initial !== undefined && node.passive === "leaf") {
         throw new SwarmError(
           "rejected",
-          "FOLLOW_ON_LEAF",
-          `service ${name} cannot be followed on a leaf node`,
+          "STATEFUL_ON_LEAF",
+          `stateful service ${name} cannot be followed on a leaf node`,
           false,
         );
       }
