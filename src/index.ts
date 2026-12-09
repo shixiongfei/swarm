@@ -15,7 +15,6 @@ export * from "./service.ts";
 export * from "./shared.ts";
 export * from "./serial.ts";
 export * from "./guard.ts";
-export * from "./app.ts";
 export type { DiscoveryOptions } from "./discovery.ts";
 export type { ListenOptions, WsListenOptions } from "./transport.ts";
 export type { WsClientOptions, WsTlsOptions } from "./wsclient.ts";

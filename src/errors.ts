@@ -20,7 +20,6 @@ export const errorKinds = deepFreeze([
 ] as const);
 
 export const errorCodes = deepFreeze([
-  "APP_CLOSED",
   "FAILED",
   "CANCELLED",
   "CLOSED",
