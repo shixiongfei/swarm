@@ -3745,7 +3745,7 @@ describe("Node transport and mesh", () => {
     assert.notEqual(first.port, second.port);
   });
 
-  test("listen emits an error when multicast cannot start", async (t) => {
+  test("multicast failure emits an error without a listen", async (t) => {
     const node = new Node({
       cluster: "multicast-fail",
       multicast: { group: "not-an-ip" },
@@ -3757,11 +3757,10 @@ describe("Node transport and mesh", () => {
       node.events.once("error", resolve),
     );
 
-    await node.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
+    const error = await within(raised, 2000);
 
-    assert.equal(((await raised) as SwarmError).code, "MULTICAST_UNAVAILABLE");
+    assert.ok(error);
+    assert.equal((error as SwarmError).code, "MULTICAST_UNAVAILABLE");
   });
 
   test("snapshot reports links and services", async (t) => {
@@ -4703,7 +4702,7 @@ describe("Node transport and mesh", () => {
     const options = {
       multicast: {
         port: multicastPort,
-        interval: 100,
+        interval: 3000,
         interface: "127.0.0.1",
       },
     };
@@ -4725,7 +4724,7 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    await consumer.listen("tcp://127.0.0.1:0");
+    await waitFor(() => provider.snapshot().multicast);
     await provider.listen(`tcp://127.0.0.1:${providerPort}`, {
       advertise: `tcp://127.0.0.1:${providerPort}`,
     });
@@ -4736,6 +4735,10 @@ describe("Node transport and mesh", () => {
     }
 
     assert.equal(await consumer.call("math", "add", [1, 2]), 3);
+    assert.equal(
+      provider.snapshot().members.some((m) => m.id === consumer.nodeId),
+      false,
+    );
   });
 
   test("tcp advertise does not inherit a websocket listen path", async (t) => {

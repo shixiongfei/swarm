@@ -453,6 +453,10 @@ export class Node implements Provider {
       void this.discovery.startUnix();
     }
 
+    if (config.multicast) {
+      void this.discovery.startMulticast();
+    }
+
     this.dialer.discover();
   }
 
@@ -632,13 +636,10 @@ export class Node implements Provider {
         passive: this.passive === false ? undefined : this.passive,
       };
       this.membership.upsertSelf(self);
+      this.discovery.announce();
     }
 
     this.dialer.discover();
-
-    if (this.discovery.multicastEnabled) {
-      await this.discovery.startMulticast();
-    }
 
     return { host: server.host, port: server.port };
   }

@@ -32,14 +32,36 @@ export function serial<M extends Methods<M>>(methods: M): M {
     }
 
     wrapped[name] = (ctx: CallContext, ...args: unknown[]) => {
+      const reason = () => {
+        const cause = ctx.signal.reason;
+
+        return cause instanceof SwarmError ? cause : cancelled();
+      };
+
+      if (ctx.signal.aborted) {
+        return Promise.reject(reason());
+      }
+
+      let onAbort!: () => void;
+
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(reason());
+        ctx.signal.addEventListener("abort", onAbort, { once: true });
+      });
+
+      if (ctx.signal.aborted) {
+        ctx.signal.removeEventListener("abort", onAbort);
+
+        return Promise.reject(reason());
+      }
+
       const run = () => {
         if (closed) {
           throw closedError();
         }
 
         if (ctx.signal.aborted) {
-          const reason = ctx.signal.reason;
-          throw reason instanceof SwarmError ? reason : cancelled();
+          throw reason();
         }
 
         return value.call(methods, ctx, ...args);
@@ -52,7 +74,14 @@ export function serial<M extends Methods<M>>(methods: M): M {
         () => {},
       );
 
-      return call;
+      const result = Promise.race([call, aborted]);
+
+      void result.then(
+        () => ctx.signal.removeEventListener("abort", onAbort),
+        () => ctx.signal.removeEventListener("abort", onAbort),
+      );
+
+      return result;
     };
   }
 

@@ -78,7 +78,7 @@ describe("serial", () => {
     assert.equal(ran, 0);
   });
 
-  test("skips a queued call whose caller gave up before it ran", async () => {
+  test("rejects a cancelled call before the running call settles", async () => {
     const svc = serial({
       slow: async (_ctx: CallContext) =>
         new Promise((resolve) => setTimeout(resolve, 20)),
@@ -95,13 +95,20 @@ describe("serial", () => {
     const first = svc.slow(ctx(new AbortController()));
     const second = svc.next(ctx(timedOut));
     const third = svc.next(ctx(plain));
+    let firstDone = false;
+
+    void first.then(() => {
+      firstDone = true;
+    });
 
     timedOut.abort(reason);
     plain.abort(new Error("no reason"));
 
-    await first;
     await assert.rejects(second, (err: unknown) => err === reason);
     await assert.rejects(third, (err: SwarmError) => err.code === "CANCELLED");
+    assert.equal(firstDone, false);
+
+    await first;
   });
 
   test("runs the dispose hook of the wrapped methods", () => {

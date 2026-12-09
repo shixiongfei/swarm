@@ -258,7 +258,7 @@ export class Multicast {
     }
   }
 
-  private announce() {
+  announce() {
     this.send(this.local());
   }
 
