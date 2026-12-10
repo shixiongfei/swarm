@@ -56,6 +56,28 @@ async function pair(cluster: string, passive?: PassiveMode) {
 }
 
 describe("defineService", () => {
+  test("passes the serve input to the state factory", async (t) => {
+    const node = new Node({ cluster: "serve-input" });
+    t.after(() => node.close());
+
+    const seeded = defineService({
+      name: "seeded",
+      state: (seed: number) => ({ count: seed }),
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get().count,
+      }),
+    });
+
+    await seeded.serve(42).attach(node);
+
+    const view = seeded.follow(node);
+
+    await view.ready();
+
+    assert.equal(view.local.state!.count, 42);
+    assert.equal(await node.call("seeded", "value"), 42);
+  });
+
   test("serves state and follows it across nodes", async (t) => {
     const { a, b } = await pair("shared");
     const counter = counterService();

@@ -79,17 +79,17 @@ export type StatelessDefinition<M extends Methods> = {
   follow(node: Node, options?: FollowOptions): StatelessView<M>;
 };
 
-export type StatefulDefinition<T, M extends Methods> = {
+export type StatefulDefinition<T, M extends Methods, I = void> = {
   readonly name: string;
-  serve(): StatefulService<T, M>;
+  serve(input: I): StatefulService<T, M>;
   follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
 };
 
-export type StatefulOptions<T, M extends Methods> = {
+export type StatefulOptions<T, M extends Methods, I = void> = {
   name: string;
   requires?: string[];
   resetState?: boolean;
-  state: () => T | Promise<T>;
+  state: (input: I) => T | Promise<T>;
   actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
 };
 
@@ -119,15 +119,15 @@ function actionProxy<T>(
   ) as T;
 }
 
-export function defineService<T, M extends Methods>(
-  options: StatefulOptions<T, M>,
-): StatefulDefinition<T, M>;
+export function defineService<T, M extends Methods, I = void>(
+  options: StatefulOptions<T, M, I>,
+): StatefulDefinition<T, M, I>;
 export function defineService<M extends Methods>(
   options: StatelessOptions<M>,
 ): StatelessDefinition<M>;
-export function defineService<T, M extends Methods>(
-  options: StatefulOptions<T, M> | StatelessOptions<M>,
-): StatefulDefinition<T, M> | StatelessDefinition<M> {
+export function defineService<T, M extends Methods, I = void>(
+  options: StatefulOptions<T, M, I> | StatelessOptions<M>,
+): StatefulDefinition<T, M, I> | StatelessDefinition<M> {
   const name = options.name;
   const topic = sharedTopic(name);
   const initial = options.state;
@@ -217,7 +217,7 @@ export function defineService<T, M extends Methods>(
   return {
     name,
 
-    serve(): StatefulService<T, M> | StatelessService<M> {
+    serve(input: I): StatefulService<T, M> | StatelessService<M> {
       if (initial === undefined) {
         return createService<M>({
           name,
@@ -228,7 +228,7 @@ export function defineService<T, M extends Methods>(
 
       return createOwnerService<T, M>(
         name,
-        initial,
+        () => initial(input),
         buildMethods,
         requires,
         resetState,
@@ -389,5 +389,5 @@ export function defineService<T, M extends Methods>(
         },
       };
     },
-  } as StatefulDefinition<T, M> | StatelessDefinition<M>;
+  } as StatefulDefinition<T, M, I> | StatelessDefinition<M>;
 }
