@@ -610,6 +610,7 @@ setTimeout(() => console.log("survived"), 500);
     const node = new Node({ cluster: "service" });
     const closed = new Node({ cluster: "service" });
     const draining = new Node({ cluster: "service" });
+    let duplicated = 0;
     const db = createService({
       name: "db",
       requires: ["cache"],
@@ -621,7 +622,10 @@ setTimeout(() => console.log("survived"), 500);
     });
     const second = createService({
       name: "math",
-      setup: () => ({ add: () => 2 }),
+      setup: () => {
+        duplicated += 1;
+        return { add: () => 2 };
+      },
     });
 
     t.after(() => {
@@ -658,6 +662,7 @@ setTimeout(() => console.log("survived"), 500);
     await assert.rejects(second.attach(node), (err: SwarmError) => {
       return err.kind === "rejected" && err.code === "SERVICE_DUPLICATE";
     });
+    assert.equal(duplicated, 0);
     assert.equal(second.status, "idle");
     assert.equal(await node.call("math", "add"), 1);
   });

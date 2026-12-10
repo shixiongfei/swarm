@@ -84,6 +84,15 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   async attach(node: Node) {
+    if (this.host !== undefined) {
+      throw new SwarmError(
+        "rejected",
+        "SERVICE_ATTACHED",
+        `service ${this.name} is already attached`,
+        false,
+      );
+    }
+
     if (!node.isOpen) {
       throw new SwarmError(
         "rejected",
@@ -93,11 +102,11 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       );
     }
 
-    if (this.host !== undefined) {
+    if (node.has(this.name)) {
       throw new SwarmError(
         "rejected",
-        "SERVICE_ATTACHED",
-        `service ${this.name} is already attached`,
+        "SERVICE_DUPLICATE",
+        `service ${this.name} is already registered`,
         false,
       );
     }

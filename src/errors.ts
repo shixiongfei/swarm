@@ -37,7 +37,6 @@ export const errorCodes = deepFreeze([
   "INVALID_HOPS",
   "INVALID_TIMEOUT",
   "MULTICAST_UNAVAILABLE",
-  "NO_STATE",
   "NOT_FOUND",
   "NOT_OWNER",
   "PUB_DROPPED",

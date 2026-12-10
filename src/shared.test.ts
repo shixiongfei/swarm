@@ -1789,11 +1789,8 @@ describe("defineService", () => {
 
     const view = plain.follow(node);
 
-    assert.throws(
-      () => view.subscribe(() => {}),
-      (error: SwarmError) =>
-        error instanceof SwarmError && error.code === "NO_STATE",
-    );
+    assert.equal("local" in view, false);
+    assert.equal("subscribe" in view, false);
 
     let settled = false;
     void view.ready().then(() => {

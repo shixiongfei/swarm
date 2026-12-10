@@ -21,8 +21,8 @@ import type { WaitOptions } from "./timeout.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { CallOptions, Node } from "./node.ts";
 import type { StateApi, StatefulService } from "./owner.ts";
-import type { CallResult } from "./router.ts";
 import type { Service } from "./service.ts";
+import type { CallResult } from "./router.ts";
 
 export type FollowOptions = {
   onError?: (error: Error) => void;
@@ -57,27 +57,32 @@ export type RemoteApi<M extends Methods> = {
   all(options?: CallOptions): RemoteAll<M>;
 };
 
-export type ServiceView<T, M extends Methods> = {
-  readonly local: LocalState<T>;
+export type StatelessView<M extends Methods> = {
   readonly remote: RemoteApi<M>;
   ready(options?: WaitOptions): Promise<void>;
   unfollow(): void;
+};
+
+export type StatefulView<T, M extends Methods> = StatelessView<M> & {
+  readonly local: LocalState<T>;
   subscribe(
     handler: (state: T, remote: RemoteApi<M>) => void,
     options?: FollowOptions,
   ): () => void;
 };
 
-export type ServiceDefinition<T, M extends Methods> = {
+export type StatelessService<M extends Methods = Methods> = Service<M>;
+
+export type StatelessDefinition<M extends Methods> = {
   readonly name: string;
-  serve(): Service<M>;
-  follow(node: Node, options?: FollowOptions): ServiceView<T, M>;
+  serve(): StatelessService<M>;
+  follow(node: Node, options?: FollowOptions): StatelessView<M>;
 };
 
 export type StatefulDefinition<T, M extends Methods> = {
   readonly name: string;
   serve(): StatefulService<T, M>;
-  follow(node: Node, options?: FollowOptions): ServiceView<T, M>;
+  follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
 };
 
 export type StatefulOptions<T, M extends Methods> = {
@@ -119,10 +124,10 @@ export function defineService<T, M extends Methods>(
 ): StatefulDefinition<T, M>;
 export function defineService<M extends Methods>(
   options: StatelessOptions<M>,
-): ServiceDefinition<undefined, M>;
+): StatelessDefinition<M>;
 export function defineService<T, M extends Methods>(
   options: StatefulOptions<T, M> | StatelessOptions<M>,
-): StatefulDefinition<T, M> | ServiceDefinition<undefined, M> {
+): StatefulDefinition<T, M> | StatelessDefinition<M> {
   const name = options.name;
   const topic = sharedTopic(name);
   const initial = options.state;
@@ -178,14 +183,6 @@ export function defineService<T, M extends Methods>(
     };
   };
 
-  const noState = () =>
-    new SwarmError(
-      "rejected",
-      "NO_STATE",
-      `service ${name} has no state`,
-      false,
-    );
-
   const build = options.actions as
     | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
     | undefined;
@@ -220,7 +217,7 @@ export function defineService<T, M extends Methods>(
   return {
     name,
 
-    serve(): StatefulService<T, M> | Service<M> {
+    serve(): StatefulService<T, M> | StatelessService<M> {
       if (initial === undefined) {
         return createService<M>({
           name,
@@ -323,9 +320,7 @@ export function defineService<T, M extends Methods>(
         },
       );
 
-      return {
-        local,
-
+      const control = {
         remote,
 
         ready(options: WaitOptions = {}) {
@@ -353,15 +348,21 @@ export function defineService<T, M extends Methods>(
             unsubscribe();
           }
         },
+      };
+
+      if (initial === undefined) {
+        return control;
+      }
+
+      return {
+        ...control,
+
+        local,
 
         subscribe(
           handler: (state: T, remote: RemoteApi<M>) => void,
           options: FollowOptions = {},
         ) {
-          if (initial === undefined) {
-            throw noState();
-          }
-
           assertLive();
 
           const feed = obtain(node);
@@ -388,5 +389,5 @@ export function defineService<T, M extends Methods>(
         },
       };
     },
-  } as StatefulDefinition<T, M> | ServiceDefinition<undefined, M>;
+  } as StatefulDefinition<T, M> | StatelessDefinition<M>;
 }
