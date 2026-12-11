@@ -20,6 +20,7 @@ export type { ListenOptions, WsListenOptions } from "./transport.ts";
 export type { WsTlsOptions } from "./wsclient.ts";
 export type { LinkCloseReason } from "./nodelink.ts";
 export type { LinkTransport } from "./link.ts";
+export type { PortLike } from "./linkport.ts";
 export type { PassiveMode } from "./envelope.ts";
 export type { MulticastOptions } from "./multicast.ts";
 export type { NodeMember } from "./membership.ts";

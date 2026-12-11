@@ -45,6 +45,7 @@ import type { NodeMember } from "./membership.ts";
 import type { ListenOptions } from "./transport.ts";
 import type { WsClientOptions } from "./wsclient.ts";
 import type { Link, LinkTransport } from "./link.ts";
+import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./local.ts";
 import type { Provider } from "./provider.ts";
 import type { MulticastOptions } from "./multicast.ts";
@@ -566,7 +567,7 @@ export class Node implements Provider {
     return this;
   }
 
-  attach(port: MessagePort) {
+  attach(port: PortLike) {
     this.checkOpen();
     this.attachLink(
       new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
@@ -575,7 +576,7 @@ export class Node implements Provider {
     return this;
   }
 
-  join(port: MessagePort) {
+  join(port: PortLike) {
     this.checkOpen();
     this.nodeHub.join(
       new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),

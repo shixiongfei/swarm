@@ -12,20 +12,37 @@
 import { Link } from "./link.ts";
 import { SwarmError } from "./errors.ts";
 import { parseEnvelope } from "./envelope.ts";
+import { isObject } from "./object.ts";
 import type { Frame } from "./frame.ts";
 
-const linked = new WeakSet<MessagePort>();
+export type PortLike = {
+  postMessage(message: unknown): void;
+  addEventListener(
+    type: "message",
+    listener: (event: { data: unknown }) => void,
+  ): void;
+  addEventListener(type: "close", listener: () => void): void;
+  removeEventListener(
+    type: "message",
+    listener: (event: { data: unknown }) => void,
+  ): void;
+  removeEventListener(type: "close", listener: () => void): void;
+  start(): void;
+  close(): void;
+};
+
+const linked = new WeakSet<PortLike>();
 
 export class LinkPort extends Link {
   readonly transport = "port";
   readonly local = true;
-  private readonly port: MessagePort;
+  private readonly port: PortLike;
 
   private readonly dispose: () => void;
   private closed = false;
 
   constructor(
-    port: MessagePort,
+    port: PortLike,
     nodeId: string,
     onError?: (error: unknown) => void,
   ) {
@@ -49,10 +66,10 @@ export class LinkPort extends Link {
       }
     };
 
-    const onMessage = (event: MessageEvent) => {
+    const onMessage = (event: { data: unknown }) => {
       if (
-        event.data !== null &&
-        event.data !== undefined &&
+        isObject(event.data) &&
+        "t" in event.data &&
         event.data.t === "close"
       ) {
         onClose();

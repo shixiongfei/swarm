@@ -3167,7 +3167,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     assert.throws(
-      () => node.attach(failingPort as unknown as MessagePort),
+      () => node.attach(failingPort),
       (err: SwarmError) => err.kind === "failed",
     );
 
