@@ -31,10 +31,9 @@ export type ListenOptions = {
 
 export type TransportOptions = {
   nodeId: string;
-  join: (nodeLink: Link, secret?: string) => void;
+  join: (nodeLink: Link) => void;
   attach: (
     nodeLink: Link,
-    secret?: string,
     expected?: string,
     addr?: string,
     auto?: boolean,
@@ -111,9 +110,7 @@ export class Transport {
     options: WsClientOptions = {},
     expected?: string,
   ): Promise<Client> {
-    const { protocol, host, port, secret: urlSecret } = parseUrl(url);
-    const secret =
-      options.secret !== undefined ? options.secret : urlSecret || undefined;
+    const { protocol, host, port } = parseUrl(url);
 
     if (protocol === "tcp:") {
       const { TcpClient } = await import("./tcpclient.ts");
@@ -124,7 +121,6 @@ export class Transport {
           client,
           this.attach(
             new LinkStream(socket, this.nodeId, undefined, this.onError),
-            secret,
             expected,
             String(url),
           ),
@@ -142,7 +138,6 @@ export class Transport {
         client,
         this.attach(
           new LinkWs(socket, this.nodeId, isLoopback(host), this.onError),
-          secret,
           expected,
           String(url),
         ),
@@ -271,15 +266,7 @@ export class Transport {
     url: string | URL,
     options: ListenOptions,
   ): Promise<Server> {
-    const {
-      protocol,
-      secure,
-      host,
-      port,
-      secret: urlSecret,
-      path,
-    } = parseUrl(url);
-    const secret = urlSecret || undefined;
+    const { protocol, secure, host, port, path } = parseUrl(url);
     const ws = options.ws;
     const backlog = options.backlog;
     const tls = ws !== undefined ? ws.tls : undefined;
@@ -308,10 +295,7 @@ export class Transport {
       const tcpServer = new TcpServer(host, port, backlog);
 
       tcpServer.events.on("online", (socket) => {
-        this.join(
-          new LinkStream(socket, this.nodeId, undefined, this.onError),
-          secret,
-        );
+        this.join(new LinkStream(socket, this.nodeId, undefined, this.onError));
       });
       tcpServer.events.on("error", (error) => this.onError(error));
 
@@ -334,7 +318,6 @@ export class Transport {
           isLoopback(remoteAddress),
           this.onError,
         ),
-        secret,
       );
     });
     wsServer.events.on("error", (error) => this.onError(error));

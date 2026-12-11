@@ -68,11 +68,11 @@ export class NodeHub implements Observable {
     this.maxInboundTimeout = config.maxInboundTimeout;
   }
 
-  join(link: Link, secret?: string) {
+  join(link: Link) {
     const nodeLink = new NodeLink(link, {
       provider: this.provider,
       startup: this.startup,
-      secret: secret !== undefined ? secret : this.secret,
+      secret: this.secret,
       cluster: this.cluster,
       passive: this.passive,
       heartbeatInterval: this.heartbeatInterval,

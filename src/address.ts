@@ -18,7 +18,6 @@ export type ParsedUrl = {
   port: number;
   portOmitted: boolean;
   path: string;
-  secret: string;
 };
 
 export function parseUrl(url: string | URL): ParsedUrl {
@@ -73,22 +72,11 @@ export function parseUrl(url: string | URL): ParsedUrl {
     );
   }
 
-  let secret = "";
-
-  if (parsed.password !== "") {
-    try {
-      secret = decodeURIComponent(parsed.password);
-    } catch {
-      throw new SwarmError("rejected", "REJECTED", "invalid secret");
-    }
-  }
-
   return {
     host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
     port,
     portOmitted,
     path,
-    secret,
     protocol: parsed.protocol === "tcp:" ? "tcp:" : "ws:",
     secure: parsed.protocol === "wss:",
   };

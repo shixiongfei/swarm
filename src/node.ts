@@ -63,6 +63,8 @@ export type CallOptions = {
   signal?: AbortSignal;
 };
 
+export type ConnectOptions = WsClientOptions;
+
 export type NodeConfig = {
   cluster: string;
   secret?: string;
@@ -324,9 +326,9 @@ export class Node implements Provider {
 
     this.transport = new Transport({
       nodeId: this.nodeId,
-      join: (nodeLink, secret) => this.nodeHub.join(nodeLink, secret),
-      attach: (nodeLink, secret, expected, addr, auto) =>
-        this.attachLink(nodeLink, secret, expected, addr, auto),
+      join: (nodeLink) => this.nodeHub.join(nodeLink),
+      attach: (nodeLink, expected, addr, auto) =>
+        this.attachLink(nodeLink, expected, addr, auto),
       onError: (error) => reportError(this.events, error),
     });
 
@@ -391,9 +393,8 @@ export class Node implements Provider {
       discovery: config.discovery,
       learn: (entries, local) => this.membership.learn(entries, local),
       self: () => this.membership.self(),
-      join: (link) => this.nodeHub.join(link, this.secret),
-      attach: (link, auto) =>
-        this.attachLink(link, this.secret, undefined, undefined, auto),
+      join: (link) => this.nodeHub.join(link),
+      attach: (link, auto) => this.attachLink(link, undefined, undefined, auto),
       onError: (error) => reportError(this.events, error),
       onReady: (directory) => this.events.emit("discovery", directory),
     });
@@ -565,21 +566,19 @@ export class Node implements Provider {
     return this;
   }
 
-  attach(port: MessagePort, secret?: string) {
+  attach(port: MessagePort) {
     this.checkOpen();
     this.attachLink(
       new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
-      secret,
     );
 
     return this;
   }
 
-  join(port: MessagePort, secret?: string) {
+  join(port: MessagePort) {
     this.checkOpen();
     this.nodeHub.join(
       new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
-      secret,
     );
 
     return this;
@@ -644,7 +643,7 @@ export class Node implements Provider {
     return { host: server.host, port: server.port };
   }
 
-  async connect(url: string | URL, options?: WsClientOptions) {
+  async connect(url: string | URL, options?: ConnectOptions) {
     this.checkOpen();
 
     const nodeLink = await this.transport.connect(url, options);
@@ -1044,7 +1043,6 @@ export class Node implements Provider {
 
   private attachLink(
     link: Link,
-    secret?: string,
     expected?: string,
     addr?: string,
     auto?: boolean,
@@ -1052,7 +1050,7 @@ export class Node implements Provider {
     const nodeLink = new NodeLink(link, {
       provider: this,
       startup: this.startup,
-      secret: secret !== undefined ? secret : this.secret,
+      secret: this.secret,
       cluster: this.cluster,
       passive: this.passive,
       maxInflight: this.maxInflight,

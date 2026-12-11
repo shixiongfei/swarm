@@ -24,7 +24,6 @@ export type ClientOptions = {
   retryDelay?: number;
   maxRetryDelay?: number;
   connectTimeout?: number;
-  secret?: string;
   signal?: AbortSignal;
 };
 

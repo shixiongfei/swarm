@@ -63,7 +63,6 @@ describe("parseUrl and address helpers", () => {
       port: 9000,
       portOmitted: false,
       path: "/",
-      secret: "",
     });
 
     assert.deepEqual(parseUrl("ws://example.com/ws"), {
@@ -73,7 +72,6 @@ describe("parseUrl and address helpers", () => {
       port: 80,
       portOmitted: true,
       path: "/ws",
-      secret: "",
     });
 
     assert.deepEqual(parseUrl("wss://[::1]:9443/a/b/"), {
@@ -83,13 +81,12 @@ describe("parseUrl and address helpers", () => {
       port: 9443,
       portOmitted: false,
       path: "/a/b",
-      secret: "",
     });
 
-    assert.equal(parseUrl("tcp://user:p%40ss@127.0.0.1:9000").secret, "p@ss");
+    assert.equal(parseUrl("tcp://user:p%40ss@127.0.0.1:9000").host, "127.0.0.1");
   });
 
-  test("parseUrl rejects malformed urls and secrets", () => {
+  test("parseUrl rejects malformed urls", () => {
     const rejects = (url: string, message: string) => {
       assert.throws(
         () => parseUrl(url),
@@ -106,7 +103,6 @@ describe("parseUrl and address helpers", () => {
     rejects("tcp://127.0.0.1", "invalid url: tcp://127.0.0.1");
     rejects("tcp://127.0.0.1:1/path", "tcp url does not support a path");
     rejects("ws://127.0.0.1:1/ws#frag", "url does not support a fragment");
-    rejects("tcp://user:%E0%A4%A@127.0.0.1:1", "invalid secret");
   });
 
   test("normalizePath adds a leading slash and trims a trailing one", () => {

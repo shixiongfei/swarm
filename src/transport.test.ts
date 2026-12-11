@@ -21,7 +21,6 @@ import type { Socket, AddressInfo } from "node:net";
 
 type Attach = {
   link: Link;
-  secret: string | undefined;
   expected: string | undefined;
   addr: string | undefined;
   auto: boolean | undefined;
@@ -35,8 +34,8 @@ function makeTransport() {
   const transport = new Transport({
     nodeId: "node-1",
     join: (link) => joins.push(link),
-    attach: (link, secret, expected, addr, auto) => {
-      attaches.push({ link, secret, expected, addr, auto });
+    attach: (link, expected, addr, auto) => {
+      attaches.push({ link, expected, addr, auto });
     },
     onError: (error) => errors.push(error as Error),
   });

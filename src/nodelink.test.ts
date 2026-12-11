@@ -1036,9 +1036,9 @@ describe("NodeLink", () => {
     );
   });
 
-  test("uses the link secret over the node secret", async (t) => {
+  test("uses the node secret for every link", async (t) => {
     const a = new Node({ cluster: "link-secret-a", secret: "node-secret" });
-    const b = new Node({ cluster: "link-secret-a", secret: "link-secret" });
+    const b = new Node({ cluster: "link-secret-a", secret: "wrong-secret" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -1050,16 +1050,12 @@ describe("NodeLink", () => {
 
     a.register("math", { add: () => 1 });
 
-    const ready = new Promise<void>((resolve) =>
-      b.watch("math", () => resolve()),
-    );
-
-    a.attach(port1, "link-secret");
+    a.attach(port1);
     b.attach(port2);
 
-    await ready;
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
-    assert.equal(await b.call("math", "add"), 1);
+    assert.equal(b.snapshot().links[0]?.peerId, undefined);
   });
 
   test("accepts registrations relayed for another origin", async (t) => {

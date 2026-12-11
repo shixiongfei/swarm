@@ -226,17 +226,15 @@ describe("Node", () => {
     assert.equal(hub.snapshot().links.length, 0);
   });
 
-  test("authenticates peers by the node secret and by url credentials", async (t) => {
+  test("authenticates peers by the node secret", async (t) => {
     const hub = new Node({ cluster: "secret-hub", secret: "s3cr3t" });
     const peer = new Node({ cluster: "secret-hub", secret: "s3cr3t" });
     const impostor = new Node({ cluster: "secret-hub", secret: "wrong" });
-    const credentialed = new Node({ cluster: "secret-hub", secret: "wrong" });
 
     t.after(() => {
       hub.close();
       peer.close();
       impostor.close();
-      credentialed.close();
     });
 
     hub.register("math", { add: async (_ctx, a: number, b: number) => a + b });
@@ -252,10 +250,6 @@ describe("Node", () => {
     );
 
     assert.equal(await peer.call("math", "add", [2, 3]), 5);
-
-    await credentialed.connect(`tcp://ig:s3cr3t@127.0.0.1:${port}`);
-
-    assert.equal(credentialed.snapshot().links.length, 1);
   });
 
   test("snapshot reports in-flight calls and per-link counters", async (t) => {
@@ -2113,7 +2107,7 @@ setTimeout(() => console.log("survived"), 500);
     const node = new Node({ cluster: "peer-id-mismatch" });
     const { port1, port2 } = new MessageChannel();
     const internals = node as unknown as {
-      attachLink: (link: LinkPort, secret?: string, expected?: string) => void;
+      attachLink: (link: LinkPort, expected?: string) => void;
       nodeLinks: NodeLink[];
     };
 
@@ -2122,11 +2116,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    internals.attachLink(
-      new LinkPort(port1, node.nodeId),
-      undefined,
-      "expected-peer",
-    );
+    internals.attachLink(new LinkPort(port1, node.nodeId), "expected-peer");
 
     const link = internals.nodeLinks[0];
 
@@ -3437,13 +3427,13 @@ for (const protocol of ["tcp", "ws"] as const) {
     );
 
     test(
-      "accepts a url object and a url secret",
+      "accepts a url object",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-secret-hub` });
-        const peer = new Node({ cluster: `${protocol}-secret-hub` });
+        const hub = new Node({ cluster: `${protocol}-url-hub` });
+        const peer = new Node({ cluster: `${protocol}-url-hub` });
         const port = await freePort();
-        const url = `${protocol}://:s3cret@127.0.0.1:${port}`;
+        const url = `${protocol}://127.0.0.1:${port}`;
 
         t.after(() => {
           hub.close();
@@ -4064,7 +4054,6 @@ describe("Node transport and mesh", () => {
     const internals = node as unknown as {
       attachLink: (
         link: LinkPort,
-        secret?: string,
         expected?: string,
         addr?: string,
       ) => void;
@@ -4082,7 +4071,6 @@ describe("Node transport and mesh", () => {
 
       internals.attachLink(
         new LinkPort(port1, node.nodeId),
-        undefined,
         undefined,
         `tcp://127.0.0.1:${10000 + index}`,
       );
