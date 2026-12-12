@@ -115,7 +115,9 @@ async function connectPair(protocol: "tcp" | "ws", hub: Node, peer: Node) {
   const port = await freePort();
   const url = `${protocol}://127.0.0.1:${port}`;
 
-  await hub.listen(url);
+  const listening = await hub.listen(url);
+
+  assert.equal(listening.port, port);
   assert.equal(await peer.connect(url), peer);
 
   return port;
@@ -576,8 +578,10 @@ describe("Node", () => {
     const { port } = await node.listen("tcp://127.0.0.1:0");
     const socket = connect(port, "127.0.0.1");
     const chunks: Buffer[] = [];
+    const dropped: SwarmError[] = [];
 
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+    node.events.on("error", (error) => dropped.push(error as SwarmError));
 
     t.after(() => {
       socket.destroy();
@@ -589,12 +593,18 @@ describe("Node", () => {
       socket.once("error", reject);
     });
 
+    await waitFor(() => node.snapshot().links.length === 1);
+
     node.register("billing", { charge: () => 1 }, { apiKey: "sk-live-999" });
     node.publish("orders", { orderId: 42 });
 
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     assert.equal(Buffer.concat(chunks).length, 0);
+    assert.ok(
+      dropped.some((error) => error.code === "PUB_DROPPED"),
+      `dropped ${dropped.map((error) => error.code).join(",")}`,
+    );
   });
 
   test("does not publish to an outbound link that has not authenticated", async (t) => {

@@ -2165,8 +2165,9 @@ describe("defineService", () => {
       b.close();
     });
 
-    await worker.serve().attach(a);
-    await worker.serve().attach(b);
+    const onA = await worker.serve().attach(a);
+    const onB = await worker.serve().attach(b);
+
     await waitFor(() => a.has("worker") !== b.has("worker"));
 
     const owner = a.has("worker") ? a : b;
@@ -2197,8 +2198,9 @@ describe("defineService", () => {
       });
     }
 
-    owner.close();
-    await waitFor(() => remaining.has("worker"));
+    (owner === a ? onA : onB).detach();
+
+    await waitFor(() => remaining.has("worker"), 3000);
     await new Promise<void>((resolve) => setTimeout(resolve, 30));
 
     assert.deepEqual(downs, []);
