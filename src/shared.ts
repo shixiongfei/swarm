@@ -65,10 +65,7 @@ export type StatelessView<M extends Methods> = {
 
 export type StatefulView<T, M extends Methods> = StatelessView<M> & {
   readonly local: LocalState<T>;
-  subscribe(
-    handler: (state: T, remote: RemoteApi<M>) => void,
-    options?: FollowOptions,
-  ): () => void;
+  subscribe(handler: (state: T, remote: RemoteApi<M>) => void): () => void;
 };
 
 export type StatelessService<M extends Methods = Methods> = Service<M>;
@@ -152,7 +149,6 @@ export function defineService<T, M extends Methods, I = void>(
       value: feed.value,
       handlers: new Set(),
       onError: options.onError,
-      active: true,
     };
 
     feed.views.add(view);
@@ -160,11 +156,6 @@ export function defineService<T, M extends Methods, I = void>(
     return {
       view,
       close() {
-        if (!view.active) {
-          return;
-        }
-
-        view.active = false;
         view.handlers.clear();
 
         const current = feeds.get(node);
@@ -271,7 +262,7 @@ export function defineService<T, M extends Methods, I = void>(
           return view?.value;
         },
         onChange(handler) {
-          if (view === undefined || !view.active) {
+          if (view === undefined || closed.signal.aborted) {
             return () => {};
           }
 
@@ -354,35 +345,33 @@ export function defineService<T, M extends Methods, I = void>(
         return control;
       }
 
+      const activeFeed = feed as Feed<T>;
+      const activeView = view as View<T>;
+
       return {
         ...control,
 
         local,
 
-        subscribe(
-          handler: (state: T, remote: RemoteApi<M>) => void,
-          options: FollowOptions = {},
-        ) {
+        subscribe(handler: (state: T, remote: RemoteApi<M>) => void) {
           assertLive();
 
-          const feed = obtain(node);
-          const subscription = open(node, feed, options);
           const deliver = (state: T) => handler(state, remote);
           const unsubscribe = () => {
             if (!unsubscribes.delete(unsubscribe)) {
               return;
             }
 
-            subscription.close();
+            activeView.handlers.delete(deliver);
           };
 
           unsubscribes.add(unsubscribe);
-          subscription.view.handlers.add(deliver);
+          activeView.handlers.add(deliver);
 
-          if (feed.hasValue) {
-            deliver(feed.value as T);
-          } else if (!feed.pulling) {
-            void feed.pull();
+          if (activeFeed.hasValue) {
+            deliver(activeFeed.value as T);
+          } else if (!activeFeed.pulling) {
+            void activeFeed.pull();
           }
 
           return unsubscribe;

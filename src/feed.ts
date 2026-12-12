@@ -21,7 +21,6 @@ export type View<T> = {
   value: T | undefined;
   handlers: Set<(next: T) => void>;
   onError?: (error: Error) => void;
-  active: boolean;
 };
 
 export type Feed<T> = {

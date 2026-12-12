@@ -97,6 +97,9 @@ describe("defineService", () => {
       onError: (error) => hooks.push(error),
     });
 
+    view.subscribe(() => {});
+    view.subscribe(() => {});
+
     await waitFor(() => hooks.length === 1);
 
     assert.equal(errors.length, 0);
@@ -1632,17 +1635,11 @@ describe("defineService", () => {
       b.close();
     });
 
-    const hooks: Error[] = [];
-
     const view = counter.follow(b);
-    const unsubscribe = view.subscribe((next) => seen.push(next), {
-      onError: (error) => hooks.push(error),
-    });
+    const unsubscribe = view.subscribe((next) => seen.push(next));
 
     assert.equal(typeof unsubscribe, "function");
     assert.deepEqual(seen, []);
-    await waitFor(() => hooks.length === 1);
-    assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
 
     await counter.serve().attach(a);
     await waitFor(() => seen.length === 1);
