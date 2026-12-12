@@ -341,12 +341,9 @@ export function defineService<T, M extends Methods, I = void>(
         },
       };
 
-      if (initial === undefined) {
+      if (feed === undefined || view === undefined) {
         return control;
       }
-
-      const activeFeed = feed as Feed<T>;
-      const activeView = view as View<T>;
 
       return {
         ...control,
@@ -362,16 +359,16 @@ export function defineService<T, M extends Methods, I = void>(
               return;
             }
 
-            activeView.handlers.delete(deliver);
+            view.handlers.delete(deliver);
           };
 
           unsubscribes.add(unsubscribe);
-          activeView.handlers.add(deliver);
+          view.handlers.add(deliver);
 
-          if (activeFeed.hasValue) {
-            deliver(activeFeed.value as T);
-          } else if (!activeFeed.pulling) {
-            void activeFeed.pull();
+          if (feed.hasValue) {
+            deliver(feed.value as T);
+          } else if (!feed.pulling) {
+            void feed.pull();
           }
 
           return unsubscribe;
