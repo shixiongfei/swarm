@@ -12,6 +12,7 @@
 import { eventlite } from "eventlite.js";
 import { SwarmError, toSwarmError } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
+import { sharedTopic } from "./feed.ts";
 import type { EventLite } from "eventlite.js";
 import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
@@ -121,8 +122,11 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     }
 
     for (const dependency of this.requires) {
+      const observe = (event: WatchEvent) => this.observe(dependency, event);
+
       this.unsubscribes.push(
-        node.watch(dependency, (event) => this.observe(dependency, event)),
+        node.watch(dependency, observe),
+        node.watch(`${sharedTopic(dependency)}:candidate`, observe),
       );
     }
 

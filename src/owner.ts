@@ -463,12 +463,12 @@ export function createOwnerService<T, M extends Methods>(
 
     booting = true;
 
-    const dependencies = requires.map((dependency) => {
+    const dependencies = requires.flatMap((dependency) => {
       const entries = new Set<string>();
 
       providers.set(dependency, entries);
 
-      return node.watch(dependency, (event) => {
+      const observe = (event: WatchEvent) => {
         if (event.type === "up") {
           entries.add(event.instance.nodeId);
         } else {
@@ -478,7 +478,12 @@ export function createOwnerService<T, M extends Methods>(
         if (!booting) {
           participate(node);
         }
-      });
+      };
+
+      return [
+        node.watch(dependency, observe),
+        node.watch(`${sharedTopic(dependency)}:candidate`, observe),
+      ];
     });
 
     unsubscribes = [

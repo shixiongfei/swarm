@@ -2125,4 +2125,88 @@ describe("defineService", () => {
     assert.equal(a.has("slow"), false);
     assert.equal(slowService.status, "waiting");
   });
+
+  test("keeps a dependency chain registered across an owner handover", async (t) => {
+    const { a, b } = await pair("shared-requires-handover");
+
+    const worker = defineService({
+      name: "worker",
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const counter = defineService({
+      name: "counter",
+      requires: ["worker"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const api = defineService({
+      name: "api",
+      requires: ["counter"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const stateless = defineService({
+      name: "stateless",
+      requires: ["worker"],
+      actions: () => ({
+        ping: (_ctx: CallContext) => "pong",
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await worker.serve().attach(a);
+    await worker.serve().attach(b);
+    await waitFor(() => a.has("worker") !== b.has("worker"));
+
+    const owner = a.has("worker") ? a : b;
+    const downstream = owner === a ? b : a;
+    const remaining = owner === a ? b : a;
+
+    const counterService = counter.serve();
+    const apiService = api.serve();
+    const statelessService = stateless.serve();
+
+    await counterService.attach(downstream);
+    await apiService.attach(downstream);
+    await statelessService.attach(downstream);
+    await waitFor(
+      () =>
+        downstream.has("counter") &&
+        downstream.has("api") &&
+        downstream.has("stateless"),
+    );
+
+    const downs: string[] = [];
+
+    for (const service of ["counter", "api", "stateless"]) {
+      downstream.watch(service, (event) => {
+        if (event.type === "down") {
+          downs.push(service);
+        }
+      });
+    }
+
+    owner.close();
+    await waitFor(() => remaining.has("worker"));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+
+    assert.deepEqual(downs, []);
+    assert.equal(counterService.status, "ready");
+    assert.equal(apiService.status, "ready");
+    assert.equal(statelessService.status, "ready");
+    assert.equal(downstream.has("counter"), true);
+    assert.equal(downstream.has("api"), true);
+    assert.equal(downstream.has("stateless"), true);
+  });
 });
