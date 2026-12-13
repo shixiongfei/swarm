@@ -39,7 +39,6 @@ export const errorCodes = Object.freeze([
   "NOT_OWNER",
   "PUB_DROPPED",
   "REJECTED",
-  "RESERVED_ACTION",
   "SERVICE_ATTACHED",
   "SERVICE_DUPLICATE",
   "SETUP_FAILED",

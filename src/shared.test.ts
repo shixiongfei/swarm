@@ -15,7 +15,7 @@ import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { defineService } from "./service.ts";
 import { createFeed, sharedTopic } from "./feed.ts";
-import { snapshotMethod } from "./store.ts";
+import { isSnapshot, snapshotMethod } from "./store.ts";
 import type { CallResult } from "./router.ts";
 import { freePort, instanceMeta, unregister, serve, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
@@ -1876,7 +1876,7 @@ describe("defineService", () => {
     assert.equal(subscriptions, 2);
   });
 
-  test("rejects a reserved action, and serves a stateless service for calls only", async (t) => {
+  test("shadows the snapshot action, and serves a stateless service for calls only", async (t) => {
     const node = new Node({ cluster: "shared-guard" });
 
     t.after(() => node.close());
@@ -1886,17 +1886,25 @@ describe("defineService", () => {
       actions: () => ({ ping: () => "pong" }),
     });
 
-    const reserved = defineService({
-      name: "reserved-snapshot",
+    const shadowed = defineService({
+      name: "shadowed-snapshot",
       state: () => 0,
       actions: () => ({ $snapshot: () => 0 }),
     });
 
-    await assert.rejects(
-      reserved.serve(node),
-      (error: SwarmError) =>
-        error instanceof SwarmError && error.code === "RESERVED_ACTION",
-    );
+    await shadowed.serve(node);
+    await waitFor(() => owns(node, "shadowed-snapshot"));
+
+    const frame = await node.call("shadowed-snapshot", snapshotMethod);
+
+    assert.equal(isSnapshot(frame), true);
+    assert.equal(isSnapshot(frame) && frame.value, 0);
+
+    const shadowedView = shadowed.follow(node);
+
+    await shadowedView.ready();
+
+    assert.equal(shadowedView.local.state, 0);
 
     for (const name of ["local", "subscribe", "remote", "call", "callTo", "callAll"]) {
       const service = defineService({

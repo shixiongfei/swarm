@@ -11,7 +11,6 @@
 
 import { SwarmError, toSwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
-import { hasOwn } from "./object.ts";
 import { createOwnerService } from "./owner.ts";
 import { Requires } from "./requires.ts";
 import { createFollow } from "./view.ts";
@@ -38,6 +37,7 @@ export type ServiceOptions<M extends Methods> = {
   stateful?: boolean;
   prime?: (node: Node) => Promise<void>;
   setup: (options: SetupOptions) => M | Promise<M>;
+  snapshot?: (since: number | null) => unknown;
   gate?: () => boolean;
   start?: (node: Node, recheck: () => void) => () => void;
   state?: () => StateApi<any>;
@@ -279,6 +279,15 @@ class ServiceImpl<M extends Methods> implements Service {
           this.dispose(methods);
         }
       } else {
+        const snapshot = this.options.snapshot;
+
+        if (snapshot !== undefined) {
+          Object.assign(methods, {
+            [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
+              snapshot(typeof since === "number" ? since : null),
+          });
+        }
+
         this.methods = methods;
 
         if (this.present()) {
@@ -405,8 +414,6 @@ export function createService<M extends Methods>(
   );
 }
 
-const reserved = [snapshotMethod];
-
 export function defineService<T, M extends Methods, I = void>(
   options: StatefulOptions<T, M, I>,
 ): StatefulDefinition<T, M, I>;
@@ -437,17 +444,6 @@ export function defineService<T, M extends Methods, I = void>(
         methods,
         await build(state === undefined ? { node } : { node, state }),
       );
-    }
-
-    for (const key of reserved) {
-      if (hasOwn(methods, key)) {
-        throw new SwarmError(
-          "rejected",
-          "RESERVED_ACTION",
-          `action ${key} is reserved`,
-          false,
-        );
-      }
     }
 
     return methods;

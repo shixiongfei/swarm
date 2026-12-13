@@ -63,6 +63,7 @@ export function createOwnerService<T, M extends Methods>(
   let asserted = false;
   let publish: ((snapshot?: boolean) => void) | undefined;
   let active: StateApi<T> | undefined;
+  let frame: ((since: number | null) => Snapshot<T> | Delta | null) | undefined;
 
   const best = () => {
     let winner: { nodeId: string; startup: number } | undefined;
@@ -143,6 +144,7 @@ export function createOwnerService<T, M extends Methods>(
   const teardown = () => {
     publish = undefined;
     active = undefined;
+    frame = undefined;
     asserted = false;
   };
 
@@ -297,18 +299,15 @@ export function createOwnerService<T, M extends Methods>(
     };
 
     active = state;
-
-    const methods = await buildMethods(node, state);
-
-    methods[snapshotMethod] = (_ctx: CallContext, since?: unknown) =>
+    frame = (since) =>
       snapshotReply(
         store,
         version,
         baseline === undefined ? current : baseline,
-        typeof since === "number" ? since : null,
+        since,
       );
 
-    return methods as M;
+    return (await buildMethods(node, state)) as M;
   };
 
   return {
@@ -317,6 +316,18 @@ export function createOwnerService<T, M extends Methods>(
     stateful: true,
     prime,
     setup,
+    snapshot: (since) => {
+      if (frame === undefined) {
+        throw new SwarmError(
+          "rejected",
+          "NOT_OWNER",
+          `service ${name} is not the state owner`,
+          false,
+        );
+      }
+
+      return frame(since);
+    },
     gate: () => {
       const node = host;
 
