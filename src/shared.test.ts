@@ -1244,6 +1244,81 @@ describe("defineService", () => {
     }
   });
 
+  test("rebuilds the state after losing the election during setup", async (t) => {
+    const { a, b } = await pair("shared-owner-late-setup");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const [first, second] = [a, b].sort(
+      (x, y) => x.startup - y.startup || x.nodeId.localeCompare(y.nodeId),
+    );
+
+    let release!: () => void;
+    let disposed = 0;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const slow = defineService({
+      name: "worker",
+      state: async () => {
+        await pending;
+        return 0;
+      },
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+        bump: (_ctx: CallContext) => state.set(state.get() + 1),
+        [Symbol.dispose]: () => {
+          disposed += 1;
+        },
+      }),
+    });
+    const fast = defineService({
+      name: "worker",
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    void slow.serve(second);
+
+    const winner = await fast.serve(first);
+
+    await waitFor(() => owns(first, "worker"));
+    await waitFor(() =>
+      second
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "worker" &&
+            instance.nodeId === first.nodeId &&
+            instance.meta.phase === "owner",
+        ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(owns(second, "worker"), false);
+    assert.equal(disposed, 1);
+
+    const view = slow.follow(first);
+
+    winner.stop();
+    await waitFor(() => owns(second, "worker"), 3000);
+    await view.ready();
+
+    await second.call("worker", "bump");
+
+    assert.equal(await second.call("worker", "value"), 1);
+    await waitFor(() => view.local.state === 1);
+  });
+
   test("hands over to the next candidate when an owner's initial throws", async (t) => {
     const nodes = [0, 1, 2].map(
       () => new Node({ cluster: "shared-owner-throws" }),
@@ -2161,11 +2236,14 @@ describe("defineService", () => {
     );
 
     const flaps = new Set<string>();
+    const downs = new Set<string>();
 
     for (const service of ["counter", "api", "stateless"]) {
       downstream.watch(service, (event) => {
         if (event.type === "up" && event.instance.meta.phase === "candidate") {
           flaps.add(service);
+        } else if (event.type === "down") {
+          downs.add(service);
         }
       });
     }
@@ -2173,15 +2251,12 @@ describe("defineService", () => {
     (owner === a ? onA : onB).stop();
 
     await waitFor(() => owns(remaining, "worker"), 3000);
-    await waitFor(
-      () =>
-        counterService.status === "ready" &&
-        apiService.status === "ready" &&
-        statelessService.status === "ready",
-      3000,
-    );
+    assert.equal(counterService.status, "ready");
+    assert.equal(apiService.status, "ready");
+    assert.equal(statelessService.status, "ready");
 
-    assert.deepEqual([...flaps].sort(), ["api", "counter", "stateless"]);
+    assert.deepEqual([...flaps], []);
+    assert.deepEqual([...downs], []);
     assert.equal(owns(downstream, "counter"), true);
     assert.equal(owns(downstream, "api"), true);
     assert.equal(owns(downstream, "stateless"), true);

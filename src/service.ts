@@ -18,6 +18,12 @@ import type { WatchEvent } from "./registry.ts";
 
 export type ServiceStatus = "waiting" | "ready";
 
+type Provider = {
+  live: Set<string>;
+  owned: boolean;
+  stateful: boolean;
+};
+
 export type SetupOptions = {
   node: Node;
 };
@@ -50,7 +56,7 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   private readonly requires: string[];
   private readonly stateful: boolean;
   private readonly options: ServiceOptions<M>;
-  private readonly providers = new Map<string, Set<string>>();
+  private readonly providers = new Map<string, Provider>();
   private readonly unsubscribes: Array<() => void> = [];
   private methods: M | undefined;
   private current: ServiceStatus = "waiting";
@@ -69,7 +75,11 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     this.node = node;
 
     for (const dependency of this.requires) {
-      this.providers.set(dependency, new Set<string>());
+      this.providers.set(dependency, {
+        live: new Set<string>(),
+        owned: false,
+        stateful: false,
+      });
     }
   }
 
@@ -214,23 +224,25 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     let failure;
 
     try {
-      let methods = this.methods;
+      const reused = this.stateful ? undefined : this.methods;
+      const methods =
+        reused === undefined
+          ? await this.options.setup({ node: this.node })
+          : reused;
 
-      if (methods === undefined) {
-        methods = await this.options.setup({ node: this.node });
-
-        if (this.generation === generation) {
-          this.methods = methods;
-        } else {
+      if (this.generation !== generation) {
+        if (reused === undefined) {
           this.dispose(methods);
         }
-      }
+      } else {
+        this.methods = methods;
 
-      if (this.generation === generation && this.present()) {
-        this.node.register(this.name, methods, this.meta("owner"));
-        this.current = "ready";
-      } else if (!this.closed) {
-        this.current = "waiting";
+        if (this.present()) {
+          this.node.register(this.name, methods, this.meta("owner"));
+          this.current = "ready";
+        } else {
+          this.withdraw();
+        }
       }
     } catch (err) {
       if (this.generation === generation) {
@@ -248,32 +260,42 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private withdraw() {
-    if (!this.served()) {
+    const held = this.served();
+    const stale =
+      this.stateful && (this.preparing || this.methods !== undefined);
+
+    if (!held && !stale) {
       return;
     }
 
     this.generation += 1;
 
-    if (!this.closed) {
-      this.current = "waiting";
-    }
-
-    const methods = this.methods;
+    const methods = this.stateful ? this.methods : undefined;
 
     if (this.stateful) {
       this.methods = undefined;
     }
 
-    this.node.register(this.name, {}, this.meta("candidate"));
+    if (!this.closed) {
+      this.current = "waiting";
+    }
 
-    if (this.stateful && methods !== undefined) {
+    if (held) {
+      this.node.register(this.name, {}, this.meta("candidate"));
+    }
+
+    if (methods !== undefined) {
       this.dispose(methods);
     }
   }
 
   private present() {
-    for (const providers of this.providers.values()) {
-      if (providers.size === 0) {
+    for (const provider of this.providers.values()) {
+      if (provider.live.size === 0) {
+        return false;
+      }
+
+      if (provider.stateful && !provider.owned) {
         return false;
       }
     }
@@ -290,16 +312,28 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private observe(dependency: string, event: WatchEvent) {
-    const providers = this.providers.get(dependency);
+    const provider = this.providers.get(dependency);
 
-    if (providers === undefined) {
+    if (provider === undefined) {
       return;
     }
 
-    if (event.type === "up" && event.instance.meta.phase === "owner") {
-      providers.add(event.instance.nodeId);
+    const { nodeId, meta } = event.instance;
+
+    if (event.type === "down") {
+      provider.live.delete(nodeId);
     } else {
-      providers.delete(event.instance.nodeId);
+      provider.live.add(nodeId);
+      provider.stateful = meta.stateful;
+
+      if (meta.phase === "owner") {
+        provider.owned = true;
+      }
+    }
+
+    if (provider.live.size === 0) {
+      provider.owned = false;
+      provider.stateful = false;
     }
 
     if (this.attaching) {

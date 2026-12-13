@@ -111,12 +111,16 @@ describe("Service", () => {
     await waitFor(() => registered(node, "api"));
   });
 
-  test("counts a dependency only while it has an owner", async (t) => {
+  test("waits for a stateful dependency's owner and keeps it through a demotion", async (t) => {
     const node = new Node({ cluster: "service" });
 
     t.after(() => node.close());
 
-    serve(node, "db", { get: () => 1 }, { ...instanceMeta, phase: "candidate" });
+    serve(node, "db", { get: () => 1 }, {
+      ...instanceMeta,
+      stateful: true,
+      phase: "candidate",
+    });
 
     const api = await createService(node, {
       name: "api",
@@ -127,13 +131,18 @@ describe("Service", () => {
     assert.equal(api.status, "waiting");
     assert.equal(registered(node, "api"), false);
 
-    node.register("db", {}, instanceMeta);
+    node.register("db", {}, { ...instanceMeta, stateful: true });
     await waitFor(() => api.status === "ready");
     assert.equal(registered(node, "api"), true);
 
-    node.register("db", {}, { ...instanceMeta, phase: "candidate" });
-    await waitFor(() => api.status === "waiting");
-    assert.equal(registered(node, "api"), false);
+    node.register("db", {}, {
+      ...instanceMeta,
+      stateful: true,
+      phase: "candidate",
+    });
+    await Promise.resolve();
+    assert.equal(api.status, "ready");
+    assert.equal(registered(node, "api"), true);
   });
 
   test("runs setup once across dependency flaps", async (t) => {
