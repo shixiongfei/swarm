@@ -2006,6 +2006,64 @@ describe("defineService", () => {
     assert.equal(await b.call("counter", "value"), 5);
   });
 
+  test("keeps the candidate alive when the prime snapshot fetch fails", async (t) => {
+    const { a, b } = await pair("shared-prime-failure");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const failures: unknown[] = [];
+    b.events.on("error", (error) => failures.push(error));
+
+    const db = defineService({
+      name: "db",
+      state: () => ({ v: 1 }),
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get().v,
+      }),
+    });
+
+    await db.serve(a);
+    await waitFor(() => owns(a, "db"));
+    await waitFor(() =>
+      b
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "db" && instance.meta.phase === "owner",
+        ),
+    );
+
+    const originalCall = b.call.bind(b);
+    b.call = ((...args: Parameters<typeof b.call>) => {
+      if (args[1] === "$snapshot") {
+        return Promise.reject(
+          new SwarmError("timeout", "TIMEOUT", "prime fetch failed", false),
+        );
+      }
+
+      return originalCall(...args);
+    }) as typeof b.call;
+
+    await db.serve(b);
+
+    await waitFor(() => failures.length > 0);
+    assert.equal(
+      failures.some(
+        (error) => error instanceof SwarmError && error.code === "TIMEOUT",
+      ),
+      true,
+    );
+    assert.equal(owns(b, "db"), false);
+
+    await a.close();
+
+    await waitFor(() => owns(b, "db"));
+    assert.equal(await b.call("db", "value"), 1);
+  });
+
   test("keeps a standby from initializing the state", async (t) => {
     const { a, b } = await pair("shared-candidate");
 

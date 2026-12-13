@@ -36,6 +36,7 @@ import {
   upChange,
 } from "./frame.ts";
 import { chunk } from "./chunk.ts";
+import { isInstanceMeta } from "./registry.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { WaitOptions } from "./timeout.ts";
 import type { LinkCloseReason } from "./nodelink.ts";
@@ -50,7 +51,6 @@ import type { Provider } from "./provider.ts";
 import type { MulticastOptions } from "./multicast.ts";
 import type { DiscoveryOptions } from "./discovery.ts";
 import type { Change } from "./envelope.ts";
-import { isInstanceMeta } from "./registry.ts";
 import type {
   Instance,
   InstanceMeta,

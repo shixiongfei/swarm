@@ -14,11 +14,7 @@ import { Local } from "./local.ts";
 import { Registry } from "./registry.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { CallContext, Methods, TopicHandler } from "./local.ts";
-import type {
-  InstanceMeta,
-  Observable,
-  WatchHandler,
-} from "./registry.ts";
+import type { InstanceMeta, Observable, WatchHandler } from "./registry.ts";
 
 export class NodeLocal implements Observable {
   private readonly nodeId: string;

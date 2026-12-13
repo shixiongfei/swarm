@@ -19,11 +19,7 @@ import type { Feed } from "./feed.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
 import type { StateApi } from "./owner.ts";
-import type {
-  FollowOptions,
-  StatelessView,
-  StatefulView,
-} from "./view.ts";
+import type { FollowOptions, StatelessView, StatefulView } from "./view.ts";
 
 export type ServiceStatus = "waiting" | "ready" | "stopped";
 
@@ -152,8 +148,7 @@ class ServiceImpl<M extends Methods> implements Service {
         .registrations()
         .some(
           (instance) =>
-            instance.service === this.name &&
-            instance.nodeId === node.nodeId,
+            instance.service === this.name && instance.nodeId === node.nodeId,
         )
     ) {
       throw new SwarmError(
