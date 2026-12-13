@@ -54,9 +54,8 @@ describe("Service", () => {
 
     const seen = () =>
       order.push(
-        node
-          .registrations()
-          .filter((instance) => instance.service === "db").length,
+        node.registrations().filter((instance) => instance.service === "db")
+          .length,
       );
 
     await createService(node, {
@@ -121,11 +120,16 @@ describe("Service", () => {
 
     t.after(() => node.close());
 
-    serve(node, "db", { get: () => 1 }, {
-      ...instanceMeta,
-      stateful: true,
-      phase: "candidate",
-    });
+    serve(
+      node,
+      "db",
+      { get: () => 1 },
+      {
+        ...instanceMeta,
+        stateful: true,
+        phase: "candidate",
+      },
+    );
 
     const api = await createService(node, {
       name: "api",
@@ -140,11 +144,15 @@ describe("Service", () => {
     await waitFor(() => api.status === "ready");
     assert.equal(owns(node, "api"), true);
 
-    node.register("db", {}, {
-      ...instanceMeta,
-      stateful: true,
-      phase: "candidate",
-    });
+    node.register(
+      "db",
+      {},
+      {
+        ...instanceMeta,
+        stateful: true,
+        phase: "candidate",
+      },
+    );
     await Promise.resolve();
     assert.equal(api.status, "ready");
     assert.equal(owns(node, "api"), true);
@@ -421,6 +429,55 @@ function workerService() {
       echo: (_ctx: CallContext, value: number) => value,
     }),
   });
+}
+
+function bareFeedNode(
+  options: {
+    receive?: (input: unknown) => void;
+    watch?: (handler: (event: unknown) => void) => void;
+    call?: (
+      args: unknown[],
+      signal: AbortSignal | undefined,
+    ) => Promise<unknown>;
+    onError?: (error: unknown) => void;
+  } = {},
+) {
+  let rise!: (event: unknown) => void;
+
+  const node = {
+    subscribe: (_topic: string, handler: (input: unknown) => void) => {
+      options.receive?.(handler as unknown);
+      return () => {};
+    },
+    watch: (_name: string, handler: (event: unknown) => void) => {
+      rise = handler;
+      options.watch?.(handler);
+      return () => {};
+    },
+    events: {
+      on: () => () => {},
+      listenerCount: () => (options.onError === undefined ? 0 : 1),
+      emit: (_event: string, error: unknown) => options.onError?.(error),
+    },
+    call: (
+      _name: string,
+      _method: string,
+      args: unknown[],
+      callOptions?: { signal?: AbortSignal },
+    ) =>
+      (options.call ?? (() => Promise.resolve(null)))(
+        args,
+        callOptions?.signal,
+      ),
+  } as unknown as Node;
+
+  const riseOwner = (service: string) =>
+    rise({
+      type: "up",
+      instance: { service, nodeId: "n1", meta: instanceMeta },
+    });
+
+  return { node, riseOwner };
 }
 
 async function pair(cluster: string, passive?: PassiveMode) {
@@ -1626,6 +1683,17 @@ describe("defineService", () => {
       release = resolve;
     });
 
+    const loserOwners: string[] = [];
+    second.watch("worker", (event) => {
+      if (
+        event.type === "up" &&
+        event.instance.meta.phase === "owner" &&
+        event.instance.nodeId === second.nodeId
+      ) {
+        loserOwners.push(event.instance.nodeId);
+      }
+    });
+
     const slow = defineService({
       name: "worker",
       state: async () => {
@@ -1669,6 +1737,11 @@ describe("defineService", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     assert.equal(owns(second, "worker"), false);
+    assert.deepEqual(
+      loserOwners,
+      [],
+      "a setup that finishes after losing the election must not register",
+    );
     assert.equal(disposed, 1);
 
     const view = slow.follow(first);
@@ -1833,6 +1906,65 @@ describe("defineService", () => {
     assert.equal(await node.call("worker", "value"), 3);
     assert.equal(errors.length, 1);
     assert.equal(errors[0]?.code, "SETUP_FAILED");
+  });
+
+  test("reports one setup failure per dependency flap", async (t) => {
+    const node = new Node({ cluster: "service-setup-report-per-flap" });
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    t.after(() => node.close());
+
+    const errors: SwarmError[] = [];
+    const releases: Array<() => void> = [];
+    let builds = 0;
+
+    node.events.on("error", (error) => errors.push(error as SwarmError));
+
+    serve(node, "dep", { ping: () => "pong" });
+
+    const service = await defineService({
+      name: "worker",
+      requires: ["dep"],
+      state: () => {
+        builds += 1;
+
+        return builds;
+      },
+      actions: async ({ state }) => {
+        if (builds % 2 === 0) {
+          await new Promise<void>((resolve) => releases.push(resolve));
+
+          throw new Error("engine down");
+        }
+
+        return { value: (_ctx: CallContext) => state.get() };
+      },
+    }).serve(node);
+
+    const flap = async (expected: number) => {
+      unregister(node, "dep");
+      await tick();
+      serve(node, "dep", { ping: () => "pong" });
+      await waitFor(() => releases.length === 1);
+      unregister(node, "dep");
+      await tick();
+      serve(node, "dep", { ping: () => "pong" });
+      await tick();
+      releases.shift()?.();
+      await waitFor(() => errors.length === expected, 3000);
+    };
+
+    await flap(1);
+    await flap(2);
+
+    assert.equal(errors.length, 2);
+
+    for (const error of errors) {
+      assert.equal(error.code, "SETUP_FAILED");
+    }
+
+    assert.equal(service.status, "ready");
+    assert.equal(await node.call("worker", "value"), 5);
   });
 
   test("hands over to the next candidate when an owner's initial throws", async (t) => {
@@ -2276,8 +2408,7 @@ describe("defineService", () => {
           .registrations()
           .filter(
             (instance) =>
-              instance.service === "counter" &&
-              instance.meta.phase === "owner",
+              instance.service === "counter" && instance.meta.phase === "owner",
           )
           .map((instance) => instance.nodeId),
       );
@@ -2762,6 +2893,41 @@ describe("defineService", () => {
     assert.equal(subscriptions, 2);
   });
 
+  test("keeps the last known state across follow cycles", async (t) => {
+    const { a, b } = await pair("follow-cache");
+    const counter = counterService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve(a);
+
+    const first = counter.follow(b);
+
+    await first.ready();
+    await first.remote().add(3);
+    await waitFor(() => first.local.state === 3);
+
+    first.unfollow();
+
+    const second = counter.follow(b);
+    const seen: number[] = [];
+
+    second.subscribe((state) => seen.push(state));
+
+    assert.equal(second.local.state, 3);
+    assert.deepEqual(seen, [3]);
+
+    await second.ready();
+
+    assert.equal(second.local.state, 3);
+    assert.equal(await second.remote().value(), 3);
+
+    second.unfollow();
+  });
+
   test("shadows the snapshot action, and serves a stateless service for calls only", async (t) => {
     const node = new Node({ cluster: "shared-guard" });
 
@@ -2924,6 +3090,165 @@ describe("defineService", () => {
 
     assert.equal(feed.value?.v, 3);
     feed.dispose();
+  });
+
+  test("rotates the pull signal across a stop and a fresh start", () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const { node, riseOwner } = bareFeedNode({
+      call: (_args, signal) => {
+        signals.push(signal);
+        return new Promise(() => {});
+      },
+    });
+
+    const feed = createFeed(node, "cycle", "$swarm:cycle");
+
+    feed.start();
+    riseOwner("cycle");
+
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0]?.aborted, false);
+
+    feed.stop();
+
+    assert.equal(signals[0]?.aborted, true, "stop cancels the old pull");
+
+    feed.start();
+    riseOwner("cycle");
+
+    assert.equal(signals.length, 2, "the new cycle must pull on its own");
+    assert.equal(
+      signals[1]?.aborted,
+      false,
+      "the new cycle needs a live signal",
+    );
+
+    feed.dispose();
+  });
+
+  test("does not repeat a pull that belonged to a stopped cycle", async () => {
+    let answer!: (value: unknown) => void;
+    let calls = 0;
+    const { node, riseOwner } = bareFeedNode({
+      call: () => {
+        calls += 1;
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      },
+    });
+
+    const feed = createFeed(node, "cycle", "$swarm:cycle");
+
+    feed.start();
+    riseOwner("cycle");
+
+    assert.equal(calls, 1);
+
+    feed.apply({ version: 3, since: 99, ops: [] });
+
+    feed.stop();
+    feed.start();
+    riseOwner("cycle");
+
+    assert.equal(calls, 2);
+
+    answer({ version: 4, value: { v: 4 } });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(
+      calls,
+      2,
+      "the gap belonged to the stopped cycle and must not re-pull",
+    );
+
+    feed.dispose();
+  });
+
+  test("ignores both outcomes of a pull from a previous cycle", async () => {
+    const settles: Array<{
+      resolve: (value: unknown) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const errors: unknown[] = [];
+    const { node, riseOwner } = bareFeedNode({
+      call: () =>
+        new Promise((resolve, reject) => {
+          settles.push({ resolve, reject });
+        }),
+      onError: (error) => errors.push(error),
+    });
+
+    const feed = createFeed<{ v: number }>(node, "cycle", "$swarm:cycle");
+
+    feed.start();
+    riseOwner("cycle");
+    feed.stop();
+    feed.start();
+    riseOwner("cycle");
+
+    assert.equal(settles.length, 2);
+
+    settles[0].resolve({ version: 5, value: { v: 5 } });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(feed.value, undefined, "a stale frame must not land");
+    assert.equal(feed.hasValue, false);
+
+    feed.stop();
+    feed.start();
+    riseOwner("cycle");
+
+    assert.equal(settles.length, 3);
+
+    settles[1].reject(new Error("cancelled by stop"));
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(errors, [], "a cancelled pull must not report");
+
+    settles[2].resolve({ version: 6, value: { v: 6 } });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const landed = feed.value as { v: number } | undefined;
+
+    assert.equal(landed?.v, 6, "the live cycle still accepts its frame");
+
+    feed.dispose();
+  });
+
+  test("drops frames that arrive while no view holds the feed", () => {
+    let receive!: (input: unknown) => void;
+    const { node } = bareFeedNode({
+      receive: (handler) => {
+        receive = handler as (input: unknown) => void;
+      },
+    });
+
+    const feed = createFeed<{ v: number }>(node, "idle", "$swarm:idle");
+
+    feed.start();
+
+    receive({ version: 1, value: { v: 1 } });
+
+    assert.equal(feed.value?.v, 1);
+
+    feed.stop();
+
+    assert.equal(feed.hasValue, false);
+    assert.equal(feed.value?.v, 1);
+
+    receive({ version: 2, value: { v: 2 } });
+
+    assert.equal(feed.hasValue, false);
+    assert.equal(feed.value?.v, 1);
+
+    feed.dispose();
+
+    assert.equal(feed.value, undefined);
   });
 
   test("answers a pull with the smallest frame that fits the caller", async (t) => {

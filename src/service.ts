@@ -89,7 +89,7 @@ class ServiceImpl<M extends Methods> implements Service {
   private readonly options: ServiceOptions<M>;
   private readonly unsubscribes: Array<() => void> = [];
   private methods: M | undefined;
-  private preparing = false;
+  private evaluating = false;
   private attempting: AbortController | undefined;
   private attaching = true;
   private closed = false;
@@ -166,7 +166,9 @@ class ServiceImpl<M extends Methods> implements Service {
         }
 
         if (!this.attaching) {
-          void this.evaluate();
+          void this.evaluate().catch((error) =>
+            reportError(this.node.events, error),
+          );
         }
       }),
     );
@@ -183,7 +185,9 @@ class ServiceImpl<M extends Methods> implements Service {
 
     this.stopStart = this.options.start?.(node, () => {
       if (!this.attaching) {
-        void this.evaluate();
+        void this.evaluate().catch((error) =>
+          reportError(this.node.events, error),
+        );
       }
     });
 
@@ -250,85 +254,79 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   private async serve(): Promise<SwarmError | undefined> {
-    if (this.closed || this.preparing || this.served()) {
+    if (this.closed || this.served()) {
       return undefined;
     }
 
-    this.preparing = true;
+    for (;;) {
+      if (this.closed || this.served()) {
+        return undefined;
+      }
 
-    try {
-      for (;;) {
-        if (this.closed || this.served()) {
-          return undefined;
-        }
+      if (!this.available()) {
+        this.resign();
+        return undefined;
+      }
 
-        if (!this.available()) {
-          this.resign();
-          return undefined;
-        }
+      if (!this.elected()) {
+        this.withdraw();
+        return undefined;
+      }
 
-        if (!this.elected()) {
-          this.withdraw();
-          return undefined;
-        }
+      const attempt = new AbortController();
 
-        const attempt = new AbortController();
+      this.attempting = attempt;
 
-        this.attempting = attempt;
+      let failure;
 
-        let failure;
+      try {
+        const reused = this.stateful ? undefined : this.methods;
+        const methods =
+          reused === undefined
+            ? await this.options.setup({ node: this.node })
+            : reused;
 
-        try {
-          const reused = this.stateful ? undefined : this.methods;
-          const methods =
-            reused === undefined
-              ? await this.options.setup({ node: this.node })
-              : reused;
+        if (this.closed || attempt.signal.aborted) {
+          if (reused === undefined) {
+            this.dispose(methods);
+          }
+        } else {
+          const snapshot = this.options.snapshot;
 
-          if (this.closed || attempt.signal.aborted) {
-            if (reused === undefined) {
-              this.dispose(methods);
-            }
+          if (snapshot !== undefined) {
+            Object.assign(methods, {
+              [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
+                snapshot(typeof since === "number" ? since : null),
+            });
+          }
+
+          this.methods = methods;
+
+          if (this.available() && this.elected()) {
+            this.node.register(this.name, methods, this.meta("owner"));
+          } else if (!this.available()) {
+            this.resign();
           } else {
-            const snapshot = this.options.snapshot;
-
-            if (snapshot !== undefined) {
-              Object.assign(methods, {
-                [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
-                  snapshot(typeof since === "number" ? since : null),
-              });
-            }
-
-            this.methods = methods;
-
-            if (this.available() && this.elected()) {
-              this.node.register(this.name, methods, this.meta("owner"));
-            } else if (!this.available()) {
-              this.resign();
-            } else {
-              this.withdraw();
-            }
-          }
-        } catch (err) {
-          if (!this.closed) {
-            if (attempt.signal.aborted) {
-              reportError(this.node.events, toSwarmError(err, "SETUP_FAILED"));
-            } else if (this.available() && this.elected()) {
-              failure = this.fail(err);
-            }
-          }
-        } finally {
-          if (this.attempting === attempt) {
-            this.attempting = undefined;
+            this.withdraw();
           }
         }
-
-        if (failure !== undefined || !attempt.signal.aborted) {
-          return failure;
+      } catch (err) {
+        if (!this.closed) {
+          if (attempt.signal.aborted) {
+            reportError(this.node.events, toSwarmError(err, "SETUP_FAILED"));
+          } else if (this.available() && this.elected()) {
+            failure = this.fail(err);
+          }
+        }
+      } finally {
+        if (this.attempting === attempt) {
+          this.attempting = undefined;
         }
       }
-    } finally {
-      this.preparing = false;
+
+      if (failure !== undefined || !attempt.signal.aborted) {
+        return failure;
+      }
     }
   }
 
@@ -392,32 +390,38 @@ class ServiceImpl<M extends Methods> implements Service {
     } as const;
   }
 
-  private evaluate(): Promise<SwarmError | undefined> | undefined {
-    if (this.closed) {
+  private async evaluate(): Promise<SwarmError | undefined> {
+    if (this.closed || this.evaluating) {
       return undefined;
     }
 
-    if (!this.available()) {
-      this.resign();
-      return undefined;
-    }
+    this.evaluating = true;
 
-    if (this.instance() === undefined) {
-      this.announce();
-    }
+    try {
+      if (!this.available()) {
+        this.resign();
+        return undefined;
+      }
 
-    if (!this.elected()) {
-      this.withdraw();
-      return undefined;
-    }
+      if (this.instance() === undefined) {
+        this.announce();
+      }
 
-    return this.serve().then((failure) => {
+      if (!this.elected()) {
+        this.withdraw();
+        return undefined;
+      }
+
+      const failure = await this.serve();
+
       if (failure !== undefined && !this.waiting) {
         reportError(this.node.events, failure);
       }
 
       return failure;
-    });
+    } finally {
+      this.evaluating = false;
+    }
   }
 
   private announce() {

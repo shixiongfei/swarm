@@ -31,6 +31,7 @@ export type Feed<T> = {
   pulling?: Promise<void>;
   resolveReady(): void;
   start(): void;
+  stop(): void;
   apply(input: unknown): void;
   pull(): Promise<void>;
   dispose(): void;
@@ -41,15 +42,20 @@ export function createFeed<T>(
   name: string,
   topic: string,
 ): Feed<T> {
-  let resolveReady!: () => void;
+  let settleReady!: () => void;
 
-  const ready = new Promise<void>((resolve) => {
-    resolveReady = resolve;
-  });
+  const armReady = () =>
+    new Promise<void>((resolve) => {
+      settleReady = resolve;
+    });
+
+  let ready = armReady();
 
   const unsubscribes: Array<() => void> = [];
   const store = createStore<T>();
   let repull = false;
+  let started = false;
+  let attempt = new AbortController();
 
   const feed: Feed<T> = {
     value: undefined,
@@ -57,9 +63,15 @@ export function createFeed<T>(
     ready,
     views: new Set(),
 
-    resolveReady,
+    resolveReady: () => settleReady(),
 
     start() {
+      if (started) {
+        return;
+      }
+
+      started = true;
+
       unsubscribes.push(
         node.subscribe(topic, feed.apply),
         node.watch(name, (event) => {
@@ -71,7 +83,32 @@ export function createFeed<T>(
       );
     },
 
+    stop() {
+      started = false;
+
+      attempt.abort();
+      attempt = new AbortController();
+      feed.pulling = undefined;
+      repull = false;
+
+      for (const unsubscribe of unsubscribes) {
+        unsubscribe();
+      }
+
+      unsubscribes.length = 0;
+
+      store.reset();
+
+      feed.hasValue = false;
+      ready = armReady();
+      feed.ready = ready;
+    },
+
     apply(input) {
+      if (!started) {
+        return;
+      }
+
       const before = store.raw;
       const result = store.apply(input);
 
@@ -118,26 +155,39 @@ export function createFeed<T>(
       }
 
       const since = store.raw === undefined ? null : store.version;
+      const cycle = attempt;
 
-      const task = node.call(name, snapshotMethod, [since]).then(
-        (snapshot) => feed.apply(snapshot),
-        (failure: unknown) => {
-          const error =
-            failure instanceof Error ? failure : new Error(String(failure));
-
-          if (!isRetriable(error)) {
-            reportError(node.events, error);
-          }
-
-          for (const view of feed.views) {
-            try {
-              view.onError?.(error);
-            } catch (thrown) {
-              reportError(node.events, thrown);
+      const task = node
+        .call(name, snapshotMethod, [since], { signal: cycle.signal })
+        .then(
+          (snapshot) => {
+            if (cycle !== attempt) {
+              return;
             }
-          }
-        },
-      );
+
+            feed.apply(snapshot);
+          },
+          (failure: unknown) => {
+            if (!started || cycle !== attempt) {
+              return;
+            }
+
+            const error =
+              failure instanceof Error ? failure : new Error(String(failure));
+
+            if (!isRetriable(error)) {
+              reportError(node.events, error);
+            }
+
+            for (const view of feed.views) {
+              try {
+                view.onError?.(error);
+              } catch (thrown) {
+                reportError(node.events, thrown);
+              }
+            }
+          },
+        );
 
       feed.pulling = task;
 
@@ -157,13 +207,10 @@ export function createFeed<T>(
 
     dispose() {
       repull = false;
-      store.reset();
 
-      for (const unsubscribe of unsubscribes) {
-        unsubscribe();
-      }
+      feed.stop();
 
-      unsubscribes.length = 0;
+      feed.value = undefined;
       feed.views.clear();
     },
   };

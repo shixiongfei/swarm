@@ -183,7 +183,7 @@ export function createOwnerService<T, M extends Methods>(
 
   const setup = async ({ node }: { node: Node }) => {
     let current!: T;
-    let version = 0;
+    let published = 0;
     let dirty = false;
     let scheduled = false;
     let sent = false;
@@ -192,10 +192,10 @@ export function createOwnerService<T, M extends Methods>(
 
     if (store.raw !== undefined && !resetState) {
       current = store.raw;
-      version = store.version;
+      published = store.version;
     } else {
       current = await initial();
-      version =
+      published =
         store.raw === undefined ? stamp(0) : stamp(store.version);
     }
 
@@ -218,8 +218,11 @@ export function createOwnerService<T, M extends Methods>(
         sent = true;
         baseline = current;
         prepared = undefined;
-        version = stamp(version);
-        node.publish(topic, { version, value: current } satisfies Snapshot<T>);
+        published = stamp(published);
+        node.publish(topic, {
+          version: published,
+          value: current,
+        } satisfies Snapshot<T>);
         return;
       }
 
@@ -236,11 +239,15 @@ export function createOwnerService<T, M extends Methods>(
         return;
       }
 
-      const since = version;
+      const since = published;
 
-      version = stamp(version);
+      published = stamp(published);
       baseline = current;
-      node.publish(topic, { version, since, ops } satisfies Delta);
+      node.publish(topic, {
+        version: published,
+        since,
+        ops,
+      } satisfies Delta);
     };
 
     const emit = (snapshot = false) => {
@@ -301,7 +308,7 @@ export function createOwnerService<T, M extends Methods>(
     frame = (since) =>
       snapshotReply(
         store,
-        version,
+        published,
         baseline === undefined ? current : baseline,
         since,
       );

@@ -226,7 +226,7 @@ export function createFollow<T, M extends Methods>(
       unsubscribes.add(unsubscribe);
       view.handlers.add(deliver);
 
-      if (feed.hasValue) {
+      if (feed.hasValue || feed.value !== undefined) {
         deliver(feed.value as T);
       } else if (!feed.pulling) {
         void feed.pull();
@@ -243,8 +243,9 @@ function obtain<T>(node: Node, name: string, feeds: WeakMap<Node, Feed<T>>) {
   if (feed === undefined) {
     feed = createFeed<T>(node, name, sharedTopic(name));
     feeds.set(node, feed);
-    feed.start();
   }
+
+  feed.start();
 
   return feed;
 }
@@ -277,8 +278,7 @@ function open<T>(
       current.views.delete(view);
 
       if (current.views.size === 0) {
-        current.dispose();
-        feeds.delete(node);
+        current.stop();
       }
     },
   };
