@@ -111,13 +111,15 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   get status(): ServiceStatus {
-    const instance = this.instance();
-
-    if (instance === undefined) {
+    if (this.closed) {
       return "stopped";
     }
 
-    return instance.meta.phase === "owner" ? "ready" : "waiting";
+    const instance = this.instance();
+
+    return instance !== undefined && instance.meta.phase === "owner"
+      ? "ready"
+      : "waiting";
   }
 
   get state() {
@@ -182,7 +184,6 @@ class ServiceImpl<M extends Methods> implements Service {
       }
     }
 
-    this.announce();
     this.stopStart = this.options.start?.(node, () => {
       if (!this.attaching) {
         void this.evaluate();
@@ -290,8 +291,10 @@ class ServiceImpl<M extends Methods> implements Service {
 
         this.methods = methods;
 
-        if (this.present()) {
+        if (this.available() && this.elected()) {
           this.node.register(this.name, methods, this.meta("owner"));
+        } else if (!this.available()) {
+          this.resign();
         } else {
           this.withdraw();
         }
@@ -337,11 +340,36 @@ class ServiceImpl<M extends Methods> implements Service {
     }
   }
 
-  private present() {
-    return (
-      this.requires.usable() &&
-      (this.options.gate === undefined || this.options.gate())
-    );
+  private resign() {
+    const stale =
+      this.served() ||
+      (this.stateful && (this.preparing || this.methods !== undefined));
+
+    if (stale) {
+      this.generation += 1;
+
+      const methods = this.stateful ? this.methods : undefined;
+
+      if (this.stateful) {
+        this.methods = undefined;
+      }
+
+      if (methods !== undefined) {
+        this.dispose(methods);
+      }
+    }
+
+    if (!this.node.isClosed) {
+      this.node.unregister(this.name);
+    }
+  }
+
+  private available() {
+    return this.requires.usable();
+  }
+
+  private elected() {
+    return this.options.gate === undefined || this.options.gate();
   }
 
   private meta(phase: "candidate" | "owner") {
@@ -357,7 +385,16 @@ class ServiceImpl<M extends Methods> implements Service {
       return undefined;
     }
 
-    if (!this.present()) {
+    if (!this.available()) {
+      this.resign();
+      return undefined;
+    }
+
+    if (this.instance() === undefined) {
+      this.announce();
+    }
+
+    if (!this.elected()) {
       this.withdraw();
       return undefined;
     }

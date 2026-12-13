@@ -10,22 +10,23 @@
  */
 
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
-import { createService } from "./service.ts";
-import { freePort, instanceMeta, serve, waitFor } from "./testutil.ts";
-import type { SwarmError } from "./errors.ts";
-
-function registered(node: Node, service: string) {
-  return node
-    .registrations()
-    .some(
-      (instance) =>
-        instance.service === service &&
-        instance.nodeId === node.nodeId &&
-        instance.meta.phase === "owner",
-    );
-}
+import { createService, defineService } from "./service.ts";
+import { createFeed, sharedTopic } from "./feed.ts";
+import { isSnapshot, snapshotMethod } from "./store.ts";
+import type { CallResult } from "./router.ts";
+import {
+  freePort,
+  instanceMeta,
+  unregister,
+  serve,
+  waitFor,
+} from "./testutil.ts";
+import { SwarmError } from "./errors.ts";
+import type { CallContext } from "./local.ts";
+import type { PassiveMode } from "./envelope.ts";
 
 describe("Service", () => {
   test("registers when it has no dependency", async (t) => {
@@ -42,7 +43,7 @@ describe("Service", () => {
 
     assert.equal(db.status, "ready");
     assert.equal(db.node, node);
-    assert.equal(registered(node, "db"), true);
+    assert.equal(owns(node, "db"), true);
   });
 
   test("primes before announcing the candidate", async (t) => {
@@ -87,11 +88,11 @@ describe("Service", () => {
     await Promise.resolve();
 
     assert.equal((await api).status, "waiting");
-    assert.equal(registered(node, "api"), false);
+    assert.equal(owns(node, "api"), false);
 
     await createService(node, { name: "db", setup: () => ({ get: () => 1 }) });
 
-    await waitFor(() => registered(node, "api"));
+    await waitFor(() => owns(node, "api"));
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -107,12 +108,12 @@ describe("Service", () => {
 
     await Promise.resolve();
 
-    assert.equal(registered(node, "slow"), false);
+    assert.equal(owns(node, "slow"), false);
 
     release();
     await slow;
 
-    assert.equal(registered(node, "slow"), true);
+    assert.equal(owns(node, "slow"), true);
   });
 
   test("waits for a stateful dependency's owner and keeps it through a demotion", async (t) => {
@@ -133,11 +134,11 @@ describe("Service", () => {
     });
 
     assert.equal(api.status, "waiting");
-    assert.equal(registered(node, "api"), false);
+    assert.equal(owns(node, "api"), false);
 
     node.register("db", {}, { ...instanceMeta, stateful: true });
     await waitFor(() => api.status === "ready");
-    assert.equal(registered(node, "api"), true);
+    assert.equal(owns(node, "api"), true);
 
     node.register("db", {}, {
       ...instanceMeta,
@@ -146,7 +147,7 @@ describe("Service", () => {
     });
     await Promise.resolve();
     assert.equal(api.status, "ready");
-    assert.equal(registered(node, "api"), true);
+    assert.equal(owns(node, "api"), true);
 
     api.stop();
 
@@ -184,15 +185,15 @@ describe("Service", () => {
     t.after(() => node.close());
 
     await db;
-    await waitFor(() => registered(node, "api"));
+    await waitFor(() => owns(node, "api"));
 
     (await db).stop();
-    await waitFor(() => !registered(node, "api"));
+    await waitFor(() => !owns(node, "api"));
 
     assert.equal(closed, false);
 
     await createService(node, dbOptions);
-    await waitFor(() => registered(node, "api"));
+    await waitFor(() => owns(node, "api"));
 
     assert.equal(calls, 1);
     assert.equal(await node.call("api", "ping"), "pong");
@@ -221,12 +222,12 @@ describe("Service", () => {
       setup: () => ({ ping: () => "pong" }),
     });
 
-    await waitFor(() => registered(peer, "api"));
+    await waitFor(() => owns(peer, "api"));
 
     api.stop();
 
     assert.equal(api.status, "stopped");
-    assert.equal(registered(peer, "api"), false);
+    assert.equal(owns(peer, "api"), false);
 
     const resumed = await createService(peer, {
       name: "api",
@@ -234,11 +235,11 @@ describe("Service", () => {
       setup: () => ({ ping: () => "pong" }),
     });
 
-    await waitFor(() => registered(peer, "api"));
+    await waitFor(() => owns(peer, "api"));
 
     db.stop();
 
-    await waitFor(() => !registered(peer, "api"));
+    await waitFor(() => !owns(peer, "api"));
     assert.equal(resumed.status, "waiting");
   });
 
@@ -264,8 +265,8 @@ describe("Service", () => {
     dropped.then((service) => service.stop());
     await waitFor(() => disposed.includes("dropped"));
 
-    assert.equal(registered(node, "dropped"), false);
-    assert.equal(registered(node, "kept"), true);
+    assert.equal(owns(node, "dropped"), false);
+    assert.equal(owns(node, "kept"), true);
     assert.deepEqual(disposed, ["dropped"]);
 
     node.close();
@@ -372,7 +373,7 @@ describe("Service", () => {
       },
     );
 
-    assert.equal(registered(node, "broken"), false);
+    assert.equal(owns(node, "broken"), false);
   });
 
   test("the node closing stops the service", async (t) => {
@@ -387,5 +388,2515 @@ describe("Service", () => {
     node.close();
 
     assert.equal(db.status, "stopped");
+  });
+});
+function owns(node: Node, service: string) {
+  return node
+    .registrations()
+    .some(
+      (instance) =>
+        instance.service === service &&
+        instance.nodeId === node.nodeId &&
+        instance.meta.phase === "owner",
+    );
+}
+
+function counterService(resetState?: boolean) {
+  return defineService({
+    name: "counter",
+    resetState,
+    state: () => 0,
+    actions: ({ state }) => ({
+      add: (_ctx: CallContext, delta: number) => state.update((n) => n + delta),
+      value: (_ctx: CallContext) => state.get(),
+    }),
+  });
+}
+
+function workerService() {
+  return defineService({
+    name: "worker",
+    actions: ({ node }) => ({
+      id: (_ctx: CallContext) => node.nodeId,
+      echo: (_ctx: CallContext, value: number) => value,
+    }),
+  });
+}
+
+async function pair(cluster: string, passive?: PassiveMode) {
+  const a = new Node({ cluster });
+  const b = new Node(
+    passive === undefined ? { cluster } : { cluster, passive },
+  );
+  const addr = `tcp://127.0.0.1:${await freePort()}`;
+
+  await a.listen(addr);
+  await b.connect(addr);
+
+  return { a, b };
+}
+
+describe("defineService", () => {
+  const connect = async (cluster: string) => {
+    const first = new Node({ cluster });
+    const addr = `tcp://127.0.0.1:${await freePort()}`;
+
+    await first.listen(addr);
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+
+    const second = new Node({ cluster });
+
+    await second.connect(addr);
+
+    return { first, second };
+  };
+
+  test("passes the serve input to the state factory", async (t) => {
+    const node = new Node({ cluster: "serve-input" });
+    t.after(() => node.close());
+
+    const seeded = defineService({
+      name: "seeded",
+      state: (seed: number) => ({ count: seed }),
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get().count,
+      }),
+    });
+
+    await seeded.serve(node, 42);
+
+    const view = seeded.follow(node);
+
+    await view.ready();
+
+    assert.equal(view.local.state!.count, 42);
+    assert.equal(await node.call("seeded", "value"), 42);
+  });
+
+  test("serves state and follows it across nodes", async (t) => {
+    const { a, b } = await pair("shared");
+    const counter = counterService();
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const errors: Error[] = [];
+    const hooks: Error[] = [];
+
+    b.events.on("error", (error) => errors.push(error));
+
+    const view = counter.follow(b, {
+      onError: (error) => hooks.push(error),
+    });
+
+    view.subscribe(() => {});
+    view.subscribe(() => {});
+
+    await waitFor(() => hooks.length === 1);
+
+    assert.equal(errors.length, 0);
+    assert.equal(hooks.length, 1);
+    assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
+    assert.equal(view.local.state, undefined);
+
+    await counter.serve(a);
+    await view.ready();
+
+    assert.equal(view.local.state, 0);
+
+    const value: number = await view.remote().value();
+
+    assert.equal(value, 0);
+
+    view.local.onChange((next) => seen.push(next));
+
+    await view.remote().add(3);
+    await waitFor(() => view.local.state === 3);
+
+    assert.equal(view.local.state, 3);
+    assert.deepEqual(seen, [3]);
+
+    view.unfollow();
+
+    for (const open of [
+      () => view.remote(),
+      () => view.remote.to(b.nodeId),
+      () => view.remote.all(),
+    ]) {
+      assert.throws(open, {
+        code: "CANCELLED",
+        message: "service counter view is closed",
+      });
+    }
+
+    assert.equal(view.local.state, 3);
+
+    serve(a, "broken", {
+      $snapshot: () => {
+        throw new SwarmError("failed", "FAILED", "boom", false);
+      },
+    });
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "broken"),
+    );
+
+    const broken = defineService({ name: "broken", state: () => 0 });
+    const failed = broken.follow(b, {
+      onError: (error) => hooks.push(error),
+    });
+
+    await waitFor(() => hooks.length === 2);
+
+    assert.equal(errors.length, 1);
+    assert.equal(hooks.length, 2);
+    assert.equal((hooks[1] as SwarmError).code, "FAILED");
+    assert.equal(failed.local.state, undefined);
+  });
+
+  test("a follower cannot mutate the state it receives", async (t) => {
+    const { a, b } = await pair("shared-readonly");
+    const items = defineService({
+      name: "items",
+      state: () => ({ count: 0, list: [1, 2] }),
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext) =>
+          state.update((current) => ({ ...current, count: current.count + 1 })),
+        extensible: (_ctx: CallContext) => Object.isExtensible(state.get()),
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await items.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "items"),
+    );
+
+    const local = items.follow(a);
+    const remote = items.follow(b);
+
+    await local.ready();
+    await remote.ready();
+
+    for (const view of [local, remote]) {
+      const state = view.local.state;
+
+      assert.ok(state);
+      assert.throws(() => {
+        state.count = 9;
+      }, /not writable/);
+      assert.throws(() => {
+        state.list.push(3);
+      }, /not writable/);
+      assert.throws(() => {
+        Object.preventExtensions(state);
+      }, /not writable/);
+      assert.deepEqual(state, { count: 0, list: [1, 2] });
+    }
+
+    assert.equal(await local.remote().extensible(), true);
+
+    await remote.remote().add();
+    await waitFor(() => local.local.state?.count === 1);
+
+    assert.deepEqual(local.local.state, { count: 1, list: [1, 2] });
+  });
+
+  test("a follower cannot mutate dates or byte arrays it receives", async (t) => {
+    const { a, b } = await pair("shared-binary");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const clock = defineService({
+      name: "clock",
+      state: () => ({
+        at: new Date(1000),
+        bytes: new Uint8Array([1, 2, 3]),
+        buffer: Buffer.from([1, 2, 3]),
+      }),
+      actions: ({ state }) => ({
+        stamp: (_ctx: CallContext) => state.get().at.getTime(),
+        first: (_ctx: CallContext) => state.get().bytes[0],
+        buffered: (_ctx: CallContext) => state.get().buffer[0],
+      }),
+    });
+
+    await clock.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "clock"),
+    );
+
+    const host = clock.follow(a);
+    const remote = clock.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        at: Date;
+        bytes: Uint8Array;
+        buffer: Uint8Array;
+      };
+
+      state.at.setTime(999);
+      state.bytes[0] = 9;
+      state.buffer[0] = 9;
+    }
+
+    assert.equal(await host.remote().stamp(), 1000);
+    assert.equal(await host.remote().first(), 1);
+    assert.equal(await host.remote().buffered(), 1);
+    assert.equal(await remote.remote().stamp(), 1000);
+    assert.equal(await remote.remote().first(), 1);
+    assert.equal(await remote.remote().buffered(), 1);
+  });
+
+  test("a new snapshot replaces the cached date and byte copies", async (t) => {
+    const { a, b } = await pair("shared-binary-rebind");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const clock = defineService({
+      name: "rebind",
+      state: () => ({
+        count: 0,
+        at: new Date(1000),
+        bytes: new Uint8Array([1, 2, 3]),
+      }),
+      actions: ({ state }) => ({
+        bump: (_ctx: CallContext) =>
+          state.update((current) => ({ ...current, count: current.count + 1 })),
+      }),
+    });
+
+    await clock.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "rebind"),
+    );
+
+    const host = clock.follow(a);
+    const remote = clock.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        count: number;
+        at: Date;
+        bytes: Uint8Array;
+      };
+
+      state.at.setTime(999);
+      state.bytes[0] = 9;
+
+      const seen: Array<{ at: number; first: number }> = [];
+
+      view.local.onChange((next) => {
+        seen.push({ at: next.at.getTime(), first: next.bytes[0] });
+      });
+
+      await view.remote().bump();
+      await waitFor(() => seen.length > 0);
+
+      for (const entry of seen) {
+        assert.equal(entry.at, 1000);
+        assert.equal(entry.first, 1);
+      }
+    }
+  });
+
+  test("sends only the paths that changed", async (t) => {
+    const { a, b } = await pair("shared-delta");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "player",
+      state: () => ({
+        hp: 100,
+        team: { id: "red", score: 0 },
+        inventory: ["sword", "shield", "potion"],
+      }),
+      actions: ({ state }) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({ ...current, hp: current.hp - amount })),
+      }),
+    });
+
+    await player.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "player"),
+    );
+
+    b.subscribe(sharedTopic("player"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = player.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    await view.remote().damage(10);
+    await waitFor(() => frames.length > 0);
+
+    assert.equal(frames.length, 1);
+    assert.deepEqual(frames[0]!.ops, [["set", ["hp"], 90]]);
+    assert.equal(view.local.state!.hp, 90);
+  });
+
+  test("applies array growth, shrinking, and element replacement", async (t) => {
+    const { a, b } = await pair("shared-delta-array");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const bag = defineService({
+      name: "bag",
+      state: () => ({ items: ["sword", "shield"] }),
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, item: string) =>
+          state.update((current) => ({
+            ...current,
+            items: [...current.items, item],
+          })),
+        drop: (_ctx: CallContext) =>
+          state.update((current) => ({
+            ...current,
+            items: current.items.slice(0, -1),
+          })),
+        swap: (_ctx: CallContext, index: number, item: string) =>
+          state.update((current) => ({
+            ...current,
+            items: current.items.map((value, at) =>
+              at === index ? item : value,
+            ),
+          })),
+      }),
+    });
+
+    await bag.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "bag"),
+    );
+
+    b.subscribe(sharedTopic("bag"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = bag.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    await view.remote().add("potion");
+    await waitFor(() => frames.length === 1);
+    assert.deepEqual(frames[0]!.ops, [["push", ["items"], ["potion"]]]);
+    assert.deepEqual(view.local.state!.items, ["sword", "shield", "potion"]);
+
+    await view.remote().swap(0, "axe");
+    await waitFor(() => frames.length === 2);
+    assert.deepEqual(frames[1]!.ops, [["set", ["items", 0], "axe"]]);
+    assert.deepEqual(view.local.state!.items, ["axe", "shield", "potion"]);
+
+    await view.remote().drop();
+    await waitFor(() => frames.length === 3);
+    assert.deepEqual(frames[2]!.ops, [["cut", ["items"], 2]]);
+    assert.deepEqual(view.local.state!.items, ["axe", "shield"]);
+  });
+
+  test("reapplies a full snapshot when a delta is missed", async (t) => {
+    const { a, b } = await pair("shared-delta-gap");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "gap",
+      state: () => ({ hp: 100 }),
+      actions: ({ state }) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({ ...current, hp: current.hp - amount })),
+      }),
+    });
+
+    await player.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "gap"),
+    );
+
+    const view = player.follow(b);
+
+    await view.ready();
+
+    await view.remote().damage(10);
+    await waitFor(() => view.local.state!.hp === 90);
+
+    a.publish(sharedTopic("gap"), {
+      version: Date.now() + 60_000,
+      since: -1,
+      ops: [["set", ["hp"], 1]],
+    });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+
+    assert.equal(view.local.state!.hp, 90);
+  });
+
+  test("keeps the previous frame intact while applying a delta", async (t) => {
+    const node = new Node({ cluster: "shared-delta-frame" });
+
+    t.after(() => node.close());
+
+    const player = defineService({
+      name: "frame",
+      state: () => ({ hp: 100, team: { id: "red" } }),
+      actions: ({ state }) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({ ...current, hp: current.hp - amount })),
+      }),
+    });
+
+    await player.serve(node);
+
+    const view = player.follow(node);
+
+    await view.ready();
+
+    const first = view.local.state!;
+
+    assert.equal(first.hp, 100);
+
+    await view.remote().damage(10);
+    await waitFor(() => view.local.state!.hp === 90);
+
+    assert.equal(first.hp, 100);
+    assert.notEqual(first, view.local.state);
+  });
+
+  test("reads a frozen state through a follower view", async (t) => {
+    const { a, b } = await pair("shared-frozen");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const frozen = defineService({
+      name: "frozen",
+      state: () =>
+        Object.freeze({
+          count: 0,
+          nested: Object.freeze({ a: 1 }),
+          list: Object.freeze([1, 2, 3]),
+        }) as { count: number; nested: { a: number }; list: number[] },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext) =>
+          state.update((current) => ({ ...current, count: current.count + 1 })),
+        read: (_ctx: CallContext) => state.get().nested.a,
+      }),
+    });
+
+    await frozen.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "frozen"),
+    );
+
+    const host = frozen.follow(a);
+    const remote = frozen.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        count: number;
+        nested: { a: number };
+        list: number[];
+      };
+
+      assert.equal(state.nested.a, 1);
+      assert.deepEqual([...state.list], [1, 2, 3]);
+      assert.throws(() => {
+        state.nested.a = 9;
+      }, /not writable/);
+      assert.throws(() => {
+        state.list.push(4);
+      }, /not writable/);
+    }
+
+    await remote.remote().add();
+    await waitFor(
+      () => host.local.state?.count === 1 && remote.local.state?.count === 1,
+    );
+
+    assert.equal(await host.remote().read(), 1);
+    assert.deepEqual(host.local.state, {
+      count: 1,
+      nested: { a: 1 },
+      list: [1, 2, 3],
+    });
+  });
+
+  test("a frozen state keeps the shape a decoder produces", async (t) => {
+    const { a, b } = await pair("shared-frozen-shape");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const hidden: Record<string, unknown> = { shown: 1 };
+
+    Object.defineProperty(hidden, "secret", { value: 2, enumerable: false });
+
+    const shaped = defineService({
+      name: "shaped",
+      state: () =>
+        Object.freeze({
+          at: Object.freeze({
+            get value() {
+              return 7;
+            },
+          }),
+          hidden: Object.freeze(hidden),
+        }) as { at: { value: number }; hidden: Record<string, unknown> },
+      actions: ({ state }) => ({
+        read: (_ctx: CallContext) => state.get().at.value,
+      }),
+    });
+
+    await shaped.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "shaped"),
+    );
+
+    const host = shaped.follow(a);
+    const remote = shaped.follow(b);
+
+    await host.ready();
+    await remote.ready();
+
+    for (const view of [host, remote]) {
+      const state = view.local.state as {
+        at: { value: number };
+        hidden: Record<string, unknown>;
+      };
+
+      assert.deepEqual(Object.getOwnPropertyNames(state.hidden), ["shown"]);
+      assert.equal(state.at.value, 7);
+    }
+
+    assert.equal(await host.remote().read(), 7);
+  });
+
+  test("an owner writes state through the service", async (t) => {
+    const node = new Node({ cluster: "shared-owner" });
+
+    t.after(() => node.close());
+
+    const player = defineService({
+      name: "player",
+      state: () => ({ hp: 100 }),
+      actions: ({ state }) => {
+        const initial = state.get().hp;
+
+        return {
+          initial: (_ctx: CallContext) => initial,
+        };
+      },
+    });
+
+    const service = await player.serve(node);
+
+    const view = player.follow(node);
+
+    await view.ready();
+
+    assert.equal(await view.remote().initial(), 100);
+
+    service.state.update((current) => ({ hp: current.hp - 1 }));
+
+    assert.equal(service.state.get().hp, 99);
+    await waitFor(() => view.local.state?.hp === 99);
+
+    const stale = service.state;
+
+    node.close();
+
+    assert.throws(() => service.state, /not the state owner/);
+    assert.throws(() => stale.get(), /not the state owner/);
+    assert.throws(() => stale.set({ hp: 1 }), /not the state owner/);
+  });
+
+  test("rejects an attach it cannot complete", async (t) => {
+    const node = new Node({ cluster: "shared-attach" });
+    const closed = new Node({ cluster: "shared-attach-closed" });
+    const draining = new Node({ cluster: "shared-attach-draining" });
+    const leaf = new Node({ cluster: "shared-attach-leaf", passive: "leaf" });
+
+    t.after(() => {
+      node.close();
+      closed.close();
+      draining.close();
+      leaf.close();
+    });
+
+    closed.close();
+
+    const pending = draining.close({ drain: 50 });
+
+    const player = defineService({
+      name: "player",
+      state: () => ({ hp: 100 }),
+    });
+
+    await assert.rejects(player.serve(draining), {
+      code: "CLOSED",
+      message: "node is draining",
+    });
+
+    await pending;
+
+    await assert.rejects(player.serve(closed), {
+      code: "CLOSED",
+      message: "node is closed",
+    });
+
+    const service = await player.serve(node);
+
+    await assert.rejects(player.serve(node), {
+      code: "SERVICE_DUPLICATE",
+    });
+
+    assert.equal(service.status, "ready");
+    assert.equal(service.state.get().hp, 100);
+
+    await assert.rejects(player.serve(leaf), {
+      code: "STATEFUL_ON_LEAF",
+      message: "stateful service player cannot attach to a leaf node",
+    });
+
+    const stateless = await defineService({
+      name: "leaf-worker",
+      actions: () => ({ id: () => "leaf" }),
+    }).serve(leaf);
+
+    assert.equal(stateless.status, "ready");
+  });
+
+  test("rejects a stateful follow on a leaf node", async (t) => {
+    const leaf = new Node({ cluster: "shared-follow-leaf", passive: "leaf" });
+    const node = new Node({ cluster: "shared-follow-leaf-normal" });
+
+    t.after(() => {
+      leaf.close();
+      node.close();
+    });
+
+    const stateful = defineService({
+      name: "counter",
+      state: () => 0,
+    });
+    const stateless = defineService({
+      name: "worker",
+      actions: () => ({ id: () => "leaf" }),
+    });
+
+    assert.throws(() => stateful.follow(leaf), {
+      code: "STATEFUL_ON_LEAF",
+      message: "stateful service counter cannot be followed on a leaf node",
+    });
+
+    assert.doesNotThrow(() => stateful.follow(node));
+    assert.doesNotThrow(() => stateless.follow(leaf));
+
+    await stateless.serve(leaf);
+    const view = stateless.follow(leaf);
+
+    await view.ready({ timeout: 500 });
+
+    assert.equal(await view.remote({ timeout: 500 }).id(), "leaf");
+  });
+
+  test("rejects a state that cannot be encoded", async (t) => {
+    const node = new Node({ cluster: "shared-encode" });
+
+    t.after(() => node.close());
+
+    const bad = defineService({
+      name: "bad",
+      state: () => ({ map: new Map([["a", 1]]) }),
+    });
+
+    await assert.rejects(
+      bad.serve(node),
+      (error: SwarmError) =>
+        error.code === "ENVELOPE_INVALID" &&
+        error.message === "maps and sets cannot be encoded",
+    );
+
+    assert.equal(
+      node.registrations().some((instance) => instance.service === "bad"),
+      false,
+    );
+
+    const good = defineService({
+      name: "good",
+      state: () => ({ count: 0 }) as { count: number; extra?: unknown },
+      actions: ({ state }) => ({
+        broken: () =>
+          state.update((current) => ({ ...current, extra: new Map() })),
+        nested: () =>
+          state.update((current) => ({
+            ...current,
+            extra: { inner: new Map() },
+          })),
+        add: () => state.update((current) => ({ count: current.count + 1 })),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    await good.serve(node);
+
+    const view = good.follow(node);
+
+    await view.ready();
+
+    await assert.rejects(
+      view.remote().broken(),
+      (error: SwarmError) => error.code === "ENVELOPE_INVALID",
+    );
+
+    await assert.rejects(
+      view.remote().nested(),
+      (error: SwarmError) => error.code === "ENVELOPE_INVALID",
+    );
+
+    assert.deepEqual(await view.remote().value(), { count: 0 });
+
+    await view.remote().add();
+
+    assert.equal(view.local.state?.count, 1);
+  });
+
+  test("skips a write that does not replace the state", async (t) => {
+    const { a, b } = await pair("shared-no-diff");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "no-diff",
+      state: () => ({ count: 0, list: [1, 2] }),
+      actions: ({ state }) => ({
+        noop: (_ctx: CallContext) => state.update((current) => current),
+        replace: (_ctx: CallContext) => state.set(state.get()),
+        copy: (_ctx: CallContext) => state.set({ ...state.get() }),
+      }),
+    });
+
+    await player.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "no-diff"),
+    );
+
+    b.subscribe(sharedTopic("no-diff"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const owner = player.follow(a);
+    const follower = player.follow(b);
+
+    await owner.ready();
+    await follower.ready();
+    frames.length = 0;
+
+    let ownerChanges = 0;
+    let followerChanges = 0;
+
+    owner.local.onChange(() => (ownerChanges += 1));
+    follower.local.onChange(() => (followerChanges += 1));
+
+    await owner.remote().noop();
+    await owner.remote().replace();
+    await follower.remote().copy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(ownerChanges, 0);
+    assert.equal(followerChanges, 0);
+    assert.equal(frames.length, 0);
+    assert.deepEqual(owner.local.state, { count: 0, list: [1, 2] });
+    assert.deepEqual(follower.local.state, { count: 0, list: [1, 2] });
+  });
+
+  test("does not follow a value the owner mutated in place", async (t) => {
+    const { a, b } = await pair("shared-in-place");
+    const frames: Array<Record<string, unknown>> = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const player = defineService({
+      name: "in-place",
+      state: () => ({ list: [1, 2], count: 0 }),
+      actions: ({ state }) => ({
+        grow: (_ctx: CallContext) => {
+          const current = state.get();
+          current.list.push(3);
+          state.set({ ...current });
+        },
+        mixed: (_ctx: CallContext) => {
+          const current = state.get();
+          current.list.push(4);
+          state.set({ ...current, count: 1 });
+        },
+      }),
+    });
+
+    const service = await player.serve(a);
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "in-place"),
+    );
+
+    b.subscribe(sharedTopic("in-place"), (input) => {
+      frames.push(input as Record<string, unknown>);
+    });
+
+    const view = player.follow(b);
+
+    await view.ready();
+    frames.length = 0;
+
+    await view.remote().grow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(frames.length, 0);
+    assert.deepEqual(view.local.state, { list: [1, 2], count: 0 });
+    assert.deepEqual(service.state.get(), { list: [1, 2, 3], count: 0 });
+
+    await view.remote().mixed();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(frames.length, 1);
+    assert.deepEqual(frames[0]!.ops, [["set", ["count"], 1]]);
+    assert.deepEqual(view.local.state, { list: [1, 2], count: 1 });
+    assert.deepEqual(service.state.get(), { list: [1, 2, 3, 4], count: 1 });
+  });
+
+  test("a throwing onChange reports to node events and keeps delivering", async (t) => {
+    const { a, b } = await pair("shared-onchange");
+    const counter = counterService();
+    const errors: Error[] = [];
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    b.events.on("error", (error) => errors.push(error));
+
+    await counter.serve(a);
+
+    const view = counter.follow(b);
+
+    await view.ready();
+
+    view.local.onChange(() => {
+      throw new Error("boom-change");
+    });
+    view.local.onChange((next) => seen.push(next));
+
+    await view.remote().add(3);
+    await waitFor(() => seen.length === 1);
+
+    assert.equal(view.local.state, 3);
+    assert.deepEqual(seen, [3]);
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom-change"],
+    );
+  });
+
+  test("a throwing onChange during pull reports to node events", async (t) => {
+    const { a, b } = await pair("shared-pull");
+    const errors: Error[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    b.events.on("error", (error) => errors.push(error));
+
+    serve(a, "manual", { $snapshot: () => ({ version: 1, value: 5 }) });
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "manual"),
+    );
+
+    const manual = defineService({ name: "manual", state: () => 0 });
+    const view = manual.follow(b);
+
+    view.local.onChange(() => {
+      throw new Error("boom-pull");
+    });
+
+    await waitFor(() => errors.length === 1);
+
+    assert.equal(view.local.state, 5);
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom-pull"],
+    );
+  });
+
+  test("a throwing follow onError reports to node events", async (t) => {
+    const { a, b } = await pair("shared-onerror");
+    const errors: Error[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    b.events.on("error", (error) => errors.push(error));
+
+    serve(a, "broken", {
+      $snapshot: () => {
+        throw new SwarmError("failed", "FAILED", "boom", false);
+      },
+    });
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "broken"),
+    );
+
+    const broken = defineService({ name: "broken", state: () => 0 });
+
+    broken.follow(b, {
+      onError: () => {
+        throw new Error("boom-onError");
+      },
+    });
+
+    await waitFor(() => errors.length === 2);
+
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom", "boom-onError"],
+    );
+  });
+
+  test("serves state and actions initialized asynchronously", async (t) => {
+    const { a, b } = await pair("shared-async");
+    const counter = defineService({
+      name: "counter",
+      state: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        return 7;
+      },
+      actions: async ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const plain = defineService({
+      name: "plain-async",
+      actions: async () => ({ ping: async () => "pong" }),
+    });
+    const lazy = defineService({
+      name: "lazy-thenable",
+      state: () => 3,
+      actions: () =>
+        ({
+          then(resolve: (m: { value: (_ctx: CallContext) => number }) => void) {
+            resolve({ value: (_ctx: CallContext) => 7 });
+          },
+        }) as unknown as { value: (_ctx: CallContext) => number },
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve(a);
+    await plain.serve(a);
+    await lazy.serve(a);
+    await waitFor(() =>
+      b
+        .registrations()
+        .some((instance) => instance.service === "lazy-thenable"),
+    );
+
+    const view = counter.follow(b);
+
+    await view.ready();
+
+    assert.equal(view.local.state, 7);
+    assert.equal(await view.remote().value(), 7);
+
+    await view.remote().add(3);
+    await waitFor(() => view.local.state === 10);
+
+    assert.equal(view.local.state, 10);
+    assert.equal(await plain.follow(b).remote().ping(), "pong");
+
+    const lazyView = lazy.follow(b);
+
+    await lazyView.ready();
+
+    assert.equal(lazyView.local.state, 3);
+    assert.equal(await lazyView.remote().value(), 7);
+  });
+
+  test("calls every stateless instance and types each result", async (t) => {
+    const { a, b } = await pair("shared-all");
+    const worker = workerService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await worker.serve(a);
+    await worker.serve(b);
+    await waitFor(
+      () =>
+        a
+          .snapshot()
+          .services.filter((instance) => instance.service === "worker")
+          .length === 2,
+    );
+
+    const results: CallResult<number>[] = await worker
+      .follow(a)
+      .remote.all()
+      .echo(4);
+    const values: number[] = results.flatMap((result) =>
+      result.ok ? [result.value] : [],
+    );
+
+    assert.equal(results.length, 2);
+    assert.deepEqual(values, [4, 4]);
+
+    const ids = (await worker.follow(a).remote.all().id()).flatMap((result) =>
+      result.ok ? [result.value] : [],
+    );
+
+    assert.deepEqual([...ids].sort(), [a.nodeId, b.nodeId].sort());
+  });
+
+  test("targets one stateless instance by node id", async (t) => {
+    const { a, b } = await pair("shared-to");
+    const worker = workerService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await worker.serve(a);
+    await worker.serve(b);
+    await waitFor(
+      () =>
+        a
+          .snapshot()
+          .services.filter((instance) => instance.service === "worker")
+          .length === 2,
+    );
+
+    assert.equal(await worker.follow(a).remote.to(b.nodeId).id(), b.nodeId);
+    assert.equal(await worker.follow(a).remote.to(a.nodeId).id(), a.nodeId);
+
+    await assert.rejects(
+      worker.follow(a).remote.to("missing").id(),
+      (error: SwarmError) => error.code === "NOT_FOUND",
+    );
+  });
+
+  test("elects one writer and hands over state when it closes", async (t) => {
+    const scenarios: Array<{
+      cluster: string;
+      resetState?: boolean;
+      expected: number;
+      passive?: PassiveMode;
+    }> = [
+      { cluster: "shared-owner", resetState: undefined, expected: 5 },
+      { cluster: "shared-owner-reset", resetState: true, expected: 0 },
+      {
+        cluster: "shared-owner-ghost",
+        resetState: undefined,
+        expected: 5,
+        passive: "ghost",
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const { a, b } = await pair(scenario.cluster, scenario.passive);
+
+      t.after(() => {
+        a.close();
+        b.close();
+      });
+
+      if (scenario.passive !== undefined) {
+        assert.equal(a.passive, false);
+        assert.equal(b.passive, scenario.passive);
+      }
+
+      const counter = counterService(scenario.resetState);
+
+      await counter.serve(a);
+      await counter.serve(b);
+
+      await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
+
+      const owner = owns(a, "counter") ? a : b;
+      const standby = owner === a ? b : a;
+      const view = counter.follow(standby);
+
+      await view.ready();
+
+      assert.equal(view.local.state, 0);
+
+      await view.remote.to(owner.nodeId).add(5);
+      await waitFor(() => view.local.state === 5);
+
+      owner.close();
+      await waitFor(() => owns(standby, "counter"), 3000);
+
+      assert.equal(await view.remote().value(), scenario.expected);
+
+      await view.remote().add(1);
+
+      assert.equal(await view.remote().value(), scenario.expected + 1);
+    }
+  });
+
+  test("rebuilds the state after losing the election during setup", async (t) => {
+    const { a, b } = await pair("shared-owner-late-setup");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const [first, second] = [a, b].sort(
+      (x, y) => x.startup - y.startup || x.nodeId.localeCompare(y.nodeId),
+    );
+
+    let release!: () => void;
+    let disposed = 0;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const slow = defineService({
+      name: "worker",
+      state: async () => {
+        await pending;
+        return 0;
+      },
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+        bump: (_ctx: CallContext) => state.set(state.get() + 1),
+        [Symbol.dispose]: () => {
+          disposed += 1;
+        },
+      }),
+    });
+    const fast = defineService({
+      name: "worker",
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    void slow.serve(second);
+
+    const winner = await fast.serve(first);
+
+    await waitFor(() => owns(first, "worker"));
+    await waitFor(() =>
+      second
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "worker" &&
+            instance.nodeId === first.nodeId &&
+            instance.meta.phase === "owner",
+        ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(owns(second, "worker"), false);
+    assert.equal(disposed, 1);
+
+    const view = slow.follow(first);
+
+    winner.stop();
+    await waitFor(() => owns(second, "worker"), 3000);
+    await view.ready();
+
+    await second.call("worker", "bump");
+
+    assert.equal(await second.call("worker", "value"), 1);
+    await waitFor(() => view.local.state === 1);
+  });
+
+  test("hands over to the next candidate when an owner's initial throws", async (t) => {
+    const nodes = [0, 1, 2].map(
+      () => new Node({ cluster: "shared-owner-throws" }),
+    );
+    const ranked = [...nodes].sort(
+      (x, y) => x.startup - y.startup || x.nodeId.localeCompare(y.nodeId),
+    );
+    const failing = ranked[1];
+
+    const defs = ranked.map((node) =>
+      defineService({
+        name: "counter",
+        resetState: true,
+        state: () => {
+          if (node === failing) {
+            throw new Error("initial boom");
+          }
+
+          return 0;
+        },
+        actions: ({ state }) => ({
+          value: (_ctx: CallContext) => state.get(),
+        }),
+      }),
+    );
+
+    const first = `tcp://127.0.0.1:${await freePort()}`;
+    const second = `tcp://127.0.0.1:${await freePort()}`;
+
+    t.after(() => {
+      for (const node of nodes) {
+        node.close();
+      }
+    });
+
+    await nodes[0].listen(first);
+    await nodes[1].listen(second);
+    await nodes[1].connect(first);
+    await nodes[2].connect(first);
+    await nodes[2].connect(second);
+
+    const errors: Error[] = [];
+
+    for (const node of nodes) {
+      node.events.on("error", (error) => errors.push(error));
+    }
+
+    const services = [await defs[0].serve(ranked[0])];
+
+    await Promise.all(
+      ranked.slice(1).map((node) => node.waitFor("counter", { timeout: 2000 })),
+    );
+
+    services.push(await defs[1].serve(ranked[1]));
+    services.push(await defs[2].serve(ranked[2]));
+
+    await waitFor(() => ranked[0].has("counter"));
+    assert.equal(errors.length, 0);
+
+    services[0].stop();
+
+    await waitFor(() => errors.length === 1, 3000);
+
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].message, "initial boom");
+    assert.equal(services[1].status, "stopped");
+    assert.equal(await defs[2].follow(ranked[2]).remote().value(), 0);
+  });
+
+  test("resets above a snapshot whose version is ahead of the clock", async (t) => {
+    const { a, b } = await pair("shared-reset-version");
+    const counter = counterService(true);
+    const topic = sharedTopic("counter");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve(a);
+    await counter.serve(b);
+
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
+
+    const owner = owns(a, "counter") ? a : b;
+    const standby = owner === a ? b : a;
+    const view = counter.follow(standby);
+
+    await view.ready();
+
+    owner.publish(topic, { version: Date.now() + 60_000, value: 5 });
+    await waitFor(() => view.local.state === 5);
+
+    owner.close();
+    await waitFor(() => owns(standby, "counter"), 3000);
+
+    assert.equal(await view.remote().value(), 0);
+
+    await waitFor(() => view.local.state === 0);
+  });
+
+  test("steps down when a better instance appears", async (t) => {
+    const { a, b } = await pair("shared-stepdown");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = counterService();
+
+    await counter.serve(a);
+    await waitFor(() => owns(a, "counter"));
+
+    serve(
+      b,
+      "counter",
+      { value: () => 0 },
+      {
+        stateful: true,
+        startup: 0,
+        phase: "owner",
+      },
+    );
+    await waitFor(() => !owns(a, "counter"), 3000);
+
+    assert.equal(owns(a, "counter"), false);
+    assert.equal(
+      a.snapshot().services.filter((instance) => instance.service === "counter")
+        .length,
+      2,
+    );
+  });
+
+  test("registers once per phase, and goes down only at retirement", async (t) => {
+    const { a, b } = await pair("shared-registration");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const events: string[] = [];
+
+    a.watch("counter", (event) => {
+      if (event.instance.nodeId === a.nodeId) {
+        events.push(`${event.type}:${event.instance.meta.phase}`);
+      }
+    });
+
+    const served = await counterService().serve(a);
+
+    await waitFor(() => served.status === "ready");
+
+    serve(
+      b,
+      "counter",
+      { value: () => 0 },
+      {
+        stateful: true,
+        startup: 0,
+        phase: "owner",
+      },
+    );
+
+    await waitFor(() => served.status === "waiting");
+    served.stop();
+
+    const kinds = events.map((event) => event.split(":")[0]);
+    const phases = events.map((event) => event.split(":")[1]);
+
+    assert.deepEqual(kinds, ["up", "up", "up", "down"]);
+    assert.deepEqual(phases.slice(0, 3), ["candidate", "owner", "candidate"]);
+  });
+
+  test("an instance that cannot serve leaves the ranking without blocking the election", async (t) => {
+    const { first: a, second: b } = await connect("shared-ranking-cold");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const blocked = defineService({
+      name: "db",
+      requires: ["ghost"],
+      state: () => 1,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    await blocked.serve(a);
+    await counterService().serve(b);
+
+    const seen = () =>
+      a
+        .registrations()
+        .find(
+          (instance) =>
+            instance.service === "counter" && instance.meta.phase === "owner",
+        );
+
+    await waitFor(() => seen() !== undefined);
+
+    assert.equal(seen()?.nodeId, b.nodeId);
+    assert.equal(
+      a
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "db" && instance.nodeId === a.nodeId,
+        ),
+      false,
+    );
+  });
+
+  test("an owner that loses its dependency resigns and yields to a waiting candidate", async (t) => {
+    const { first: a, second: b } = await connect("shared-ranking-live");
+    const dep = defineService({
+      name: "dep",
+      actions: () => ({ ping: () => "pong" }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const owner = defineService({
+      name: "svc",
+      requires: ["dep"],
+      state: () => 1,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const rival = defineService({
+      name: "svc",
+      state: () => 1,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const dependency = await dep.serve(a);
+    await owner.serve(a);
+    await waitFor(() => owns(a, "svc"));
+
+    await rival.serve(b);
+    await waitFor(() =>
+      b
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "svc" &&
+            instance.nodeId === a.nodeId &&
+            instance.meta.phase === "owner",
+        ),
+    );
+
+    await dependency.stop();
+
+    await waitFor(() => owns(b, "svc"));
+    assert.equal(owns(b, "svc"), true);
+    assert.equal(owns(a, "svc"), false);
+  });
+
+  test("keeps the published state when a better instance joins", async (t) => {
+    const b = new Node({ cluster: "shared-better-join" });
+    const addr = `tcp://127.0.0.1:${await freePort()}`;
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+
+    const a = new Node({ cluster: "shared-better-join" });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await a.listen(addr);
+    await b.connect(addr);
+
+    assert.ok(b.startup < a.startup);
+
+    let inits = 0;
+    const counter = defineService({
+      name: "counter",
+      state: () => {
+        inits += 1;
+        return 0;
+      },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const view = counter.follow(a);
+
+    await counter.serve(a);
+    await waitFor(() => owns(a, "counter"));
+    await view.ready();
+
+    for (let i = 0; i < 5; i += 1) {
+      await a.call("counter", "add", [1]);
+    }
+
+    await waitFor(() => view.local.state === 5);
+    await b.waitFor("counter", { timeout: 2000 });
+
+    await counter.serve(b);
+    await waitFor(() => owns(b, "counter"));
+    await waitFor(() => !owns(a, "counter"));
+
+    assert.equal(inits, 1);
+    assert.equal(view.local.state, 5);
+    assert.equal(await b.call("counter", "value"), 5);
+  });
+
+  test("keeps a standby from initializing the state", async (t) => {
+    const { a, b } = await pair("shared-candidate");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    let inits = 0;
+    const counter = defineService({
+      name: "counter",
+      state: () => {
+        inits += 1;
+        return 0;
+      },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    await counter.serve(a);
+    await waitFor(() => owns(a, "counter"));
+
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.nodeId === a.nodeId),
+    );
+
+    await counter.serve(b);
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
+
+    assert.equal(inits, 1);
+  });
+
+  test("republishes the winner's state once it is left alone", async (t) => {
+    const { a, b } = await pair("shared-assert");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = counterService();
+
+    await counter.serve(a);
+    await counter.serve(b);
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
+
+    const owner = owns(a, "counter") ? a : b;
+    const standby = owner === a ? b : a;
+    let publishes = 0;
+
+    owner.subscribe(sharedTopic("counter"), () => {
+      publishes++;
+    });
+
+    standby.register(
+      "counter",
+      {},
+      {
+        stateful: true,
+        startup: Number.MAX_SAFE_INTEGER,
+        phase: "owner",
+      },
+    );
+    await waitFor(
+      () =>
+        owner
+          .registrations()
+          .filter((instance) => instance.service === "counter").length === 2,
+    );
+
+    assert.equal(publishes, 0);
+
+    unregister(standby, "counter");
+    await waitFor(() => publishes > 0, 3000);
+
+    assert.ok(publishes >= 1);
+  });
+
+  test("fails ready when the node closes before a snapshot arrives", async (t) => {
+    const node = new Node({ cluster: "ready-close" });
+    node.events.on("error", () => {});
+    t.after(() => node.close());
+
+    const view = counterService().follow(node);
+
+    node.close();
+
+    await assert.rejects(view.ready(), {
+      code: "CLOSED",
+      message: "node is closed",
+    });
+    assert.equal(view.local.state, undefined);
+  });
+
+  test("ready waits for an instance when the feed holds a stale value", async (t) => {
+    const node = new Node({ cluster: "ready-stale" });
+    node.events.on("error", () => {});
+    t.after(() => node.close());
+
+    const counter = counterService();
+    const owner = await counter.serve(node);
+
+    const first = counter.follow(node);
+    await first.ready();
+    assert.equal(first.local.state, 0);
+
+    owner.stop();
+    await waitFor(() => !owns(node, "counter"));
+
+    const view = counter.follow(node);
+    assert.equal(view.local.state, 0);
+
+    let settled = false;
+    void view.ready().then(() => {
+      settled = true;
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(settled, false);
+
+    await counter.serve(node);
+    await view.ready();
+    assert.equal(settled, true);
+  });
+
+  test("ready times out before a snapshot arrives", async (t) => {
+    const node = new Node({ cluster: "ready-timeout" });
+    node.events.on("error", () => {});
+    t.after(() => node.close());
+
+    const originalWatch = node.watch.bind(node);
+    let open = 0;
+
+    node.watch = ((...args: Parameters<typeof node.watch>) => {
+      open++;
+
+      const unsubscribe = originalWatch(...args);
+
+      return () => {
+        open--;
+        unsubscribe();
+      };
+    }) as typeof node.watch;
+
+    const view = counterService().follow(node);
+
+    await assert.rejects(
+      view.ready({ timeout: 20 }),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "TIMEOUT",
+    );
+
+    assert.equal(open, 1);
+
+    const pending = new AbortController();
+
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(
+        view.ready({ timeout: 20, signal: pending.signal }),
+        (error: SwarmError) =>
+          error instanceof SwarmError && error.code === "TIMEOUT",
+      );
+      assert.equal(getEventListeners(pending.signal, "abort").length, 0);
+    }
+
+    await assert.rejects(
+      view.ready({ timeout: -1 }),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "INVALID_TIMEOUT",
+    );
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await assert.rejects(
+      view.ready({ signal: controller.signal }),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "CANCELLED",
+    );
+
+    serve(node, "counter", { $snapshot: () => new Promise(() => {}) });
+
+    await assert.rejects(
+      Promise.race([
+        view.ready({ timeout: 20 }),
+        new Promise((resolve, reject) =>
+          setTimeout(() => reject(new Error("still waiting")), 100),
+        ),
+      ]),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "TIMEOUT",
+    );
+
+    const waiting = view.ready();
+    let state = "pending";
+
+    void waiting.then(
+      () => {
+        state = "ready";
+      },
+      () => {
+        state = "settled";
+      },
+    );
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(state, "pending");
+
+    view.unfollow();
+
+    await assert.rejects(
+      Promise.race([
+        waiting,
+        new Promise((resolve, reject) =>
+          setTimeout(() => reject(new Error("still waiting")), 100),
+        ),
+      ]),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "CANCELLED",
+    );
+
+    assert.equal(state, "settled");
+    assert.equal(open, 0);
+  });
+
+  test("subscribe streams state from a view", async (t) => {
+    const { a, b } = await pair("shared-subscribe");
+    const counter = counterService();
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const view = counter.follow(b);
+    const unsubscribe = view.subscribe((next) => seen.push(next));
+
+    assert.equal(typeof unsubscribe, "function");
+    assert.deepEqual(seen, []);
+
+    await counter.serve(a);
+    await waitFor(() => seen.length === 1);
+    await view.ready();
+    assert.equal(view.local.state, 0);
+
+    const replayed: number[] = [];
+    const remotes: unknown[] = [];
+    const unsubscribeReplay = view.subscribe((next, remote) => {
+      replayed.push(next);
+      remotes.push(remote);
+    });
+
+    assert.deepEqual(replayed, [0]);
+    assert.equal(remotes[0], view.remote);
+
+    await view.remote().add(3);
+    await waitFor(() => seen.length === 2);
+
+    unsubscribe();
+    unsubscribeReplay();
+
+    await view.remote().add(4);
+    assert.deepEqual(seen, [0, 3]);
+    assert.deepEqual(replayed, [0, 3]);
+
+    unsubscribe();
+
+    const after: number[] = [];
+
+    view.subscribe((next) => after.push(next));
+    assert.deepEqual(after, [7]);
+
+    view.unfollow();
+
+    await b.call("counter", "add", [1]);
+    assert.equal(await b.call("counter", "value"), 8);
+    assert.deepEqual(after, [7]);
+    assert.equal(view.local.state, 7);
+
+    assert.throws(() => view.subscribe(() => {}), {
+      code: "CANCELLED",
+      message: "service counter view is closed",
+    });
+  });
+
+  test("shares one feed between followers and releases it with the last view", async (t) => {
+    const { a, b } = await pair("shared-feed");
+    const counter = counterService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "counter"),
+    );
+
+    const originalCall = b.call.bind(b);
+    const originalWatch = b.watch.bind(b);
+    const originalSubscribe = b.subscribe.bind(b);
+    let pulls = 0;
+    let watches = 0;
+    let subscriptions = 0;
+
+    b.call = ((...args: Parameters<typeof b.call>) => {
+      if (args[0] === "counter" && args[1] === "$snapshot") {
+        pulls++;
+      }
+
+      return originalCall(...args);
+    }) as typeof b.call;
+    b.watch = ((...args: Parameters<typeof b.watch>) => {
+      watches++;
+
+      return originalWatch(...args);
+    }) as typeof b.watch;
+    b.subscribe = ((...args: Parameters<typeof b.subscribe>) => {
+      subscriptions++;
+
+      return originalSubscribe(...args);
+    }) as typeof b.subscribe;
+
+    const views = [] as Array<ReturnType<typeof counter.follow>>;
+
+    const subscribed: number[] = [];
+    const watcher = counter.follow(b);
+
+    await watcher.ready();
+
+    const unsubscribe = watcher.subscribe((next) => subscribed.push(next));
+
+    for (let i = 0; i < 100; i++) {
+      views.push(counter.follow(b));
+    }
+
+    assert.equal(pulls, 1);
+    assert.equal(watches, 2);
+    assert.equal(subscriptions, 1);
+    assert.deepEqual(subscribed, [0]);
+
+    for (const view of views) {
+      assert.equal(view.local.state, 0);
+    }
+
+    const first = views[0]!;
+    const last = views.at(-1)!;
+
+    for (const view of views.slice(0, -1)) {
+      view.unfollow();
+    }
+
+    await last.remote().add(2);
+    await waitFor(() => last.local.state === 2);
+
+    assert.equal(first.local.state, 0);
+
+    last.unfollow();
+
+    assert.deepEqual(subscribed, [0, 2]);
+    unsubscribe();
+    watcher.unfollow();
+
+    const fresh = counter.follow(b);
+
+    await fresh.ready();
+
+    assert.equal(pulls, 2);
+    assert.equal(watches, 4);
+    assert.equal(subscriptions, 2);
+  });
+
+  test("shadows the snapshot action, and serves a stateless service for calls only", async (t) => {
+    const node = new Node({ cluster: "shared-guard" });
+
+    t.after(() => node.close());
+
+    const plain = defineService({
+      name: "plain",
+      actions: () => ({ ping: () => "pong" }),
+    });
+
+    const shadowed = defineService({
+      name: "shadowed-snapshot",
+      state: () => 0,
+      actions: () => ({ $snapshot: () => 0 }),
+    });
+
+    await shadowed.serve(node);
+    await waitFor(() => owns(node, "shadowed-snapshot"));
+
+    const frame = await node.call("shadowed-snapshot", snapshotMethod);
+
+    assert.equal(isSnapshot(frame), true);
+    assert.equal(isSnapshot(frame) && frame.value, 0);
+
+    const shadowedView = shadowed.follow(node);
+
+    await shadowedView.ready();
+
+    assert.equal(shadowedView.local.state, 0);
+
+    for (const name of [
+      "local",
+      "subscribe",
+      "remote",
+      "call",
+      "callTo",
+      "callAll",
+    ]) {
+      const service = defineService({
+        name: `open-${name}`,
+        actions: () => ({ [name]: () => name }),
+      });
+
+      await service.serve(node);
+      assert.equal(await service.follow(node).remote()[name](), name);
+    }
+
+    const view = plain.follow(node);
+
+    assert.equal("local" in view, false);
+    assert.equal("subscribe" in view, false);
+
+    let settled = false;
+    void view.ready().then(() => {
+      settled = true;
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(settled, false);
+
+    await plain.serve(node);
+    await view.ready();
+    assert.equal(settled, true);
+
+    const controller = new AbortController();
+    controller.abort();
+
+    const proxy = view.remote();
+    assert.equal(await proxy, proxy);
+    assert.equal(Reflect.get(proxy, Symbol.toStringTag), undefined);
+    assert.equal(await proxy.ping(), "pong");
+
+    await assert.rejects(
+      view.remote({ signal: controller.signal }).ping(),
+      (error: SwarmError) =>
+        error instanceof SwarmError && error.code === "CANCELLED",
+    );
+  });
+
+  test("ignores a snapshot older than the one already applied", async (t) => {
+    const { a, b } = await pair("shared-order");
+    const counter = counterService();
+    const topic = sharedTopic("counter");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "counter"),
+    );
+
+    const view = counter.follow(b);
+
+    b.publish(topic, { version: 1, value: 9 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    assert.equal(view.local.state, 0);
+
+    b.publish(topic, { version: Date.now() + 10_000, value: 7 });
+    await waitFor(() => view.local.state === 7);
+
+    assert.equal(view.local.state, 7);
+  });
+
+  test("pulls again when a gap lands while a pull is in flight", async () => {
+    let receive!: (input: unknown) => void;
+    let rise!: (event: {
+      type: "up" | "down";
+      instance: { service: string; nodeId: string; meta: typeof instanceMeta };
+    }) => void;
+    let answer!: (value: unknown) => void;
+    const calls: unknown[][] = [];
+
+    const node = {
+      subscribe: (_topic: string, handler: (input: unknown) => void) => {
+        receive = handler;
+        return () => {};
+      },
+      watch: (_name: string, handler: typeof rise) => {
+        rise = handler;
+        return () => {};
+      },
+      events: {
+        on: () => () => {},
+        listenerCount: () => 0,
+        emit: () => {},
+      },
+      call: (_name: string, _method: string, args: unknown[]) => {
+        calls.push(args);
+
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      },
+    } as unknown as Node;
+
+    const feed = createFeed<{ v: number }>(node, "gap-pull", "$swarm:gap-pull");
+    feed.start();
+
+    receive({ version: 1, value: { v: 1 } });
+    rise({
+      type: "up",
+      instance: { service: "gap-pull", nodeId: "n1", meta: instanceMeta },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(calls, [[1]]);
+
+    receive({ version: 3, since: 2, ops: [["set", ["v"], 2]] });
+    answer({ version: 3, since: 1, ops: [["set", ["v"], 3]] });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], [null]);
+
+    answer({ version: 3, value: { v: 3 } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(feed.value?.v, 3);
+    feed.dispose();
+  });
+
+  test("answers a pull with the smallest frame that fits the caller", async (t) => {
+    const { a, b } = await pair("shared-pull");
+    const counter = counterService();
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await counter.serve(a);
+    await counter.serve(b);
+
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
+
+    const owner = owns(a, "counter") ? a : b;
+    const follower = owner === a ? b : a;
+    const view = counter.follow(follower);
+
+    await view.ready();
+    await view.remote().add(5);
+    await waitFor(() => view.local.state === 5);
+
+    const full = (await follower.call("counter", snapshotMethod, [null])) as {
+      version: number;
+      value: number;
+    };
+
+    assert.equal(full.value, 5);
+    assert.equal(
+      await follower.call("counter", snapshotMethod, [full.version]),
+      null,
+    );
+
+    owner.close();
+    await waitFor(() => owns(follower, "counter"), 3000);
+
+    await waitFor(async () => {
+      const reply = (await follower.call("counter", snapshotMethod, [
+        null,
+      ])) as {
+        version: number;
+      };
+
+      return reply.version > full.version;
+    });
+
+    const inherited = (await follower.call("counter", snapshotMethod, [
+      full.version,
+    ])) as { since: number; ops: unknown[] };
+
+    assert.equal(inherited.since, full.version);
+    assert.deepEqual(inherited.ops, []);
+  });
+
+  test("answers a pull with the frame it already published, not a pending write", async (t) => {
+    const a = new Node({ cluster: "shared-pending" });
+
+    t.after(() => a.close());
+
+    const probe = defineService({
+      name: "probe",
+      state: () => ({ list: [] as number[], count: 0 }),
+      actions: ({ node, state }) => ({
+        seed: (_ctx: CallContext) => {
+          const value = state.get();
+
+          state.set({ ...value, count: 1 });
+        },
+        dirty: (_ctx: CallContext) => {
+          const value = state.get();
+
+          state.set({ ...value, list: [...value.list, 7] });
+
+          return node.call("probe", snapshotMethod, [null]);
+        },
+      }),
+    });
+
+    await probe.serve(a);
+    await a.call("probe", "seed", []);
+
+    const reply = (await a.call("probe", "dirty", [])) as {
+      value: { list: number[]; count: number };
+    };
+
+    assert.deepEqual(reply.value, { list: [], count: 1 });
+  });
+
+  test("merges writes within a tick into one publish", async (t) => {
+    const { a, b } = await pair("shared-coalesce");
+    const seen: number[] = [];
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const counter = defineService({
+      name: "counter",
+      state: () => 0,
+      actions: ({ state }) => ({
+        burst: (_ctx: CallContext) => {
+          state.update((n) => n + 1);
+          state.update((n) => n + 1);
+          state.update((n) => n + 1);
+        },
+      }),
+    });
+
+    await counter.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "counter"),
+    );
+
+    const view = counter.follow(b);
+
+    view.local.onChange((next) => seen.push(next));
+
+    await counter.follow(a).remote().burst();
+    await waitFor(() => seen.length > 0);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(seen, [3]);
+  });
+
+  test("registers only while the required service is present", async (t) => {
+    const { a, b } = await pair("shared-requires");
+    const worker = workerService();
+
+    const counter = defineService({
+      name: "counter",
+      requires: ["worker"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const api = defineService({
+      name: "api",
+      requires: ["worker"],
+      actions: () => ({
+        ping: (_ctx: CallContext) => "pong",
+      }),
+    });
+
+    const late = defineService({
+      name: "late",
+      requires: ["worker"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const provider = await worker.serve(b);
+    await waitFor(() =>
+      a.registrations().some((instance) => instance.service === "worker"),
+    );
+
+    await counter.serve(a);
+    await api.serve(a);
+
+    assert.equal(owns(a, "counter"), true);
+    assert.equal(owns(a, "api"), true);
+
+    provider.stop();
+    await waitFor(() => !owns(a, "counter") && !owns(a, "api"));
+
+    await late.serve(a);
+
+    assert.equal(owns(a, "late"), false);
+
+    const resumed = await worker.serve(b);
+    await waitFor(
+      () => owns(a, "counter") && owns(a, "api") && owns(a, "late"),
+    );
+
+    assert.equal(await counter.follow(a).remote().value(), 0);
+    assert.equal(await api.follow(a).remote().ping(), "pong");
+    assert.equal(await late.follow(a).remote().value(), 0);
+
+    const slow = defineService({
+      name: "slow",
+      requires: ["worker"],
+      state: () => 0,
+      actions: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+
+        return { value: (_ctx: CallContext) => 0 };
+      },
+    });
+
+    const pending = slow.serve(a);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    resumed.stop();
+    await pending;
+
+    assert.equal(owns(a, "slow"), false);
+  });
+
+  test("recovers the dependency chain after an owner handover", async (t) => {
+    const { a, b } = await pair("shared-requires-handover");
+
+    const worker = defineService({
+      name: "worker",
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const counter = defineService({
+      name: "counter",
+      requires: ["worker"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const api = defineService({
+      name: "api",
+      requires: ["counter"],
+      state: () => 0,
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+    const stateless = defineService({
+      name: "stateless",
+      requires: ["worker"],
+      actions: () => ({
+        ping: (_ctx: CallContext) => "pong",
+      }),
+    });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const onA = await worker.serve(a);
+    const onB = await worker.serve(b);
+
+    await waitFor(() => owns(a, "worker") !== owns(b, "worker"));
+
+    const owner = owns(a, "worker") ? a : b;
+    const downstream = owner === a ? b : a;
+    const remaining = owner === a ? b : a;
+
+    const counterService = await counter.serve(downstream);
+    const apiService = await api.serve(downstream);
+    const statelessService = await stateless.serve(downstream);
+    await waitFor(
+      () =>
+        owns(downstream, "counter") &&
+        owns(downstream, "api") &&
+        owns(downstream, "stateless"),
+    );
+
+    const flaps = new Set<string>();
+    const downs = new Set<string>();
+
+    for (const service of ["counter", "api", "stateless"]) {
+      downstream.watch(service, (event) => {
+        if (event.type === "up" && event.instance.meta.phase === "candidate") {
+          flaps.add(service);
+        } else if (event.type === "down") {
+          downs.add(service);
+        }
+      });
+    }
+
+    (owner === a ? onA : onB).stop();
+
+    await waitFor(() => owns(remaining, "worker"), 3000);
+    assert.equal(counterService.status, "ready");
+    assert.equal(apiService.status, "ready");
+    assert.equal(statelessService.status, "ready");
+
+    assert.deepEqual([...flaps], []);
+    assert.deepEqual([...downs], []);
+    assert.equal(owns(downstream, "counter"), true);
+    assert.equal(owns(downstream, "api"), true);
+    assert.equal(owns(downstream, "stateless"), true);
+  });
+
+  test("serves a dependent only after the required state is readable", async (t) => {
+    const { a, b } = await pair("shared-cold-start");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const initial = 7;
+
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const worker = defineService({
+      name: "worker",
+      state: async () => {
+        await pending;
+        return initial;
+      },
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const view = worker.follow(a);
+
+    const api = defineService({
+      name: "api",
+      requires: ["worker"],
+      actions: () => ({
+        seen: (_ctx: CallContext) => view.local.state,
+      }),
+    });
+
+    await api.serve(a);
+
+    assert.equal(owns(a, "api"), false);
+
+    void worker.serve(b);
+
+    await waitFor(() =>
+      a
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "worker" &&
+            instance.nodeId === b.nodeId &&
+            instance.meta.phase === "candidate",
+        ),
+    );
+    await Promise.resolve();
+
+    assert.equal(owns(a, "api"), false);
+
+    release();
+    await waitFor(() => owns(a, "api"));
+
+    assert.equal(await a.call("api", "seen"), initial);
   });
 });
