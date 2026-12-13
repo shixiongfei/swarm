@@ -1683,6 +1683,153 @@ describe("defineService", () => {
     await waitFor(() => view.local.state === 1);
   });
 
+  test("disposes the state of a setup that finishes after the node closed", async () => {
+    const node = new Node({ cluster: "service-setup-close" });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let disposed = 0;
+
+    const started = defineService({
+      name: "worker",
+      state: async () => {
+        await gate;
+
+        return 0;
+      },
+      actions: () => ({
+        value: (_ctx: CallContext) => 0,
+        [Symbol.dispose]: () => {
+          disposed += 1;
+        },
+      }),
+    }).serve(node);
+
+    await waitFor(() =>
+      node
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "worker" && instance.nodeId === node.nodeId,
+        ),
+    );
+
+    node.close();
+    release();
+
+    const service = await started;
+
+    assert.equal(disposed, 1);
+    assert.equal(service.status, "stopped");
+  });
+
+  test("rebuilds a state whose dependency dropped while its setup was in flight", async (t) => {
+    const node = new Node({ cluster: "service-setup-lost" });
+
+    t.after(() => node.close());
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let builds = 0;
+
+    serve(node, "dep", { ping: () => "pong" });
+
+    const service = await defineService({
+      name: "worker",
+      requires: ["dep"],
+      state: () => {
+        builds += 1;
+
+        return builds;
+      },
+      actions: async ({ state }) => {
+        if (builds > 1) {
+          await gate;
+        }
+
+        return { value: (_ctx: CallContext) => state.get() };
+      },
+    }).serve(node);
+
+    assert.equal(service.status, "ready");
+    assert.equal(builds, 1);
+
+    unregister(node, "dep");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    serve(node, "dep", { ping: () => "pong" });
+
+    await waitFor(() => builds === 2);
+
+    unregister(node, "dep");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    serve(node, "dep", { ping: () => "pong" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    release();
+
+    await waitFor(() => service.status === "ready", 3000);
+    assert.equal(builds, 3);
+    assert.equal(await node.call("worker", "value"), 3);
+  });
+
+  test("does not fail a setup that threw while its requires were down", async (t) => {
+    const node = new Node({ cluster: "service-setup-throws-in-gap" });
+
+    t.after(() => node.close());
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let builds = 0;
+
+    serve(node, "dep", { ping: () => "pong" });
+
+    const service = await defineService({
+      name: "worker",
+      requires: ["dep"],
+      state: () => {
+        builds += 1;
+
+        return builds;
+      },
+      actions: async ({ state }) => {
+        if (builds > 1) {
+          await gate;
+        }
+
+        if (builds === 2) {
+          throw new Error("engine down");
+        }
+
+        return { value: (_ctx: CallContext) => state.get() };
+      },
+    }).serve(node);
+
+    assert.equal(service.status, "ready");
+    assert.equal(builds, 1);
+
+    unregister(node, "dep");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    serve(node, "dep", { ping: () => "pong" });
+
+    await waitFor(() => builds === 2);
+
+    unregister(node, "dep");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    serve(node, "dep", { ping: () => "pong" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    release();
+
+    await waitFor(() => builds === 3, 3000);
+    assert.equal(service.status, "ready");
+    assert.equal(await node.call("worker", "value"), 3);
+  });
+
   test("hands over to the next candidate when an owner's initial throws", async (t) => {
     const nodes = [0, 1, 2].map(
       () => new Node({ cluster: "shared-owner-throws" }),

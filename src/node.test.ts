@@ -2216,7 +2216,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    const up = new Promise<void>((resolve) => a.watch("slow", () => resolve()));
+    const up = new Promise<WatchEvent>((resolve) => a.watch("slow", resolve));
 
     serve(b, "slow", {
       work: (ctx) =>
@@ -2229,7 +2229,7 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(port1);
     b.attach(port2);
 
-    await within(up, 2000);
+    assert.equal((await within(up, 2000))?.type, "up");
 
     const controller = new AbortController();
     const call = a.call("slow", "work", [], {
@@ -2260,7 +2260,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    const up = new Promise<void>((resolve) => a.watch("slow", () => resolve()));
+    const up = new Promise<WatchEvent>((resolve) => a.watch("slow", resolve));
 
     serve(b, "slow", {
       work: (ctx) => {
@@ -2272,7 +2272,7 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(port1);
     b.attach(port2);
 
-    await within(up, 2000);
+    assert.equal((await within(up, 2000))?.type, "up");
 
     await assert.rejects(
       a.call("slow", "work", [], { timeout: 50 }),
@@ -2299,7 +2299,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    const up = new Promise<void>((resolve) => a.watch("svc", () => resolve()));
+    const up = new Promise<WatchEvent>((resolve) => a.watch("svc", resolve));
 
     serve(b, "svc", {
       hit: async (_ctx, n: number) => {
@@ -2318,7 +2318,7 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(port1);
     b.attach(port2);
 
-    await within(up, 2000);
+    assert.equal((await within(up, 2000))?.type, "up");
 
     const first = a.call("svc", "hit", [1]);
     const second = a.call("svc", "hit", [2]);
@@ -2346,7 +2346,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    const up = new Promise<void>((resolve) => a.watch("svc", () => resolve()));
+    const up = new Promise<WatchEvent>((resolve) => a.watch("svc", resolve));
 
     serve(b, "svc", {
       hit: async (ctx) => {
@@ -2364,7 +2364,7 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(port1);
     b.attach(port2);
 
-    await within(up, 2000);
+    assert.equal((await within(up, 2000))?.type, "up");
 
     assert.equal(await within(a.call("svc", "hit", []), 2000), "ok");
 
@@ -5338,20 +5338,21 @@ describe("Node transport and mesh", () => {
     assert.notEqual(event, undefined);
     assert.equal(event?.type, "up");
 
-    let rejected = false;
+    let failure: unknown;
 
-    for (let attempt = 0; attempt < 20 && !rejected; attempt += 1) {
+    for (let attempt = 0; attempt < 20 && failure === undefined; attempt += 1) {
       try {
         await node.call("math", "add", [1, 2]);
-      } catch {
-        rejected = true;
+      } catch (error) {
+        failure = error;
         break;
       }
 
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
-    assert.equal(rejected, true);
+    assert.equal(failure instanceof SwarmError, true);
+    assert.equal((failure as SwarmError).code, "NOT_FOUND");
   });
 
   test("restores a member when the dial link reconnects", async (t) => {

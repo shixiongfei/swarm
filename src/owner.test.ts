@@ -1,0 +1,158 @@
+/*
+ * owner.test.ts
+ *
+ * Copyright (c) 2026 Xiongfei Shi
+ *
+ * Author: Xiongfei Shi <xiongfei.shi(a)icloud.com>
+ * License: Apache-2.0
+ *
+ * https://github.com/shixiongfei/swarm
+ */
+
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { createOwnerService } from "./owner.ts";
+import { snapshotMethod } from "./store.ts";
+import { waitFor } from "./testutil.ts";
+import type { Node } from "./node.ts";
+import type { Instance, InstancePhase, WatchEvent } from "./registry.ts";
+
+type Call = { service: string; method: string; args: unknown[] };
+
+function fakeNode(nodeId: string) {
+  const calls: Call[] = [];
+  const frames: unknown[] = [];
+  const watchers = new Set<(event: WatchEvent) => void>();
+  const subscribers = new Set<(input: unknown) => void>();
+
+  const node = {
+    nodeId,
+    isOpen: true,
+    isClosed: false,
+    events: {
+      listenerCount: () => 1,
+      emit: () => {},
+    },
+    watch(_service: string, handler: (event: WatchEvent) => void) {
+      watchers.add(handler);
+
+      return () => watchers.delete(handler);
+    },
+    subscribe(_topic: string, handler: (input: unknown) => void) {
+      subscribers.add(handler);
+
+      return () => subscribers.delete(handler);
+    },
+    publish(_topic: string, frame: unknown) {
+      frames.push(frame);
+    },
+    call(service: string, method: string, ...args: unknown[]) {
+      calls.push({ service, method, args });
+
+      return Promise.resolve({ version: 4, value: 1 });
+    },
+    registrations: () => [] as Instance[],
+  };
+
+  const instance = (id: string, phase: InstancePhase): Instance => ({
+    service: "svc",
+    nodeId: id,
+    meta: { stateful: true, startup: 1, phase },
+  });
+
+  return {
+    node: node as unknown as Node,
+    calls,
+    frames,
+    track: (event: WatchEvent) => {
+      for (const watcher of watchers) {
+        watcher(event);
+      }
+    },
+    feed: (frame: unknown) => {
+      for (const subscriber of subscribers) {
+        subscriber(frame);
+      }
+    },
+    up: (id: string) => ({
+      type: "up" as const,
+      instance: instance(id, "owner"),
+    }),
+    down: (id: string) => ({
+      type: "down" as const,
+      instance: instance(id, "owner"),
+    }),
+  };
+}
+
+function createService() {
+  return createOwnerService(
+    "svc",
+    () => 0,
+    async () => ({ value: (_ctx: unknown) => 0 }),
+  );
+}
+
+describe("owner replication", () => {
+  test("pulls a baseline when an owner appears before the candidate has one", async () => {
+    const fake = fakeNode("me");
+    const service = createService();
+    const stop = service.start?.(fake.node, () => {});
+
+    await service.setup?.({ node: fake.node });
+
+    assert.equal(fake.calls.length, 0);
+
+    fake.track(fake.up("other"));
+
+    await waitFor(() => fake.calls.length === 1);
+
+    const call = fake.calls[0];
+
+    assert.equal(call?.service, "svc");
+    assert.equal(call?.method, snapshotMethod);
+
+    stop?.();
+  });
+
+  test("repairs a broken delta chain instead of keeping a poisoned baseline", async () => {
+    const fake = fakeNode("me");
+    const service = createService();
+    const stop = service.start?.(fake.node, () => {});
+
+    fake.feed({ version: 9, since: 8, ops: [] });
+
+    await waitFor(() => fake.calls.length === 1);
+
+    assert.equal(fake.calls[0]?.method, snapshotMethod);
+
+    fake.feed({ version: 5, since: 4, ops: [] });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(fake.calls.length, 1);
+
+    stop?.();
+  });
+
+  test("does not assert ownership over another node's registration", async () => {
+    const fake = fakeNode("me");
+    const service = createService();
+    const stop = service.start?.(fake.node, () => {});
+
+    await service.setup?.({ node: fake.node });
+
+    fake.track(fake.up("other"));
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.deepEqual(fake.frames, []);
+
+    fake.track(fake.down("other"));
+    fake.track(fake.up("me"));
+
+    await waitFor(() => fake.frames.length === 1);
+
+    stop?.();
+  });
+});

@@ -90,9 +90,9 @@ class ServiceImpl<M extends Methods> implements Service {
   private readonly unsubscribes: Array<() => void> = [];
   private methods: M | undefined;
   private preparing = false;
+  private attempting: AbortController | undefined;
   private attaching = true;
   private closed = false;
-  private generation = 0;
   private waiting = false;
   private stopStart: (() => void) | undefined;
 
@@ -159,10 +159,12 @@ class ServiceImpl<M extends Methods> implements Service {
       );
     }
 
-    this.generation += 1;
-
     this.unsubscribes.push(
       ...this.requires.watch(node, () => {
+        if (!this.requires.usable()) {
+          this.attempting?.abort();
+        }
+
         if (!this.attaching) {
           void this.evaluate();
         }
@@ -185,7 +187,6 @@ class ServiceImpl<M extends Methods> implements Service {
       }
     });
 
-    const generation = this.generation;
     let failure;
 
     this.waiting = true;
@@ -202,10 +203,6 @@ class ServiceImpl<M extends Methods> implements Service {
       throw failure;
     }
 
-    if (this.generation === generation && !this.served() && !this.stateful) {
-      void this.evaluate();
-    }
-
     return this;
   }
 
@@ -215,7 +212,6 @@ class ServiceImpl<M extends Methods> implements Service {
     }
 
     this.closed = true;
-    this.generation += 1;
 
     const methods = this.methods;
 
@@ -253,14 +249,17 @@ class ServiceImpl<M extends Methods> implements Service {
     return this.instance()?.meta.phase === "owner";
   }
 
-  private async serve() {
+  private async serve(): Promise<SwarmError | undefined> {
     if (this.closed || this.preparing || this.served()) {
       return undefined;
     }
 
     this.preparing = true;
 
-    const generation = this.generation;
+    const attempt = new AbortController();
+
+    this.attempting = attempt;
+
     let failure;
 
     try {
@@ -270,7 +269,7 @@ class ServiceImpl<M extends Methods> implements Service {
           ? await this.options.setup({ node: this.node })
           : reused;
 
-      if (this.generation !== generation) {
+      if (this.closed || attempt.signal.aborted) {
         if (reused === undefined) {
           this.dispose(methods);
         }
@@ -295,15 +294,24 @@ class ServiceImpl<M extends Methods> implements Service {
         }
       }
     } catch (err) {
-      if (this.generation === generation) {
+      if (
+        !this.closed &&
+        !attempt.signal.aborted &&
+        this.available() &&
+        this.elected()
+      ) {
         failure = this.fail(err);
       }
     } finally {
       this.preparing = false;
+
+      if (this.attempting === attempt) {
+        this.attempting = undefined;
+      }
     }
 
-    if (!this.served() && !this.closed && !this.stateful) {
-      void this.evaluate();
+    if (!this.closed && attempt.signal.aborted) {
+      return this.evaluate();
     }
 
     return failure;
@@ -311,14 +319,11 @@ class ServiceImpl<M extends Methods> implements Service {
 
   private withdraw() {
     const held = this.served();
-    const stale =
-      this.stateful && (this.preparing || this.methods !== undefined);
+    const stale = this.stateful && this.methods !== undefined;
 
     if (!held && !stale) {
       return;
     }
-
-    this.generation += 1;
 
     const methods = this.stateful ? this.methods : undefined;
 
@@ -337,12 +342,9 @@ class ServiceImpl<M extends Methods> implements Service {
 
   private resign() {
     const stale =
-      this.served() ||
-      (this.stateful && (this.preparing || this.methods !== undefined));
+      this.served() || (this.stateful && this.methods !== undefined);
 
     if (stale) {
-      this.generation += 1;
-
       const methods = this.stateful ? this.methods : undefined;
 
       if (this.stateful) {
@@ -375,7 +377,7 @@ class ServiceImpl<M extends Methods> implements Service {
     } as const;
   }
 
-  private evaluate() {
+  private evaluate(): Promise<SwarmError | undefined> | undefined {
     if (this.closed) {
       return undefined;
     }
