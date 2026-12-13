@@ -1785,6 +1785,9 @@ describe("defineService", () => {
       release = resolve;
     });
     let builds = 0;
+    const errors: SwarmError[] = [];
+
+    node.events.on("error", (error) => errors.push(error as SwarmError));
 
     serve(node, "dep", { ping: () => "pong" });
 
@@ -1828,6 +1831,8 @@ describe("defineService", () => {
     await waitFor(() => builds === 3, 3000);
     assert.equal(service.status, "ready");
     assert.equal(await node.call("worker", "value"), 3);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0]?.code, "SETUP_FAILED");
   });
 
   test("hands over to the next candidate when an owner's initial throws", async (t) => {

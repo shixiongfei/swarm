@@ -294,13 +294,12 @@ class ServiceImpl<M extends Methods> implements Service {
         }
       }
     } catch (err) {
-      if (
-        !this.closed &&
-        !attempt.signal.aborted &&
-        this.available() &&
-        this.elected()
-      ) {
-        failure = this.fail(err);
+      if (!this.closed) {
+        if (attempt.signal.aborted) {
+          reportError(this.node.events, toSwarmError(err, "SETUP_FAILED"));
+        } else if (this.available() && this.elected()) {
+          failure = this.fail(err);
+        }
       }
     } finally {
       this.preparing = false;
