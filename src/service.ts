@@ -11,18 +11,22 @@
 
 import { SwarmError, toSwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
-import type { Methods } from "./local.ts";
+import { hasOwn } from "./object.ts";
+import { createOwnerService } from "./owner.ts";
+import { Requires } from "./requires.ts";
+import { createFollow } from "./view.ts";
+import { snapshotMethod } from "./store.ts";
+import type { Feed } from "./feed.ts";
+import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
 import type { StateApi } from "./owner.ts";
-import type { WatchEvent } from "./registry.ts";
+import type {
+  FollowOptions,
+  StatelessView,
+  StatefulView,
+} from "./view.ts";
 
-export type ServiceStatus = "waiting" | "ready";
-
-type Provider = {
-  live: Set<string>;
-  owned: boolean;
-  stateful: boolean;
-};
+export type ServiceStatus = "waiting" | "ready" | "stopped";
 
 export type SetupOptions = {
   node: Node;
@@ -32,34 +36,63 @@ export type ServiceOptions<M extends Methods> = {
   name: string;
   requires?: string[];
   stateful?: boolean;
+  prime?: (node: Node) => Promise<void>;
   setup: (options: SetupOptions) => M | Promise<M>;
   gate?: () => boolean;
   start?: (node: Node, recheck: () => void) => () => void;
   state?: () => StateApi<any>;
 };
 
-export type Service<M extends Methods = Methods> = {
+export type Service = {
   readonly name: string;
   readonly node: Node;
   readonly status: ServiceStatus;
   stop(): void;
 };
 
-export type StatefulService<T, M extends Methods = Methods> = Service<M> & {
+export type StatefulService<T> = Service & {
   readonly state: StateApi<T>;
 };
 
-class ServiceImpl<M extends Methods> implements Service<M> {
+export type StatelessService = Service;
+
+export type StatelessDefinition<M extends Methods> = {
+  readonly name: string;
+  serve(node: Node): Promise<StatelessService>;
+  follow(node: Node, options?: FollowOptions): StatelessView<M>;
+};
+
+export type StatefulDefinition<T, M extends Methods, I = void> = {
+  readonly name: string;
+  serve(node: Node, input: I): Promise<StatefulService<T>>;
+  follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
+};
+
+export type StatefulOptions<T, M extends Methods, I = void> = {
+  name: string;
+  requires?: string[];
+  resetState?: boolean;
+  state: (input: I) => T | Promise<T>;
+  actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
+};
+
+export type StatelessOptions<M extends Methods> = {
+  name: string;
+  requires?: string[];
+  resetState?: undefined;
+  state?: undefined;
+  actions: (ctx: { node: Node }) => M | Promise<M>;
+};
+
+class ServiceImpl<M extends Methods> implements Service {
   readonly name: string;
   readonly node: Node;
 
-  private readonly requires: string[];
+  private readonly requires: Requires;
   private readonly stateful: boolean;
   private readonly options: ServiceOptions<M>;
-  private readonly providers = new Map<string, Provider>();
   private readonly unsubscribes: Array<() => void> = [];
   private methods: M | undefined;
-  private current: ServiceStatus = "waiting";
   private preparing = false;
   private attaching = true;
   private closed = false;
@@ -69,22 +102,22 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
   constructor(node: Node, options: ServiceOptions<M>) {
     this.name = options.name;
-    this.requires = options.requires === undefined ? [] : options.requires;
+    this.requires = new Requires(
+      options.requires === undefined ? [] : options.requires,
+    );
     this.stateful = options.stateful === true;
     this.options = options;
     this.node = node;
-
-    for (const dependency of this.requires) {
-      this.providers.set(dependency, {
-        live: new Set<string>(),
-        owned: false,
-        stateful: false,
-      });
-    }
   }
 
-  get status() {
-    return this.current;
+  get status(): ServiceStatus {
+    const instance = this.instance();
+
+    if (instance === undefined) {
+      return "stopped";
+    }
+
+    return instance.meta.phase === "owner" ? "ready" : "waiting";
   }
 
   get state() {
@@ -130,15 +163,24 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     }
 
     this.generation += 1;
-    this.current = "waiting";
 
-    for (const dependency of this.requires) {
-      this.unsubscribes.push(
-        node.watch(dependency, (event) => this.observe(dependency, event)),
-      );
-    }
+    this.unsubscribes.push(
+      ...this.requires.watch(node, () => {
+        if (!this.attaching) {
+          void this.evaluate();
+        }
+      }),
+    );
 
     this.unsubscribes.push(node.events.on("close", () => this.stop()));
+
+    if (this.options.prime !== undefined) {
+      await this.options.prime(node);
+
+      if (this.closed) {
+        return this;
+      }
+    }
 
     this.announce();
     this.stopStart = this.options.start?.(node, () => {
@@ -182,7 +224,6 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     const methods = this.methods;
 
     this.methods = undefined;
-    this.current = "waiting";
 
     if (!this.node.isClosed) {
       this.node.unregister(this.name);
@@ -202,15 +243,18 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     }
   }
 
-  private served() {
+  private instance() {
     return this.node
       .registrations()
-      .some(
+      .find(
         (instance) =>
           instance.service === this.name &&
-          instance.nodeId === this.node.nodeId &&
-          instance.meta.phase === "owner",
+          instance.nodeId === this.node.nodeId,
       );
+  }
+
+  private served() {
+    return this.instance()?.meta.phase === "owner";
   }
 
   private async serve() {
@@ -239,7 +283,6 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 
         if (this.present()) {
           this.node.register(this.name, methods, this.meta("owner"));
-          this.current = "ready";
         } else {
           this.withdraw();
         }
@@ -276,10 +319,6 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       this.methods = undefined;
     }
 
-    if (!this.closed) {
-      this.current = "waiting";
-    }
-
     if (held) {
       this.node.register(this.name, {}, this.meta("candidate"));
     }
@@ -290,17 +329,10 @@ class ServiceImpl<M extends Methods> implements Service<M> {
   }
 
   private present() {
-    for (const provider of this.providers.values()) {
-      if (provider.live.size === 0) {
-        return false;
-      }
-
-      if (provider.stateful && !provider.owned) {
-        return false;
-      }
-    }
-
-    return this.options.gate === undefined ? true : this.options.gate();
+    return (
+      this.requires.usable() &&
+      (this.options.gate === undefined || this.options.gate())
+    );
   }
 
   private meta(phase: "candidate" | "owner") {
@@ -309,38 +341,6 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       startup: this.node.startup,
       phase,
     } as const;
-  }
-
-  private observe(dependency: string, event: WatchEvent) {
-    const provider = this.providers.get(dependency);
-
-    if (provider === undefined) {
-      return;
-    }
-
-    const { nodeId, meta } = event.instance;
-
-    if (event.type === "down") {
-      provider.live.delete(nodeId);
-    } else {
-      provider.live.add(nodeId);
-      provider.stateful = meta.stateful;
-
-      if (meta.phase === "owner") {
-        provider.owned = true;
-      }
-    }
-
-    if (provider.live.size === 0) {
-      provider.owned = false;
-      provider.stateful = false;
-    }
-
-    if (this.attaching) {
-      return;
-    }
-
-    void this.evaluate();
   }
 
   private evaluate() {
@@ -386,15 +386,15 @@ class ServiceImpl<M extends Methods> implements Service<M> {
 export function createService<T, M extends Methods>(
   node: Node,
   options: ServiceOptions<M> & { state: () => StateApi<T> },
-): Promise<StatefulService<T, M>>;
+): Promise<StatefulService<T>>;
 export function createService<M extends Methods>(
   node: Node,
   options: ServiceOptions<M>,
-): Promise<Service<M>>;
+): Promise<Service>;
 export function createService<M extends Methods>(
   node: Node,
   options: ServiceOptions<M>,
-): Promise<Service<M>> {
+): Promise<Service> {
   const service = new ServiceImpl(node, options);
 
   return service.start().then(
@@ -403,4 +403,97 @@ export function createService<M extends Methods>(
       throw error;
     },
   );
+}
+
+const reserved = [snapshotMethod];
+
+export function defineService<T, M extends Methods, I = void>(
+  options: StatefulOptions<T, M, I>,
+): StatefulDefinition<T, M, I>;
+export function defineService<M extends Methods>(
+  options: StatelessOptions<M>,
+): StatelessDefinition<M>;
+export function defineService<T, M extends Methods, I = void>(
+  options: StatefulOptions<T, M, I> | StatelessOptions<M>,
+): StatefulDefinition<T, M, I> | StatelessDefinition<M> {
+  const name = options.name;
+  const initial = options.state;
+  const requires = options.requires;
+  const resetState = options.resetState;
+  const feeds = new WeakMap<Node, Feed<T>>();
+
+  const build = options.actions as
+    | ((ctx: { node: Node; state?: StateApi<T> }) => M | Promise<M>)
+    | undefined;
+
+  const buildMethods = async (node: Node, state?: StateApi<T>) => {
+    const methods: Record<
+      string,
+      (ctx: CallContext, ...args: unknown[]) => unknown
+    > = {};
+
+    if (build !== undefined) {
+      Object.assign(
+        methods,
+        await build(state === undefined ? { node } : { node, state }),
+      );
+    }
+
+    for (const key of reserved) {
+      if (hasOwn(methods, key)) {
+        throw new SwarmError(
+          "rejected",
+          "RESERVED_ACTION",
+          `action ${key} is reserved`,
+          false,
+        );
+      }
+    }
+
+    return methods;
+  };
+
+  return {
+    name,
+
+    async serve(node: Node, input: I) {
+      if (initial !== undefined && node.passive === "leaf") {
+        throw new SwarmError(
+          "rejected",
+          "STATEFUL_ON_LEAF",
+          `stateful service ${name} cannot attach to a leaf node`,
+          false,
+        );
+      }
+
+      if (initial === undefined) {
+        return createService<M>(node, {
+          name,
+          requires,
+          setup: async ({ node }) => (await buildMethods(node)) as M,
+        });
+      }
+
+      return createService<T, M>(
+        node,
+        createOwnerService<T, M>(
+          name,
+          () => initial(input),
+          buildMethods,
+          requires,
+          resetState,
+        ),
+      );
+    },
+
+    follow(node: Node, followOptions?: FollowOptions) {
+      return createFollow<T, M>(
+        node,
+        followOptions,
+        name,
+        initial !== undefined,
+        feeds,
+      );
+    },
+  } as StatefulDefinition<T, M, I> | StatelessDefinition<M>;
 }

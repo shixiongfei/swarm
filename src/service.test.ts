@@ -45,6 +45,34 @@ describe("Service", () => {
     assert.equal(registered(node, "db"), true);
   });
 
+  test("primes before announcing the candidate", async (t) => {
+    const node = new Node({ cluster: "service-prime" });
+    const order: number[] = [];
+
+    t.after(() => node.close());
+
+    const seen = () =>
+      order.push(
+        node
+          .registrations()
+          .filter((instance) => instance.service === "db").length,
+      );
+
+    await createService(node, {
+      name: "db",
+      prime: async () => {
+        seen();
+      },
+      setup: () => {
+        seen();
+
+        return { ping: () => "pong" };
+      },
+    });
+
+    assert.deepEqual(order, [0, 1]);
+  });
+
   test("waits for its dependency before registering", async (t) => {
     const node = new Node({ cluster: "service" });
 
@@ -143,6 +171,10 @@ describe("Service", () => {
     await Promise.resolve();
     assert.equal(api.status, "ready");
     assert.equal(registered(node, "api"), true);
+
+    api.stop();
+
+    assert.equal(api.status, "stopped");
   });
 
   test("runs setup once across dependency flaps", async (t) => {
@@ -217,7 +249,7 @@ describe("Service", () => {
 
     api.stop();
 
-    assert.equal(api.status, "waiting");
+    assert.equal(api.status, "stopped");
     assert.equal(registered(peer, "api"), false);
 
     const resumed = await createService(peer, {
@@ -367,7 +399,7 @@ describe("Service", () => {
     assert.equal(registered(node, "broken"), false);
   });
 
-  test("the node closing leaves the service waiting", async (t) => {
+  test("the node closing stops the service", async (t) => {
     const node = new Node({ cluster: "service" });
     const db = await createService(node, {
       name: "db",
@@ -378,6 +410,6 @@ describe("Service", () => {
 
     node.close();
 
-    assert.equal(db.status, "waiting");
+    assert.equal(db.status, "stopped");
   });
 });

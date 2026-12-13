@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
-import { defineService } from "./shared.ts";
+import { defineService } from "./service.ts";
 import { createFeed, sharedTopic } from "./feed.ts";
 import { snapshotMethod } from "./store.ts";
 import type { CallResult } from "./router.ts";
@@ -1386,7 +1386,7 @@ describe("defineService", () => {
 
     assert.equal(errors.length, 1);
     assert.equal(errors[0].message, "initial boom");
-    assert.equal(services[1].status, "waiting");
+    assert.equal(services[1].status, "stopped");
     assert.equal(await defs[2].follow(ranked[2]).remote().value(), 0);
   });
 
@@ -1450,6 +1450,60 @@ describe("defineService", () => {
     );
   });
 
+  test("keeps the published state when a better instance joins", async (t) => {
+    const b = new Node({ cluster: "shared-better-join" });
+    const addr = `tcp://127.0.0.1:${await freePort()}`;
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+
+    const a = new Node({ cluster: "shared-better-join" });
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    await a.listen(addr);
+    await b.connect(addr);
+
+    assert.ok(b.startup < a.startup);
+
+    let inits = 0;
+    const counter = defineService({
+      name: "counter",
+      state: () => {
+        inits += 1;
+        return 0;
+      },
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const view = counter.follow(a);
+
+    await counter.serve(a);
+    await waitFor(() => owns(a, "counter"));
+    await view.ready();
+
+    for (let i = 0; i < 5; i += 1) {
+      await a.call("counter", "add", [1]);
+    }
+
+    await waitFor(() => view.local.state === 5);
+    await b.waitFor("counter", { timeout: 2000 });
+
+    await counter.serve(b);
+    await waitFor(() => owns(b, "counter"));
+    await waitFor(() => !owns(a, "counter"));
+
+    assert.equal(inits, 1);
+    assert.equal(view.local.state, 5);
+    assert.equal(await b.call("counter", "value"), 5);
+  });
+
   test("keeps a standby from initializing the state", async (t) => {
     const { a, b } = await pair("shared-candidate");
 
@@ -1484,7 +1538,6 @@ describe("defineService", () => {
 
     assert.equal(inits, 1);
   });
-
 
   test("republishes the winner's state once it is left alone", async (t) => {
     const { a, b } = await pair("shared-assert");
@@ -2260,5 +2313,67 @@ describe("defineService", () => {
     assert.equal(owns(downstream, "counter"), true);
     assert.equal(owns(downstream, "api"), true);
     assert.equal(owns(downstream, "stateless"), true);
+  });
+
+  test("serves a dependent only after the required state is readable", async (t) => {
+    const { a, b } = await pair("shared-cold-start");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const initial = 7;
+
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const worker = defineService({
+      name: "worker",
+      state: async () => {
+        await pending;
+        return initial;
+      },
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const view = worker.follow(a);
+
+    const api = defineService({
+      name: "api",
+      requires: ["worker"],
+      actions: () => ({
+        seen: (_ctx: CallContext) => view.local.state,
+      }),
+    });
+
+    await api.serve(a);
+
+    assert.equal(owns(a, "api"), false);
+
+    void worker.serve(b);
+
+    await waitFor(() =>
+      a
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "worker" &&
+            instance.nodeId === b.nodeId &&
+            instance.meta.phase === "candidate",
+        ),
+    );
+    await Promise.resolve();
+
+    assert.equal(owns(a, "api"), false);
+
+    release();
+    await waitFor(() => owns(a, "api"));
+
+    assert.equal(await a.call("api", "seen"), initial);
   });
 });

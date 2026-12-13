@@ -60,7 +60,6 @@ export function createOwnerService<T, M extends Methods>(
   const store = createStore<T>();
 
   let host: Node | undefined;
-  let owned = false;
   let asserted = false;
   let publish: ((snapshot?: boolean) => void) | undefined;
   let active: StateApi<T> | undefined;
@@ -81,6 +80,17 @@ export function createOwnerService<T, M extends Methods>(
     return winner;
   };
 
+  const report = (node: Node, failure: unknown) => {
+    if (isRetriable(failure)) {
+      return;
+    }
+
+    reportError(
+      node.events,
+      failure instanceof Error ? failure : new Error(String(failure)),
+    );
+  };
+
   const refresh = () => {
     const node = host;
 
@@ -93,12 +103,7 @@ export function createOwnerService<T, M extends Methods>(
         return;
       }
 
-      const error =
-        failure instanceof Error ? failure : new Error(String(failure));
-
-      if (!isRetriable(error)) {
-        reportError(node.events, error);
-      }
+      report(node, failure);
     };
 
     try {
@@ -109,6 +114,29 @@ export function createOwnerService<T, M extends Methods>(
       }, settle);
     } catch (error) {
       settle(error);
+    }
+  };
+
+  const prime = async (node: Node) => {
+    if (store.raw !== undefined) {
+      return;
+    }
+
+    const owner = node
+      .registrations()
+      .some(
+        (instance) =>
+          instance.service === name && instance.meta.phase === "owner",
+      );
+
+    if (!owner) {
+      return;
+    }
+
+    try {
+      store.apply(await node.call(name, snapshotMethod));
+    } catch (failure) {
+      report(node, failure);
     }
   };
 
@@ -133,10 +161,6 @@ export function createOwnerService<T, M extends Methods>(
       }
     } else {
       instances.delete(nodeId);
-    }
-
-    if (instances.size === 0) {
-      owned = false;
     }
 
     const owners = [...instances].filter(
@@ -291,6 +315,7 @@ export function createOwnerService<T, M extends Methods>(
     name,
     requires,
     stateful: true,
+    prime,
     setup,
     gate: () => {
       const node = host;
@@ -306,16 +331,11 @@ export function createOwnerService<T, M extends Methods>(
       );
 
       if (others.length > 0) {
-        owned = false;
         teardown();
         return false;
       }
 
       if (best()?.nodeId === node.nodeId) {
-        owned = true;
-      }
-
-      if (owned) {
         return true;
       }
 
@@ -337,7 +357,6 @@ export function createOwnerService<T, M extends Methods>(
     start: (node, recheck) => {
       host = node;
       instances.clear();
-      owned = false;
       asserted = false;
       publish = undefined;
       active = undefined;
@@ -362,7 +381,6 @@ export function createOwnerService<T, M extends Methods>(
 
         host = undefined;
         instances.clear();
-        owned = false;
         asserted = false;
         publish = undefined;
         active = undefined;
