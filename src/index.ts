@@ -11,10 +11,10 @@
 
 export * from "./errors.ts";
 export * from "./node.ts";
-export * from "./service.ts";
 export * from "./shared.ts";
 export * from "./serial.ts";
 export * from "./guard.ts";
+export type { Service, ServiceStatus } from "./service.ts";
 export type { DiscoveryOptions } from "./discovery.ts";
 export type { ListenOptions, WsListenOptions } from "./transport.ts";
 export type { WsTlsOptions } from "./wsclient.ts";
@@ -26,11 +26,13 @@ export type { MulticastOptions } from "./multicast.ts";
 export type { NodeMember } from "./membership.ts";
 export type { CallContext, Methods, TopicHandler } from "./local.ts";
 export type { WaitOptions } from "./timeout.ts";
-export type { StateApi, StatefulService } from "./owner.ts";
+export type { StateApi } from "./owner.ts";
+export type { StatefulService } from "./service.ts";
 export type { CallResult } from "./router.ts";
 export type {
   Instance,
-  MetaData,
+  InstanceMeta,
+  InstancePhase,
   WatchHandler,
   WatchEvent,
 } from "./registry.ts";

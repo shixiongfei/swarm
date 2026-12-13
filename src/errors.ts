@@ -9,9 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { deepFreeze } from "./object.ts";
-
-export const errorKinds = deepFreeze([
+export const errorKinds = Object.freeze([
   "not-found",
   "timeout",
   "rejected",
@@ -19,7 +17,7 @@ export const errorKinds = deepFreeze([
   "cancelled",
 ] as const);
 
-export const errorCodes = deepFreeze([
+export const errorCodes = Object.freeze([
   "FAILED",
   "CANCELLED",
   "CLOSED",

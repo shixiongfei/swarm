@@ -11,27 +11,21 @@
 
 import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
-import { deepFreeze, isObject, isPlainObject } from "./object.ts";
+import { isObject } from "./object.ts";
 
-export type MetaData = Record<string, unknown>;
+export type InstancePhase = "candidate" | "owner";
+
+export type InstanceMeta = {
+  readonly stateful: boolean;
+  readonly startup: number;
+  readonly phase: InstancePhase;
+};
 
 export type Instance = {
   readonly service: string;
   readonly nodeId: string;
-  readonly meta?: Readonly<MetaData>;
+  readonly meta: InstanceMeta;
 };
-
-function toInstance(
-  service: string,
-  nodeId: string,
-  meta?: MetaData,
-): Instance {
-  return deepFreeze(
-    meta === undefined
-      ? { service, nodeId }
-      : { service, nodeId, meta: Object.assign({}, meta) },
-  );
-}
 
 export interface WatchEvent {
   type: "up" | "down";
@@ -60,19 +54,28 @@ export class Registry implements Observable {
     allowDuplicate: true,
     isolate: true,
   });
+  private draining = false;
   private closed = false;
 
-  add(service: string, nodeId: string, meta?: MetaData) {
+  drain() {
+    this.draining = true;
+  }
+
+  add(service: string, nodeId: string, meta: InstanceMeta) {
     this.checkOpen();
 
     const bucket = this.table.get(service);
     const existing = bucket?.get(nodeId);
 
+    if (existing === undefined && this.draining) {
+      throw new SwarmError("rejected", "CLOSED", "node is draining", false);
+    }
+
     if (existing !== undefined && sameMeta(existing.meta, meta)) {
       return existing;
     }
 
-    const instance = toInstance(service, nodeId, meta);
+    const instance: Instance = { service, nodeId, meta };
 
     if (bucket !== undefined) {
       bucket.set(nodeId, instance);
@@ -93,6 +96,26 @@ export class Registry implements Observable {
   lookup(service: string) {
     const bucket = this.table.get(service);
     return bucket === undefined ? [] : [...bucket.values()];
+  }
+
+  owned(service: string, nodeId?: string) {
+    const bucket = this.table.get(service);
+
+    if (bucket === undefined) {
+      return false;
+    }
+
+    if (nodeId !== undefined) {
+      return bucket.get(nodeId)?.meta.phase === "owner";
+    }
+
+    for (const instance of bucket.values()) {
+      if (instance.meta.phase === "owner") {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   has(service: string, nodeId?: string) {
@@ -235,115 +258,26 @@ export class Registry implements Observable {
   }
 }
 
-export function isMetaData(value: unknown): value is MetaData | undefined {
-  return value === undefined || (isObject(value) && isPlainObject(value));
-}
-
-export function sameMeta(a: unknown, b: unknown) {
-  if (a === b) {
-    return true;
-  }
-
-  return equalMeta(a, b, new WeakMap());
-}
-
-function equalMeta(
-  a: unknown,
-  b: unknown,
-  seen: WeakMap<object, WeakSet<object>>,
-): boolean {
-  if (a === b) {
-    return true;
-  }
-
-  if (
-    typeof a !== "object" ||
-    typeof b !== "object" ||
-    a === null ||
-    b === null
-  ) {
+export function isInstanceMeta(value: unknown): value is InstanceMeta {
+  if (!isObject(value)) {
     return false;
   }
 
-  if (a instanceof Date || b instanceof Date) {
-    return (
-      a instanceof Date &&
-      b instanceof Date &&
-      Object.is(a.getTime(), b.getTime())
-    );
-  }
-
-  if (a instanceof Map || b instanceof Map) {
-    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) {
-      return false;
-    }
-
-    if (visited(a, b, seen)) {
-      return true;
-    }
-
-    for (const [key, value] of a) {
-      if (!b.has(key) || !equalMeta(value, b.get(key), seen)) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  if (a instanceof Set || b instanceof Set) {
-    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) {
-      return false;
-    }
-
-    for (const value of a) {
-      if (!b.has(value)) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-
-    if (visited(a, b, seen)) {
-      return true;
-    }
-
-    return a.every((item, index) => equalMeta(item, b[index], seen));
-  }
-
-  if (visited(a, b, seen)) {
-    return true;
-  }
-
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  const keys = Object.keys(left);
+  const meta = value as Partial<InstanceMeta>;
 
   return (
-    keys.length === Object.keys(right).length &&
-    keys.every((key) => equalMeta(left[key], right[key], seen))
+    typeof meta.stateful === "boolean" &&
+    typeof meta.startup === "number" &&
+    Number.isSafeInteger(meta.startup) &&
+    (meta.phase === "candidate" || meta.phase === "owner")
   );
 }
 
-function visited(a: object, b: object, seen: WeakMap<object, WeakSet<object>>) {
-  let pairs = seen.get(a);
-
-  if (pairs === undefined) {
-    pairs = new WeakSet();
-    seen.set(a, pairs);
-  }
-
-  if (pairs.has(b)) {
-    return true;
-  }
-
-  pairs.add(b);
-
-  return false;
+export function sameMeta(a: InstanceMeta, b: InstanceMeta) {
+  return (
+    a === b ||
+    (a.stateful === b.stateful &&
+      a.startup === b.startup &&
+      a.phase === b.phase)
+  );
 }

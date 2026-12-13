@@ -27,8 +27,7 @@ import { Transport } from "./transport.ts";
 import { Watcher } from "./watcher.ts";
 import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
-import { isMetaData } from "./registry.ts";
-import { assertEncodable, maxEnvelopeSize } from "./codec.ts";
+import { maxEnvelopeSize } from "./codec.ts";
 import {
   changesFrame,
   downChange,
@@ -51,9 +50,10 @@ import type { Provider } from "./provider.ts";
 import type { MulticastOptions } from "./multicast.ts";
 import type { DiscoveryOptions } from "./discovery.ts";
 import type { Change } from "./envelope.ts";
+import { isInstanceMeta } from "./registry.ts";
 import type {
   Instance,
-  MetaData,
+  InstanceMeta,
   WatchEvent,
   WatchHandler,
 } from "./registry.ts";
@@ -376,7 +376,7 @@ export class Node implements Provider {
       callTimeout: this.callTimeout,
       links: () => this.nodeLinks,
       hubLinks: () => this.nodeHub.links,
-      instances: (service) => this.watcher.instances(service),
+      instances: (service) => this.watcher.owners(service),
     });
 
     const multicast =
@@ -520,7 +520,7 @@ export class Node implements Provider {
     };
   }
 
-  register(service: string, methods: Methods, meta?: MetaData) {
+  register(service: string, methods: Methods, meta: InstanceMeta) {
     this.checkOpen();
 
     if (typeof service !== "string") {
@@ -531,31 +531,11 @@ export class Node implements Provider {
       throw new SwarmError("rejected", "REJECTED", "methods must be an object");
     }
 
-    let ownedMeta = meta;
-
-    if (meta !== undefined) {
-      if (!isMetaData(meta)) {
-        throw new SwarmError(
-          "rejected",
-          "REJECTED",
-          "meta is not a plain object",
-        );
-      }
-
-      try {
-        assertEncodable(meta);
-        ownedMeta = structuredClone(meta);
-      } catch (err) {
-        throw new SwarmError(
-          "rejected",
-          "CLONE_FAILED",
-          "meta is not encodable",
-          false,
-        );
-      }
+    if (!isInstanceMeta(meta)) {
+      throw new SwarmError("rejected", "REJECTED", "meta is not instance meta");
     }
 
-    this.nodeLocal.register(service, methods, ownedMeta);
+    this.nodeLocal.register(service, methods, structuredClone(meta));
 
     return this;
   }
@@ -570,7 +550,9 @@ export class Node implements Provider {
   attach(port: PortLike) {
     this.checkOpen();
     this.attachLink(
-      new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
+      new LinkPort(port, this.nodeId, (error) =>
+        reportError(this.events, error),
+      ),
     );
 
     return this;
@@ -579,7 +561,9 @@ export class Node implements Provider {
   join(port: PortLike) {
     this.checkOpen();
     this.nodeHub.join(
-      new LinkPort(port, this.nodeId, (error) => reportError(this.events, error)),
+      new LinkPort(port, this.nodeId, (error) =>
+        reportError(this.events, error),
+      ),
     );
 
     return this;
@@ -810,7 +794,7 @@ export class Node implements Provider {
     const value = new Promise<Instance>((resolve, reject) => {
       unsubscribes.push(
         this.watch(service, (event) => {
-          if (event.type === "up") {
+          if (event.type === "up" && event.instance.meta.phase === "owner") {
             resolve(event.instance);
           }
         }),
@@ -869,6 +853,8 @@ export class Node implements Provider {
     assertTimeout(options.drain);
 
     this.draining = true;
+
+    this.nodeLocal.drain();
 
     for (const nodeLink of [...this.nodeLinks, ...this.nodeHub.links]) {
       nodeLink.drainInbound();

@@ -15,6 +15,7 @@ import { pack, Unpackr } from "msgpackr";
 import { decode, encode, maxEnvelopeSize } from "./codec.ts";
 import type { SwarmError } from "./errors.ts";
 import type { Envelope } from "./envelope.ts";
+import { instanceMeta } from "./testutil.ts";
 
 const unpackr = new Unpackr({ useRecords: false });
 
@@ -40,8 +41,8 @@ const envelopes: Envelope[] = [
   {
     t: "changes",
     items: [
-      { t: "up", from: "node-a", service: "math", meta: { build: 1 } },
-      { t: "down", from: "node-a", service: "math" },
+      { t: "up", from: "node-a", service: "math", meta: instanceMeta },
+      { t: "down", from: "node-a", service: "math", meta: instanceMeta },
     ],
   },
   {
@@ -87,7 +88,7 @@ describe("codec", () => {
     }
   });
 
-  test("pins wire field order for every shape", () => {
+  test("pins wire ids for every shape", () => {
     const wire: [Envelope, unknown[]][] = [
       [
         { t: "hello", from: "f", version: 2, startup: 3, token: "t", cluster: "c" },
@@ -95,7 +96,7 @@ describe("codec", () => {
       ],
       [
         { t: "accept", from: "f", version: 2, startup: 3, token: "t", cluster: "c", passive: "leaf" },
-        [2, "f", 2, 3, "t", "c", [5, "leaf"]],
+        [2, "f", 2, 3, "t", "c", [4, "leaf"]],
       ],
       [{ t: "bye", from: "f" }, [3, "f"]],
       [{ t: "ping", from: "f" }, [4, "f"]],
@@ -113,12 +114,12 @@ describe("codec", () => {
           timeout: 8,
           ttl: 9,
         },
-        [6, "i", "f", "to", "s", "m", [7], [2, "tg", 3, 8, 4, 9]],
+        [6, "i", "f", "to", "s", "m", [7], [1, "tg", 2, 8, 3, 9]],
       ],
       [{ t: "cancel", id: "i", from: "f", to: "to" }, [7, "i", "f", "to"]],
       [
         { t: "cancel", id: "i", from: "f", to: "to", code: "TIMEOUT" },
-        [7, "i", "f", "to", [6, "TIMEOUT"]],
+        [7, "i", "f", "to", [5, "TIMEOUT"]],
       ],
       [{ t: "reply", id: "i", from: "f", to: "to", value: { v: 1 } }, [8, "i", "f", "to", { v: 1 }]],
       [
@@ -138,11 +139,11 @@ describe("codec", () => {
         {
           t: "changes",
           items: [
-            { t: "up", from: "uf", service: "us", meta: { m: 1 } },
-            { t: "down", from: "df", service: "ds" },
+            { t: "up", from: "uf", service: "us", meta: instanceMeta },
+            { t: "down", from: "df", service: "ds", meta: instanceMeta },
           ],
         },
-        [10, [[13, "uf", "us", [1, { m: 1 }]], [14, "df", "ds"]]],
+        [10, [[13, "uf", "us", instanceMeta], [14, "df", "ds", instanceMeta]]],
       ],
       [
         {
@@ -157,7 +158,7 @@ describe("codec", () => {
       ],
       [
         { t: "peers", from: "f", members: [{ id: "pid", addr: "tcp://a:1", startup: 1, passive: "leaf" }] },
-        [12, "f", [[16, "pid", "tcp://a:1", 1, [5, "leaf"]]]],
+        [12, "f", [[16, "pid", "tcp://a:1", 1, [4, "leaf"]]]],
       ],
       [
         { t: "peersGone", from: "f", ids: ["gone"] },
@@ -187,17 +188,17 @@ describe("codec", () => {
 
     const withTarget: Envelope = { ...base, target: "t" };
     assert.deepEqual(unpack(encode(withTarget)), [
-      6, "c", "a", "b", "s", "m", [], [2, "t"],
+      6, "c", "a", "b", "s", "m", [], [1, "t"],
     ]);
 
     const withTimeout: Envelope = { ...base, timeout: 100 };
     assert.deepEqual(unpack(encode(withTimeout)), [
-      6, "c", "a", "b", "s", "m", [], [3, 100],
+      6, "c", "a", "b", "s", "m", [], [2, 100],
     ]);
 
     const zeroTimeout: Envelope = { ...base, timeout: 0 };
     assert.deepEqual(unpack(encode(zeroTimeout)), [
-      6, "c", "a", "b", "s", "m", [], [3, 0],
+      6, "c", "a", "b", "s", "m", [], [2, 0],
     ]);
 
     const badTimeout = encode({
@@ -205,19 +206,19 @@ describe("codec", () => {
       timeout: false,
     } as unknown as Envelope);
     assert.deepEqual(unpack(badTimeout), [
-      6, "c", "a", "b", "s", "m", [], [3, false],
+      6, "c", "a", "b", "s", "m", [], [2, false],
     ]);
     assert.equal(decode(badTimeout), undefined);
 
     const up: Envelope = {
       t: "changes",
-      items: [{ t: "up", from: "a", service: "s" }],
+      items: [{ t: "up", from: "a", service: "s", meta: instanceMeta }],
     };
-    assert.deepEqual(unpack(encode(up)), [10, [[13, "a", "s"]]]);
+    assert.deepEqual(unpack(encode(up)), [10, [[13, "a", "s", instanceMeta]]]);
   });
 
   test("ignores optional fields it has no id for", () => {
-    const wire = pack([6, "c", "a", "b", "s", "m", [], [99, "future", 2, "t", 1, "meta"]]);
+    const wire = pack([6, "c", "a", "b", "s", "m", [], [99, "future", 1, "t", 9, "meta"]]);
 
     assert.deepEqual(decode(wire), {
       t: "call",
@@ -299,7 +300,7 @@ describe("codec", () => {
   test("encodes to bytes", () => {
     const encoded = encode({
       t: "changes",
-      items: [{ t: "down", from: "node-a", service: "math" }],
+      items: [{ t: "down", from: "node-a", service: "math", meta: instanceMeta }],
     });
 
     assert.ok(encoded instanceof Uint8Array);
@@ -393,7 +394,7 @@ describe("codec", () => {
 
     const encoded = encode({
       t: "changes",
-      items: [{ t: "down", from: "node-a", service: "math" }],
+      items: [{ t: "down", from: "node-a", service: "math", meta: instanceMeta }],
     });
 
     for (const value of [

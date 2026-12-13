@@ -20,8 +20,8 @@ import type { Feed, View } from "./feed.ts";
 import type { WaitOptions } from "./timeout.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { CallOptions, Node } from "./node.ts";
-import type { StateApi, StatefulService } from "./owner.ts";
-import type { Service } from "./service.ts";
+import type { StateApi } from "./owner.ts";
+import type { Service, StatefulService } from "./service.ts";
 import type { CallResult } from "./router.ts";
 
 export type FollowOptions = {
@@ -72,13 +72,13 @@ export type StatelessService<M extends Methods = Methods> = Service<M>;
 
 export type StatelessDefinition<M extends Methods> = {
   readonly name: string;
-  serve(): StatelessService<M>;
+  serve(node: Node): Promise<StatelessService<M>>;
   follow(node: Node, options?: FollowOptions): StatelessView<M>;
 };
 
 export type StatefulDefinition<T, M extends Methods, I = void> = {
   readonly name: string;
-  serve(input: I): StatefulService<T, M>;
+  serve(node: Node, input: I): Promise<StatefulService<T, M>>;
   follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
 };
 
@@ -208,21 +208,33 @@ export function defineService<T, M extends Methods, I = void>(
   return {
     name,
 
-    serve(input: I): StatefulService<T, M> | StatelessService<M> {
+    async serve(node: Node, input: I) {
+      if (initial !== undefined && node.passive === "leaf") {
+        throw new SwarmError(
+          "rejected",
+          "STATEFUL_ON_LEAF",
+          `stateful service ${name} cannot attach to a leaf node`,
+          false,
+        );
+      }
+
       if (initial === undefined) {
-        return createService<M>({
+        return createService<M>(node, {
           name,
           requires,
           setup: async ({ node }) => (await buildMethods(node)) as M,
         });
       }
 
-      return createOwnerService<T, M>(
-        name,
-        () => initial(input),
-        buildMethods,
-        requires,
-        resetState,
+      return createService<T, M>(
+        node,
+        createOwnerService<T, M>(
+          name,
+          () => initial(input),
+          buildMethods,
+          requires,
+          resetState,
+        ),
       );
     },
 

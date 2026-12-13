@@ -97,6 +97,18 @@ export class Watcher implements Observable {
     return instances;
   }
 
+  owners(service: string) {
+    const bucket = this.observed.get(service);
+
+    if (bucket === undefined) {
+      return [];
+    }
+
+    return [...bucket.values()]
+      .map((observed) => observed.instance)
+      .filter((instance) => instance.meta.phase === "owner");
+  }
+
   close() {
     const instances = this.instances();
 

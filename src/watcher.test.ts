@@ -14,7 +14,8 @@ import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
 import { Registry } from "./registry.ts";
 import { Watcher } from "./watcher.ts";
-import type { WatchEvent } from "./registry.ts";
+import { instanceMeta } from "./testutil.ts";
+import type { InstanceMeta, WatchEvent } from "./registry.ts";
 
 describe("Watcher", () => {
   test("removeSource keeps an instance another source still reports", () => {
@@ -34,22 +35,22 @@ describe("Watcher", () => {
         watcher.watch(service, handler);
       }
 
-      local.add("math", "node-a");
-      peer.add("math", "node-a");
-      peer.add("math", "node-b");
+      local.add("math", "node-a", instanceMeta);
+      peer.add("math", "node-a", instanceMeta);
+      peer.add("math", "node-b", instanceMeta);
       watcher.removeSource(local);
 
       assert.deepEqual(events, [
-        { type: "up", instance: { service: "math", nodeId: "node-a" } },
-        { type: "up", instance: { service: "math", nodeId: "node-b" } },
+        { type: "up", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
+        { type: "up", instance: { service: "math", nodeId: "node-b", meta: instanceMeta } },
       ]);
 
       peer.remove("math", "node-a");
 
       assert.deepEqual(events, [
-        { type: "up", instance: { service: "math", nodeId: "node-a" } },
-        { type: "up", instance: { service: "math", nodeId: "node-b" } },
-        { type: "down", instance: { service: "math", nodeId: "node-a" } },
+        { type: "up", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
+        { type: "up", instance: { service: "math", nodeId: "node-b", meta: instanceMeta } },
+        { type: "down", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
       ]);
     }
   });
@@ -69,14 +70,14 @@ describe("Watcher", () => {
         watcher.watch(service, handler);
       }
 
-      source.add("math", "node-a");
+      source.add("math", "node-a", instanceMeta);
 
       watcher.removeSource(source);
       watcher.removeSource(source);
 
       assert.deepEqual(events, [
-        { type: "up", instance: { service: "math", nodeId: "node-a" } },
-        { type: "down", instance: { service: "math", nodeId: "node-a" } },
+        { type: "up", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
+        { type: "down", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
       ]);
     }
   });
@@ -84,7 +85,7 @@ describe("Watcher", () => {
   test("global watch replays observed instances", () => {
     const watcher = new Watcher();
     const source = new Registry();
-    source.add("math", "node-a");
+    source.add("math", "node-a", instanceMeta);
 
     watcher.addSource(source);
 
@@ -92,7 +93,7 @@ describe("Watcher", () => {
     watcher.watch((event) => events.push(event));
 
     assert.deepEqual(events, [
-      { type: "up", instance: { service: "math", nodeId: "node-a" } },
+      { type: "up", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
     ]);
   });
 
@@ -103,11 +104,11 @@ describe("Watcher", () => {
 
     watcher.watch((event) => events.push(event));
 
-    source.add("math", "node-a");
+    source.add("math", "node-a", instanceMeta);
     watcher.addSource(source);
 
     assert.deepEqual(events, [
-      { type: "up", instance: { service: "math", nodeId: "node-a" } },
+      { type: "up", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } },
     ]);
   });
 
@@ -118,12 +119,12 @@ describe("Watcher", () => {
     const unsubscribe = watcher.watch((event) => events.push(event));
 
     watcher.addSource(source);
-    source.add("math", "node-a");
+    source.add("math", "node-a", instanceMeta);
     const before = events.length;
 
     unsubscribe();
     unsubscribe();
-    source.add("math", "node-b");
+    source.add("math", "node-b", instanceMeta);
 
     assert.equal(events.length, before);
   });
@@ -138,10 +139,10 @@ describe("Watcher", () => {
     watcher.watch((event) => globalEvents.push(event));
     watcher.watch("math", (event) => serviceEvents.push(event));
 
-    source.add("echo", "node-a");
+    source.add("echo", "node-a", instanceMeta);
 
     assert.deepEqual(globalEvents, [
-      { type: "up", instance: { service: "echo", nodeId: "node-a" } },
+      { type: "up", instance: { service: "echo", nodeId: "node-a", meta: instanceMeta } },
     ]);
     assert.deepEqual(serviceEvents, []);
   });
@@ -151,12 +152,12 @@ describe("Watcher", () => {
     const source = new Registry();
 
     watcher.addSource(source);
-    source.add("math", "node-a");
-    source.add("echo", "node-b");
+    source.add("math", "node-a", instanceMeta);
+    source.add("echo", "node-b", instanceMeta);
 
     assert.deepEqual(watcher.instances(), [
-      { service: "math", nodeId: "node-a" },
-      { service: "echo", nodeId: "node-b" },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
+      { service: "echo", nodeId: "node-b", meta: instanceMeta },
     ]);
   });
 
@@ -165,53 +166,44 @@ describe("Watcher", () => {
     const source = new Registry();
 
     watcher.addSource(source);
-    source.add("math", "node-a");
-    source.add("echo", "node-b");
+    source.add("math", "node-a", instanceMeta);
+    source.add("echo", "node-b", instanceMeta);
 
     assert.deepEqual(watcher.instances("math"), [
-      { service: "math", nodeId: "node-a" },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
     ]);
     assert.deepEqual(watcher.instances("nope"), []);
   });
 
-  test("instances and watch events hand out frozen instances", () => {
+  test("hands out the instance as it was when the change happened", () => {
     const watcher = new Watcher();
     const source = new Registry();
     const seen: string[] = [];
-    let rejected: unknown;
+    const candidate: InstanceMeta = {
+      stateful: false,
+      startup: 0,
+      phase: "candidate",
+    };
 
     watcher.addSource(source);
     watcher.watch("math", (event) => seen.push(event.instance.service));
-    source.add("math", "node-a");
+    source.add("math", "node-a", candidate);
 
-    const listed = watcher.instances()[0] as { service: string };
+    const listed = watcher.instances("math")[0];
 
-    assert.equal(Object.isFrozen(listed), true);
-    assert.throws(() => {
-      listed.service = "hacked";
-    }, TypeError);
-    assert.equal(watcher.instances()[0], listed);
+    source.add("math", "node-a", instanceMeta);
+    source.add("echo", "node-b", instanceMeta);
 
-    watcher.watch("math", (event) => {
-      try {
-        (event.instance as { service: string }).service = "hacked";
-      } catch (err) {
-        rejected = err;
-      }
-    });
-
-    assert.equal(rejected instanceof TypeError, true);
-
-    source.add("echo", "node-b");
-
-    assert.deepEqual(seen, ["math"]);
+    assert.equal(listed.meta.phase, "candidate");
+    assert.equal(watcher.instances("math")[0].meta.phase, "owner");
+    assert.deepEqual(seen, ["math", "math"]);
     assert.deepEqual(watcher.instances(), [
-      { service: "math", nodeId: "node-a" },
-      { service: "echo", nodeId: "node-b" },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
+      { service: "echo", nodeId: "node-b", meta: instanceMeta },
     ]);
     assert.deepEqual(source.snapshot(), [
-      { service: "math", nodeId: "node-a" },
-      { service: "echo", nodeId: "node-b" },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
+      { service: "echo", nodeId: "node-b", meta: instanceMeta },
     ]);
   });
 
@@ -225,14 +217,14 @@ describe("Watcher", () => {
     watcher.watch((event) => globalEvents.push(event));
     watcher.watch("math", (event) => mathEvents.push(event));
 
-    source.add("math", "node-a");
+    source.add("math", "node-a", instanceMeta);
     watcher.close();
-    source.add("echo", "node-b");
+    source.add("echo", "node-b", instanceMeta);
 
-    const up = { type: "up", instance: { service: "math", nodeId: "node-a" } };
+    const up = { type: "up", instance: { service: "math", nodeId: "node-a", meta: instanceMeta } };
     const down = {
       type: "down",
-      instance: { service: "math", nodeId: "node-a" },
+      instance: { service: "math", nodeId: "node-a", meta: instanceMeta },
     };
 
     assert.deepEqual(globalEvents, [up, down]);
@@ -262,7 +254,7 @@ describe("Watcher", () => {
 
     watcher.watch(() => global.push("second"));
 
-    source.add("math", "node-a");
+    source.add("math", "node-a", instanceMeta);
 
     assert.deepEqual(service, ["first", "second"]);
     assert.deepEqual(global, ["first", "second"]);
@@ -278,7 +270,7 @@ describe("Watcher", () => {
     watcher.watch("math", (event) => events.push(event));
     watcher.removeSource(source);
 
-    source.add("math", "node-a");
+    source.add("math", "node-a", instanceMeta);
 
     assert.deepEqual(events, []);
   });
@@ -287,6 +279,7 @@ describe("Watcher", () => {
     const script = `
 import { Watcher } from "./watcher.ts";
 import { NodeLocal } from "./nodelocal.ts";
+import { register } from "./testutil.ts";
 
 const local = new NodeLocal("local-node");
 const watcher = new Watcher();
@@ -296,7 +289,7 @@ watcher.watch("math", () => {
   throw new Error("boom-watch");
 });
 
-local.register("math", { add: (a, b) => a + b });
+register(local, "math", { add: (a, b) => a + b });
 
 setTimeout(() => console.log("survived"), 100);
 `;
@@ -328,7 +321,7 @@ setTimeout(() => console.log("survived"), 100);
     });
     watcher.watch((event) => global.push(event.type));
 
-    local.add("math", "node-a");
+    local.add("math", "node-a", instanceMeta);
     local.remove("math", "node-a");
 
     assert.deepEqual(errors.map((error) => (error as Error).message), [

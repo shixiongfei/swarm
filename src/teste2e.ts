@@ -30,7 +30,7 @@ export class Peer {
       [
         "--input-type=module",
         "-e",
-        `import { createNode } from ${JSON.stringify(entry)};\n${source}`,
+        `import { createNode, defineService } from ${JSON.stringify(entry)};\n${source}`,
       ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );

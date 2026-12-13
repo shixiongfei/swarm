@@ -16,12 +16,13 @@ import { chunk } from "./chunk.ts";
 import { changesFrame } from "./frame.ts";
 import type { Change } from "./envelope.ts";
 import type { SwarmError } from "./errors.ts";
+import { instanceMeta } from "./testutil.ts";
 
-const up = (service: string, meta?: Record<string, unknown>): Change => ({
+const up = (service: string): Change => ({
   t: "up",
   from: "node-a",
   service,
-  ...(meta === undefined ? {} : { meta }),
+  meta: instanceMeta,
 });
 
 describe("chunk", () => {
@@ -38,7 +39,7 @@ describe("chunk", () => {
 
   test("splits a frame that exceeds the limit without losing order", () => {
     const items = Array.from({ length: 9 }, (_, i) =>
-      up(`svc-${i}`, { blob: "x".repeat(3 * 1024 * 1024) }),
+      up(`${i}${"x".repeat(3 * 1024 * 1024)}`),
     );
 
     const { chunks, dropped } = chunk(items, changesFrame);
@@ -91,7 +92,7 @@ describe("chunk", () => {
   });
 
   test("drops a single item that cannot fit in one frame", () => {
-    const items = [up("huge", { blob: "x".repeat(maxEnvelopeSize) })];
+    const items = [up("x".repeat(maxEnvelopeSize))];
     const { chunks, dropped } = chunk(items, changesFrame);
 
     assert.equal(chunks.length, 0);
@@ -99,14 +100,5 @@ describe("chunk", () => {
     assert.equal(dropped[0].item, items[0]);
     assert.equal((dropped[0].error as SwarmError).code, "ENVELOPE_INVALID");
     assert.equal(dropped[0].error.message, "envelope is too large");
-  });
-
-  test("drops a single item that cannot be encoded", () => {
-    const items = [up("broken", { fn: () => undefined })];
-    const { chunks, dropped } = chunk(items, changesFrame);
-
-    assert.equal(chunks.length, 0);
-    assert.equal(dropped.length, 1);
-    assert.equal((dropped[0].error as SwarmError).code, "ENVELOPE_INVALID");
   });
 });

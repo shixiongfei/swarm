@@ -17,10 +17,21 @@ import { defineService } from "./shared.ts";
 import { createFeed, sharedTopic } from "./feed.ts";
 import { snapshotMethod } from "./store.ts";
 import type { CallResult } from "./router.ts";
-import { freePort, waitFor } from "./testutil.ts";
+import { freePort, instanceMeta, unregister, serve, waitFor } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
 import type { PassiveMode } from "./envelope.ts";
+
+function owns(node: Node, service: string) {
+  return node
+    .registrations()
+    .some(
+      (instance) =>
+        instance.service === service &&
+        instance.nodeId === node.nodeId &&
+        instance.meta.phase === "owner",
+    );
+}
 
 function counterService(resetState?: boolean) {
   return defineService({
@@ -68,7 +79,7 @@ describe("defineService", () => {
       }),
     });
 
-    await seeded.serve(42).attach(node);
+    await seeded.serve(node, 42);
 
     const view = seeded.follow(node);
 
@@ -107,7 +118,7 @@ describe("defineService", () => {
     assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
     assert.equal(view.local.state, undefined);
 
-    await counter.serve().attach(a);
+    await counter.serve(a);
     await view.ready();
 
     assert.equal(view.local.state, 0);
@@ -139,7 +150,7 @@ describe("defineService", () => {
 
     assert.equal(view.local.state, 3);
 
-    a.register("broken", {
+    serve(a, "broken", {
       $snapshot: () => {
         throw new SwarmError("failed", "FAILED", "boom", false);
       },
@@ -179,7 +190,7 @@ describe("defineService", () => {
       b.close();
     });
 
-    await items.serve().attach(a);
+    await items.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "items"),
     );
@@ -236,7 +247,7 @@ describe("defineService", () => {
       }),
     });
 
-    await clock.serve().attach(a);
+    await clock.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "clock"),
     );
@@ -288,7 +299,7 @@ describe("defineService", () => {
       }),
     });
 
-    await clock.serve().attach(a);
+    await clock.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "rebind"),
     );
@@ -347,7 +358,7 @@ describe("defineService", () => {
       }),
     });
 
-    await player.serve().attach(a);
+    await player.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "player"),
     );
@@ -400,7 +411,7 @@ describe("defineService", () => {
       }),
     });
 
-    await bag.serve().attach(a);
+    await bag.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "bag"),
     );
@@ -447,7 +458,7 @@ describe("defineService", () => {
       }),
     });
 
-    await player.serve().attach(a);
+    await player.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "gap"),
     );
@@ -484,7 +495,7 @@ describe("defineService", () => {
       }),
     });
 
-    await player.serve().attach(node);
+    await player.serve(node);
 
     const view = player.follow(node);
 
@@ -524,7 +535,7 @@ describe("defineService", () => {
       }),
     });
 
-    await frozen.serve().attach(a);
+    await frozen.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "frozen"),
     );
@@ -593,7 +604,7 @@ describe("defineService", () => {
       }),
     });
 
-    await shaped.serve().attach(a);
+    await shaped.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "shaped"),
     );
@@ -634,11 +645,7 @@ describe("defineService", () => {
       },
     });
 
-    const service = player.serve();
-
-    assert.throws(() => service.state, /not the state owner/);
-
-    await service.attach(node);
+    const service = await player.serve(node);
 
     const view = player.follow(node);
 
@@ -682,46 +689,36 @@ describe("defineService", () => {
       state: () => ({ hp: 100 }),
     });
 
-    const service = player.serve();
-
-    await assert.rejects(player.serve().attach(draining), {
+    await assert.rejects(player.serve(draining), {
       code: "CLOSED",
       message: "node is draining",
     });
 
     await pending;
 
-    await assert.rejects(service.attach(closed), {
+    await assert.rejects(player.serve(closed), {
       code: "CLOSED",
       message: "node is closed",
     });
 
-    assert.equal(service.status, "idle");
-    assert.throws(() => service.state, /not the state owner/);
+    const service = await player.serve(node);
 
-    await service.attach(node);
+    await assert.rejects(player.serve(node), {
+      code: "SERVICE_DUPLICATE",
+    });
 
-    await assert.rejects(service.attach(node), { code: "SERVICE_ATTACHED" });
-
-    const second = player.serve();
-
-    await assert.rejects(second.attach(node), { code: "SERVICE_DUPLICATE" });
-
-    assert.equal(second.status, "idle");
     assert.equal(service.status, "ready");
     assert.equal(service.state.get().hp, 100);
 
-    await assert.rejects(player.serve().attach(leaf), {
+    await assert.rejects(player.serve(leaf), {
       code: "STATEFUL_ON_LEAF",
       message: "stateful service player cannot attach to a leaf node",
     });
 
-    const stateless = defineService({
+    const stateless = await defineService({
       name: "leaf-worker",
       actions: () => ({ id: () => "leaf" }),
-    }).serve();
-
-    await stateless.attach(leaf);
+    }).serve(leaf);
 
     assert.equal(stateless.status, "ready");
   });
@@ -752,7 +749,7 @@ describe("defineService", () => {
     assert.doesNotThrow(() => stateful.follow(node));
     assert.doesNotThrow(() => stateless.follow(leaf));
 
-    await stateless.serve().attach(leaf);
+    await stateless.serve(leaf);
     const view = stateless.follow(leaf);
 
     await view.ready({ timeout: 500 });
@@ -771,7 +768,7 @@ describe("defineService", () => {
     });
 
     await assert.rejects(
-      bad.serve().attach(node),
+      bad.serve(node),
       (error: SwarmError) =>
         error.code === "ENVELOPE_INVALID" &&
         error.message === "maps and sets cannot be encoded",
@@ -798,7 +795,7 @@ describe("defineService", () => {
       }),
     });
 
-    await good.serve().attach(node);
+    await good.serve(node);
 
     const view = good.follow(node);
 
@@ -835,7 +832,7 @@ describe("defineService", () => {
       }),
     });
 
-    await same.serve().attach(node);
+    await same.serve(node);
 
     const view = same.follow(node);
 
@@ -871,7 +868,7 @@ describe("defineService", () => {
       }),
     });
 
-    await player.serve().attach(a);
+    await player.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "no-diff"),
     );
@@ -923,7 +920,7 @@ describe("defineService", () => {
       }),
     });
 
-    const service = await player.serve().attach(a);
+    const service = await player.serve(a);
 
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "in-place"),
@@ -967,7 +964,7 @@ describe("defineService", () => {
 
     b.events.on("error", (error) => errors.push(error));
 
-    await counter.serve().attach(a);
+    await counter.serve(a);
 
     const view = counter.follow(b);
 
@@ -1000,7 +997,7 @@ describe("defineService", () => {
 
     b.events.on("error", (error) => errors.push(error));
 
-    a.register("manual", { $snapshot: () => ({ version: 1, value: 5 }) });
+    serve(a, "manual", { $snapshot: () => ({ version: 1, value: 5 }) });
 
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "manual"),
@@ -1033,7 +1030,7 @@ describe("defineService", () => {
 
     b.events.on("error", (error) => errors.push(error));
 
-    a.register("broken", {
+    serve(a, "broken", {
       $snapshot: () => {
         throw new SwarmError("failed", "FAILED", "boom", false);
       },
@@ -1093,9 +1090,9 @@ describe("defineService", () => {
       b.close();
     });
 
-    await counter.serve().attach(a);
-    await plain.serve().attach(a);
-    await lazy.serve().attach(a);
+    await counter.serve(a);
+    await plain.serve(a);
+    await lazy.serve(a);
     await waitFor(() =>
       b
         .registrations()
@@ -1132,8 +1129,8 @@ describe("defineService", () => {
       b.close();
     });
 
-    await worker.serve().attach(a);
-    await worker.serve().attach(b);
+    await worker.serve(a);
+    await worker.serve(b);
     await waitFor(
       () =>
         a
@@ -1166,8 +1163,8 @@ describe("defineService", () => {
       b.close();
     });
 
-    await worker.serve().attach(a);
-    await worker.serve().attach(b);
+    await worker.serve(a);
+    await worker.serve(b);
     await waitFor(
       () =>
         a
@@ -1217,12 +1214,12 @@ describe("defineService", () => {
 
       const counter = counterService(scenario.resetState);
 
-      await counter.serve().attach(a);
-      await counter.serve().attach(b);
+      await counter.serve(a);
+      await counter.serve(b);
 
-      await waitFor(() => a.has("counter") !== b.has("counter"));
+      await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
 
-      const owner = a.has("counter") ? a : b;
+      const owner = owns(a, "counter") ? a : b;
       const standby = owner === a ? b : a;
       const view = counter.follow(standby);
 
@@ -1234,7 +1231,7 @@ describe("defineService", () => {
       await waitFor(() => view.local.state === 5);
 
       owner.close();
-      await waitFor(() => standby.has("counter"), 3000);
+      await waitFor(() => owns(standby, "counter"), 3000);
 
       assert.equal(await view.remote().value(), scenario.expected);
 
@@ -1294,9 +1291,7 @@ describe("defineService", () => {
       node.events.on("error", (error) => errors.push(error));
     }
 
-    const services = defs.map((def) => def.serve());
-
-    await services[0].attach(ranked[0]);
+    const services = [await defs[0].serve(ranked[0])];
 
     await Promise.all(
       ranked
@@ -1304,15 +1299,15 @@ describe("defineService", () => {
         .map((node) => node.waitFor("counter", { timeout: 2000 })),
     );
 
-    await services[1].attach(ranked[1]);
-    await services[2].attach(ranked[2]);
+    services.push(await defs[1].serve(ranked[1]));
+    services.push(await defs[2].serve(ranked[2]));
 
     await waitFor(() => ranked[0].has("counter"));
     assert.equal(errors.length, 0);
 
-    services[0].detach();
+    services[0].stop();
 
-    await waitFor(() => ranked[2].has("counter"), 3000);
+    await waitFor(() => errors.length === 1, 3000);
 
     assert.equal(errors.length, 1);
     assert.equal(errors[0].message, "initial boom");
@@ -1330,12 +1325,12 @@ describe("defineService", () => {
       b.close();
     });
 
-    await counter.serve().attach(a);
-    await counter.serve().attach(b);
+    await counter.serve(a);
+    await counter.serve(b);
 
-    await waitFor(() => a.has("counter") !== b.has("counter"));
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
 
-    const owner = a.has("counter") ? a : b;
+    const owner = owns(a, "counter") ? a : b;
     const standby = owner === a ? b : a;
     const view = counter.follow(standby);
 
@@ -1345,7 +1340,7 @@ describe("defineService", () => {
     await waitFor(() => view.local.state === 5);
 
     owner.close();
-    await waitFor(() => standby.has("counter"), 3000);
+    await waitFor(() => owns(standby, "counter"), 3000);
 
     assert.equal(await view.remote().value(), 0);
 
@@ -1362,17 +1357,21 @@ describe("defineService", () => {
 
     const counter = counterService();
 
-    await counter.serve().attach(a);
-    await waitFor(() => a.has("counter"));
+    await counter.serve(a);
+    await waitFor(() => owns(a, "counter"));
 
-    b.register("counter", { value: () => 0 }, { startup: 0 });
-    await waitFor(() => !a.has("counter"), 3000);
+    serve(b, "counter", { value: () => 0 }, {
+      stateful: true,
+      startup: 0,
+      phase: "owner",
+    });
+    await waitFor(() => !owns(a, "counter"), 3000);
 
-    assert.equal(a.has("counter"), false);
+    assert.equal(owns(a, "counter"), false);
     assert.equal(
       a.snapshot().services.filter((instance) => instance.service === "counter")
         .length,
-      1,
+      2,
     );
   });
 
@@ -1398,43 +1397,19 @@ describe("defineService", () => {
       }),
     });
 
-    await counter.serve().attach(a);
-    await waitFor(() => a.has("counter"));
+    await counter.serve(a);
+    await waitFor(() => owns(a, "counter"));
 
     await waitFor(() =>
       b.registrations().some((instance) => instance.nodeId === a.nodeId),
     );
 
-    await counter.serve().attach(b);
-    await waitFor(() => a.has("counter") !== b.has("counter"));
+    await counter.serve(b);
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
 
     assert.equal(inits, 1);
   });
 
-  test("detaches the service when the attach is still in flight", async (t) => {
-    const { a, b } = await pair("shared-detach-attaching");
-
-    t.after(() => {
-      a.close();
-      b.close();
-    });
-
-    const counter = counterService();
-    const service = counter.serve();
-    const pending = service.attach(a);
-
-    service.detach();
-    await pending;
-
-    assert.equal(a.has("counter"), false);
-    assert.equal(service.status, "idle");
-    assert.equal(service.node, undefined);
-
-    await service.attach(b);
-    await waitFor(() =>
-      b.registrations().some((instance) => instance.service === "counter"),
-    );
-  });
 
   test("republishes the winner's state once it is left alone", async (t) => {
     const { a, b } = await pair("shared-assert");
@@ -1446,11 +1421,11 @@ describe("defineService", () => {
 
     const counter = counterService();
 
-    await counter.serve().attach(a);
-    await counter.serve().attach(b);
-    await waitFor(() => a.has("counter") !== b.has("counter"));
+    await counter.serve(a);
+    await counter.serve(b);
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
 
-    const owner = a.has("counter") ? a : b;
+    const owner = owns(a, "counter") ? a : b;
     const standby = owner === a ? b : a;
     let publishes = 0;
 
@@ -1458,11 +1433,11 @@ describe("defineService", () => {
       publishes++;
     });
 
-    standby.register(
-      "counter",
-      { value: () => 0 },
-      { startup: Number.MAX_SAFE_INTEGER },
-    );
+    standby.register("counter", {}, {
+      stateful: true,
+      startup: Number.MAX_SAFE_INTEGER,
+      phase: "owner",
+    });
     await waitFor(
       () =>
         owner
@@ -1472,7 +1447,7 @@ describe("defineService", () => {
 
     assert.equal(publishes, 0);
 
-    standby.unregister("counter");
+    unregister(standby, "counter");
     await waitFor(() => publishes > 0, 3000);
 
     assert.ok(publishes >= 1);
@@ -1500,15 +1475,14 @@ describe("defineService", () => {
     t.after(() => node.close());
 
     const counter = counterService();
-    const owner = counter.serve();
-    await owner.attach(node);
+    const owner = await counter.serve(node);
 
     const first = counter.follow(node);
     await first.ready();
     assert.equal(first.local.state, 0);
 
-    owner.detach();
-    await waitFor(() => !node.has("counter"));
+    owner.stop();
+    await waitFor(() => !owns(node, "counter"));
 
     const view = counter.follow(node);
     assert.equal(view.local.state, 0);
@@ -1520,7 +1494,7 @@ describe("defineService", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
     assert.equal(settled, false);
 
-    await counter.serve().attach(node);
+    await counter.serve(node);
     await view.ready();
     assert.equal(settled, true);
   });
@@ -1580,7 +1554,7 @@ describe("defineService", () => {
         error instanceof SwarmError && error.code === "CANCELLED",
     );
 
-    node.register("counter", { $snapshot: () => new Promise(() => {}) });
+    serve(node, "counter", { $snapshot: () => new Promise(() => {}) });
 
     await assert.rejects(
       Promise.race([
@@ -1641,7 +1615,7 @@ describe("defineService", () => {
     assert.equal(typeof unsubscribe, "function");
     assert.deepEqual(seen, []);
 
-    await counter.serve().attach(a);
+    await counter.serve(a);
     await waitFor(() => seen.length === 1);
     await view.ready();
     assert.equal(view.local.state, 0);
@@ -1695,7 +1669,7 @@ describe("defineService", () => {
       b.close();
     });
 
-    await counter.serve().attach(a);
+    await counter.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "counter"),
     );
@@ -1791,7 +1765,7 @@ describe("defineService", () => {
     });
 
     await assert.rejects(
-      reserved.serve().attach(node),
+      reserved.serve(node),
       (error: SwarmError) =>
         error instanceof SwarmError && error.code === "RESERVED_ACTION",
     );
@@ -1802,7 +1776,7 @@ describe("defineService", () => {
         actions: () => ({ [name]: () => name }),
       });
 
-      await service.serve().attach(node);
+      await service.serve(node);
       assert.equal(await service.follow(node).remote()[name](), name);
     }
 
@@ -1818,7 +1792,7 @@ describe("defineService", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
     assert.equal(settled, false);
 
-    await plain.serve().attach(node);
+    await plain.serve(node);
     await view.ready();
     assert.equal(settled, true);
 
@@ -1847,7 +1821,7 @@ describe("defineService", () => {
       b.close();
     });
 
-    await counter.serve().attach(a);
+    await counter.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "counter"),
     );
@@ -1867,7 +1841,10 @@ describe("defineService", () => {
 
   test("pulls again when a gap lands while a pull is in flight", async () => {
     let receive!: (input: unknown) => void;
-    let rise!: (event: { type: "up" | "down"; instance: never }) => void;
+    let rise!: (event: {
+      type: "up" | "down";
+      instance: { service: string; nodeId: string; meta: typeof instanceMeta };
+    }) => void;
     let answer!: (value: unknown) => void;
     const calls: unknown[][] = [];
 
@@ -1898,7 +1875,10 @@ describe("defineService", () => {
     feed.start();
 
     receive({ version: 1, value: { v: 1 } });
-    rise({ type: "up", instance: undefined as never });
+    rise({
+      type: "up",
+      instance: { service: "gap-pull", nodeId: "n1", meta: instanceMeta },
+    });
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     assert.deepEqual(calls, [[1]]);
@@ -1926,12 +1906,12 @@ describe("defineService", () => {
       b.close();
     });
 
-    await counter.serve().attach(a);
-    await counter.serve().attach(b);
+    await counter.serve(a);
+    await counter.serve(b);
 
-    await waitFor(() => a.has("counter") !== b.has("counter"));
+    await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
 
-    const owner = a.has("counter") ? a : b;
+    const owner = owns(a, "counter") ? a : b;
     const follower = owner === a ? b : a;
     const view = counter.follow(follower);
 
@@ -1951,7 +1931,7 @@ describe("defineService", () => {
     );
 
     owner.close();
-    await waitFor(() => follower.has("counter"), 3000);
+    await waitFor(() => owns(follower, "counter"), 3000);
 
     await waitFor(async () => {
       const reply = (await follower.call("counter", snapshotMethod, [null])) as {
@@ -1995,7 +1975,7 @@ describe("defineService", () => {
       }),
     });
 
-    await probe.serve().attach(a);
+    await probe.serve(a);
     await a.call("probe", "seed", []);
 
     const reply = (await a.call("probe", "dirty", [])) as {
@@ -2026,7 +2006,7 @@ describe("defineService", () => {
       }),
     });
 
-    await counter.serve().attach(a);
+    await counter.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "counter"),
     );
@@ -2077,28 +2057,26 @@ describe("defineService", () => {
       b.close();
     });
 
-    const provider = worker.serve();
-    await provider.attach(b);
+    const provider = await worker.serve(b);
     await waitFor(() =>
       a.registrations().some((instance) => instance.service === "worker"),
     );
 
-    await counter.serve().attach(a);
-    await api.serve().attach(a);
+    await counter.serve(a);
+    await api.serve(a);
 
-    assert.equal(a.has("counter"), true);
-    assert.equal(a.has("api"), true);
+    assert.equal(owns(a, "counter"), true);
+    assert.equal(owns(a, "api"), true);
 
-    provider.detach();
-    await waitFor(() => !a.has("counter") && !a.has("api"));
+    provider.stop();
+    await waitFor(() => !owns(a, "counter") && !owns(a, "api"));
 
-    await late.serve().attach(a);
+    await late.serve(a);
 
-    assert.equal(a.has("late"), false);
+    assert.equal(owns(a, "late"), false);
 
-    const resumed = worker.serve();
-    await resumed.attach(b);
-    await waitFor(() => a.has("counter") && a.has("api") && a.has("late"));
+    const resumed = await worker.serve(b);
+    await waitFor(() => owns(a, "counter") && owns(a, "api") && owns(a, "late"));
 
     assert.equal(await counter.follow(a).remote().value(), 0);
     assert.equal(await api.follow(a).remote().ping(), "pong");
@@ -2115,18 +2093,16 @@ describe("defineService", () => {
       },
     });
 
-    const slowService = slow.serve();
-    const pending = slowService.attach(a);
+    const pending = slow.serve(a);
 
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    resumed.detach();
+    resumed.stop();
     await pending;
 
-    assert.equal(a.has("slow"), false);
-    assert.equal(slowService.status, "waiting");
+    assert.equal(owns(a, "slow"), false);
   });
 
-  test("keeps a dependency chain registered across an owner handover", async (t) => {
+  test("recovers the dependency chain after an owner handover", async (t) => {
     const { a, b } = await pair("shared-requires-handover");
 
     const worker = defineService({
@@ -2165,50 +2141,49 @@ describe("defineService", () => {
       b.close();
     });
 
-    const onA = await worker.serve().attach(a);
-    const onB = await worker.serve().attach(b);
+    const onA = await worker.serve(a);
+    const onB = await worker.serve(b);
 
-    await waitFor(() => a.has("worker") !== b.has("worker"));
+    await waitFor(() => owns(a, "worker") !== owns(b, "worker"));
 
-    const owner = a.has("worker") ? a : b;
+    const owner = owns(a, "worker") ? a : b;
     const downstream = owner === a ? b : a;
     const remaining = owner === a ? b : a;
 
-    const counterService = counter.serve();
-    const apiService = api.serve();
-    const statelessService = stateless.serve();
-
-    await counterService.attach(downstream);
-    await apiService.attach(downstream);
-    await statelessService.attach(downstream);
+    const counterService = await counter.serve(downstream);
+    const apiService = await api.serve(downstream);
+    const statelessService = await stateless.serve(downstream);
     await waitFor(
       () =>
-        downstream.has("counter") &&
-        downstream.has("api") &&
-        downstream.has("stateless"),
+        owns(downstream, "counter") &&
+        owns(downstream, "api") &&
+        owns(downstream, "stateless"),
     );
 
-    const downs: string[] = [];
+    const flaps = new Set<string>();
 
     for (const service of ["counter", "api", "stateless"]) {
       downstream.watch(service, (event) => {
-        if (event.type === "down") {
-          downs.push(service);
+        if (event.type === "up" && event.instance.meta.phase === "candidate") {
+          flaps.add(service);
         }
       });
     }
 
-    (owner === a ? onA : onB).detach();
+    (owner === a ? onA : onB).stop();
 
-    await waitFor(() => remaining.has("worker"), 3000);
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    await waitFor(() => owns(remaining, "worker"), 3000);
+    await waitFor(
+      () =>
+        counterService.status === "ready" &&
+        apiService.status === "ready" &&
+        statelessService.status === "ready",
+      3000,
+    );
 
-    assert.deepEqual(downs, []);
-    assert.equal(counterService.status, "ready");
-    assert.equal(apiService.status, "ready");
-    assert.equal(statelessService.status, "ready");
-    assert.equal(downstream.has("counter"), true);
-    assert.equal(downstream.has("api"), true);
-    assert.equal(downstream.has("stateless"), true);
+    assert.deepEqual([...flaps].sort(), ["api", "counter", "stateless"]);
+    assert.equal(owns(downstream, "counter"), true);
+    assert.equal(owns(downstream, "api"), true);
+    assert.equal(owns(downstream, "stateless"), true);
   });
 });

@@ -43,13 +43,13 @@ export function frame(message: Envelope, durable = false) {
 export function upChange(instance: Instance): UpEnvelope {
   const { nodeId, service, meta } = instance;
 
-  return meta === undefined
-    ? { t: "up", from: nodeId, service }
-    : { t: "up", from: nodeId, service, meta };
+  return { t: "up", from: nodeId, service, meta };
 }
 
 export function downChange(instance: Instance): DownEnvelope {
-  return { t: "down", from: instance.nodeId, service: instance.service };
+  const { nodeId, service, meta } = instance;
+
+  return { t: "down", from: nodeId, service, meta };
 }
 
 export function changesFrame(items: Change[]) {

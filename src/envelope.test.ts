@@ -14,6 +14,7 @@ import { describe, test } from "node:test";
 import { parseEnvelope } from "./envelope.ts";
 import { errorKinds } from "./errors.ts";
 import type { Envelope } from "./envelope.ts";
+import { instanceMeta } from "./testutil.ts";
 
 describe("error helpers", () => {
   test("exposes error kinds as a frozen list", () => {
@@ -59,8 +60,8 @@ describe("parseEnvelope", () => {
       {
         t: "changes",
         items: [
-          { t: "up", from: "node-a", service: "math", meta: { build: 1 } },
-          { t: "down", from: "node-b", service: "math" },
+          { t: "up", from: "node-a", service: "math", meta: instanceMeta },
+          { t: "down", from: "node-b", service: "math", meta: instanceMeta },
         ],
       },
       {
@@ -140,8 +141,8 @@ describe("parseEnvelope", () => {
       { t: "changes" },
       { t: "changes", items: [] },
       { t: "changes", items: "up" },
-      { t: "changes", items: [{ t: "up", from: "node-a" }] },
-      { t: "changes", items: [{ t: "up", from: 1, service: "math" }] },
+      { t: "changes", items: [{ t: "up", from: "node-a", meta: instanceMeta }] },
+      { t: "changes", items: [{ t: "up", from: 1, service: "math", meta: instanceMeta }] },
       {
         t: "changes",
         items: [{ t: "up", from: "node-a", service: "math", meta: [] }],
@@ -150,7 +151,7 @@ describe("parseEnvelope", () => {
         t: "changes",
         items: [{ t: "up", from: "node-a", service: "math", meta: new Date() }],
       },
-      { t: "changes", items: [{ t: "down", service: "math" }] },
+      { t: "changes", items: [{ t: "down", service: "math", meta: instanceMeta }] },
       {
         t: "changes",
         items: [{ t: "peers", from: "node-a", members: [] }],

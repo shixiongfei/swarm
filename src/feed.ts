@@ -63,7 +63,7 @@ export function createFeed<T>(
       unsubscribes.push(
         node.subscribe(topic, feed.apply),
         node.watch(name, (event) => {
-          if (event.type === "up") {
+          if (event.type === "up" && event.instance.meta.phase === "owner") {
             void feed.pull();
           }
         }),

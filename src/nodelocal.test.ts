@@ -14,23 +14,24 @@ import { describe, test } from "node:test";
 import { NodeLocal } from "./nodelocal.ts";
 import type { SwarmError } from "./errors.ts";
 import type { WatchEvent } from "./registry.ts";
+import { instanceMeta, register } from "./testutil.ts";
 
 describe("NodeLocal", () => {
   test("register returns an instance owned by the node", () => {
     const local = new NodeLocal("node-a");
-    const instance = local.register("math", { add: () => 1 }, { build: 1 });
+    const instance = register(local, "math", { add: () => 1 }, instanceMeta);
 
     assert.deepEqual(instance, {
       service: "math",
       nodeId: "node-a",
-      meta: { build: 1 },
+      meta: instanceMeta,
     });
     assert.equal(local.has("math"), true);
   });
 
   test("unregister returns the removed instance", () => {
     const local = new NodeLocal("node-a");
-    const instance = local.register("math", { add: () => 1 });
+    const instance = register(local, "math", { add: () => 1 });
 
     assert.deepEqual(local.unregister("math"), instance);
     assert.equal(local.has("math"), false);
@@ -40,23 +41,24 @@ describe("NodeLocal", () => {
   test("registrations returns the instances of the node", () => {
     const local = new NodeLocal("node-a");
 
-    local.register("math", { add: () => 1 });
-    local.register("echo", { ping: () => "pong" });
+    register(local, "math", { add: () => 1 });
+    register(local, "echo", { ping: () => "pong" });
 
     assert.deepEqual(local.registrations(), [
-      { service: "math", nodeId: "node-a" },
-      { service: "echo", nodeId: "node-a" },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
+      { service: "echo", nodeId: "node-a", meta: instanceMeta },
     ]);
   });
 
   test("global watch replays registrations and receives updates", () => {
     const local = new NodeLocal("node-a");
-    const math = local.register("math", { add: () => 1 });
+    const math = register(local, "math", { add: () => 1 });
     const events: WatchEvent[] = [];
 
     local.watch((event) => events.push(event));
 
-    const echo = local.register("echo", { ping: () => "pong" });
+    const echo = register(local, "echo", { ping: () => "pong" });
+
     local.unregister("math");
 
     assert.deepEqual(events, [
@@ -68,7 +70,7 @@ describe("NodeLocal", () => {
 
   test("close emits down and rejects operations", () => {
     const local = new NodeLocal("node-a");
-    const instance = local.register("math", { add: () => 1 });
+    const instance = register(local, "math", { add: () => 1 });
     const events: WatchEvent[] = [];
 
     local.watch((event) => events.push(event));
@@ -80,7 +82,7 @@ describe("NodeLocal", () => {
     ]);
     assert.equal(local.has("math"), false);
     assert.throws(
-      () => local.register("echo", { ping: () => "pong" }),
+      () => register(local, "echo", { ping: () => "pong" }),
       (err: SwarmError) => err.kind === "rejected",
     );
   });

@@ -10,11 +10,11 @@
  */
 
 import { hasOwn, isObject } from "./object.ts";
-import { isMetaData } from "./registry.ts";
+import { isInstanceMeta } from "./registry.ts";
 import { isTimeout } from "./timeout.ts";
 import { errorCodes, errorKinds } from "./errors.ts";
 import type { ErrorCode, ErrorKind } from "./errors.ts";
-import type { MetaData } from "./registry.ts";
+import type { InstanceMeta } from "./registry.ts";
 
 const majorVersion = 1;
 const minorVersion = 0;
@@ -30,7 +30,7 @@ const Code = Symbol("code");
 
 type Tokens = {
   [Unknown]: unknown;
-  [Meta]: MetaData;
+  [Meta]: InstanceMeta;
   [Kind]: ErrorKind;
   [Code]: ErrorCode;
 };
@@ -66,12 +66,11 @@ export function isPassiveMode(value: unknown): value is PassiveMode {
 }
 
 export const fieldIds: Record<string, number> = {
-  meta: 1,
-  target: 2,
-  timeout: 3,
-  ttl: 4,
-  passive: 5,
-  code: 6,
+  target: 1,
+  timeout: 2,
+  ttl: 3,
+  passive: 4,
+  code: 5,
 };
 
 export const nameOfId = new Map<number, string>();
@@ -112,12 +111,13 @@ function shape<
 const up = shape(13, "up", {
   from: String,
   service: String,
-  meta: optional(Meta),
+  meta: Meta,
 });
 
 const down = shape(14, "down", {
   from: String,
   service: String,
+  meta: Meta,
 });
 
 const pub = shape(15, "pub", {
@@ -302,13 +302,15 @@ function isUp(message: UpEnvelope) {
   return (
     typeof message.from === "string" &&
     typeof message.service === "string" &&
-    isMetaData(message.meta)
+    isInstanceMeta(message.meta)
   );
 }
 
 function isDown(message: DownEnvelope) {
   return (
-    typeof message.from === "string" && typeof message.service === "string"
+    typeof message.from === "string" &&
+    typeof message.service === "string" &&
+    isInstanceMeta(message.meta)
   );
 }
 

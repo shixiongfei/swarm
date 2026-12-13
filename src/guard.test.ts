@@ -14,7 +14,7 @@ import { describe, test } from "node:test";
 import { guard } from "./guard.ts";
 import { SwarmError } from "./errors.ts";
 import { Node } from "./node.ts";
-import { freePort } from "./testutil.ts";
+import { freePort, serve } from "./testutil.ts";
 import type { CallContext } from "./local.ts";
 
 const ctx: CallContext = {
@@ -186,7 +186,7 @@ describe("guard", () => {
       b.close();
     });
 
-    a.register("wallet", {
+    serve(a, "wallet", {
       charge: guard(
         (_ctx: CallContext, _userId: string) => "quota exhausted",
         (_ctx: CallContext, _userId: string, _amount: number) => 0,

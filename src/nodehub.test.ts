@@ -14,7 +14,7 @@ import { describe, test } from "node:test";
 import { Worker } from "node:worker_threads";
 import type { Transferable } from "node:worker_threads";
 import { Node } from "./node.ts";
-import { waitFor, within } from "./testutil.ts";
+import { serve, waitFor, within } from "./testutil.ts";
 import type { SwarmError } from "./errors.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { WatchEvent } from "./registry.ts";
@@ -30,12 +30,12 @@ function createWorker(role: Role, cluster: string) {
 const { parentPort, workerData } = require("node:worker_threads");
 
 (async () => {
-  const { createNode } = await import(${JSON.stringify(source)});
+  const { createNode, defineService } = await import(${JSON.stringify(source)});
   const node = createNode({ cluster: workerData.cluster });
   const port = workerData.port;
 
   if (${JSON.stringify(role)} === "server") {
-    node.register("echo", { ping: (_ctx, value) => value * 2 });
+    await defineService({ name: "echo", actions: () => ({ ping: (_ctx, value) => value * 2 }) }).serve(node);
     node.subscribe("news", (data) => parentPort.postMessage({ kind: "news", value: data }));
     node.attach(port);
     return;
@@ -49,12 +49,12 @@ const { parentPort, workerData } = require("node:worker_threads");
 
   if (${JSON.stringify(role)} === "late") {
     node.attach(port);
-    node.register("late", { ping: () => 1 });
+    await defineService({ name: "late", actions: () => ({ ping: () => 1 }) }).serve(node);
     return;
   }
 
   if (${JSON.stringify(role)} === "self") {
-    node.register("self", { ping: () => 1 });
+    await defineService({ name: "self", actions: () => ({ ping: () => 1 }) }).serve(node);
     node.watch("self", (event) => {
       if (event.type === "up") parentPort.postMessage({ kind: "self-up", value: event.instance.nodeId });
     });
@@ -319,7 +319,7 @@ describe("NodeHub", () => {
       chan.port2.close();
     });
 
-    other.register("beta-only", { ping: () => 1 });
+    serve(other, "beta-only", { ping: () => 1 });
     hub.watch("beta-only", (event) => ups.push(event));
 
     hub.join(chan.port1);
@@ -344,8 +344,8 @@ describe("NodeHub", () => {
       c.close();
     });
 
-    b.register("b-ready", { ping: () => 1 });
-    c.register("c-ready", { ping: () => 1 });
+    serve(b, "b-ready", { ping: () => 1 });
+    serve(c, "c-ready", { ping: () => 1 });
 
     const bReady = new Promise((resolve) => hub.watch("b-ready", resolve));
     const cReady = new Promise((resolve) => hub.watch("c-ready", resolve));

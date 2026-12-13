@@ -19,7 +19,7 @@ const maxCursors = 1024;
 export type Scannable = {
   readonly transport: LinkTransport;
   readonly latency?: number;
-  has(service: string): boolean;
+  owned(service: string): boolean;
 };
 
 export class Balancer {
@@ -31,7 +31,7 @@ export class Balancer {
 
     for (const set of sets) {
       for (const item of set) {
-        if (!item.has(service)) {
+        if (!item.owned(service)) {
           continue;
         }
 

@@ -20,9 +20,10 @@ import { LinkPort } from "./linkport.ts";
 import { SwarmError } from "./errors.ts";
 import { protocolVersion } from "./envelope.ts";
 import { signToken } from "./token.ts";
-import { waitFor, within } from "./testutil.ts";
+import { instanceMeta, register, unregister, serve, waitFor, within } from "./testutil.ts";
 import type { Frame } from "./frame.ts";
 import type { Envelope } from "./envelope.ts";
+import type { Provider } from "./provider.ts";
 import type { WatchEvent } from "./registry.ts";
 
 class StubLink extends Link {
@@ -54,13 +55,54 @@ class StubLink extends Link {
   }
 }
 
+class LocalProvider implements Provider {
+  startedAt: number | undefined;
+
+  private readonly local: NodeLocal;
+
+  constructor(local: NodeLocal) {
+    this.local = local;
+  }
+
+  registrations() {
+    return this.local.registrations();
+  }
+
+  invoke(
+    service: string,
+    method: string,
+    args: unknown[],
+    timeout?: number,
+    _ttl?: number,
+    source?: NodeLink,
+    _target?: string,
+    signal?: AbortSignal,
+    startedAt?: number,
+  ): unknown {
+    this.startedAt = startedAt;
+
+    return this.local.call(
+      service,
+      method,
+      this.local.context(source, signal),
+      args,
+      timeout,
+    );
+  }
+
+  publish(topic: string, data: unknown, origin: string) {
+    this.local.publish(topic, data, origin);
+  }
+}
+
 function attachStub(
   local: NodeLocal,
   options: { maxInboundTimeout?: number; passive?: false | "leaf" | "ghost" } = {},
+  provider: Provider = new LocalProvider(local),
 ) {
   const link = new StubLink();
   const nodeLink = new NodeLink(link, {
-    provider: local,
+    provider,
     cluster: "default",
     passive: options.passive === undefined ? false : options.passive,
     startup: 1,
@@ -79,14 +121,14 @@ function attachStub(
     token: signToken("", "peer-node"),
   });
 
-  return { link, nodeLink };
+  return { link, nodeLink, provider };
 }
 
 describe("handshake helpers", () => {
   test("a throwing link listener goes to the configured onError", () => {
     const reported: unknown[] = [];
     const nodeLink = new NodeLink(new StubLink(), {
-      provider: new NodeLocal("local-node"),
+      provider: new LocalProvider(new NodeLocal("local-node")),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -112,7 +154,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "local-cluster",
       passive: false,
       startup: 1,
@@ -139,7 +181,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: "ghost",
       startup: 1,
@@ -170,7 +212,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -202,7 +244,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -213,7 +255,7 @@ describe("handshake helpers", () => {
     });
     let closes = 0;
 
-    local.register("math", { run: () => 1 });
+    register(local, "math", { run: () => 1 });
     nodeLink.events.on("close", () => (closes += 1));
 
     link.failSendType = "changes";
@@ -242,7 +284,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
 
     for (let i = 0; i < 9; i += 1) {
-      local.register(`svc-${i}`, {}, { blob: "x".repeat(3 * 1024 * 1024) });
+      register(local, `${i}${"x".repeat(3 * 1024 * 1024)}`, {});
     }
 
     const { link, nodeLink } = attachStub(local);
@@ -305,7 +347,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const { link, nodeLink } = attachStub(local);
 
-    local.register("echo", { run: () => 1 });
+    register(local, "echo", { run: () => 1 });
 
     t.after(() => {
       nodeLink.close();
@@ -344,7 +386,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const { link, nodeLink } = attachStub(local, { maxInboundTimeout: 20 });
 
-    local.register("slow", {
+    register(local, "slow", {
       run: () => new Promise<void>((resolve) => setTimeout(resolve, 200)),
     });
 
@@ -378,7 +420,7 @@ describe("handshake helpers", () => {
     const local = new NodeLocal("local-node");
     const { link, nodeLink } = attachStub(local, { maxInboundTimeout: 20 });
 
-    local.register("slow", {
+    register(local, "slow", {
       run: () => new Promise<void>((resolve) => setTimeout(resolve, 200)),
     });
 
@@ -432,7 +474,7 @@ describe("handshake helpers", () => {
     );
 
     nodeLink.notify(
-      changesFrame([{ t: "up", from: "other-node", service: "math" }]),
+      changesFrame([{ t: "up", from: "other-node", service: "math", meta: instanceMeta }]),
     );
 
     await assert.rejects(
@@ -506,7 +548,7 @@ describe("handshake helpers", () => {
     );
 
     nodeLink.notify(
-      changesFrame([{ t: "up", from: "other-node", service: "math" }]),
+      changesFrame([{ t: "up", from: "other-node", service: "math", meta: instanceMeta }]),
     );
 
     assert.equal(link.closed, false);
@@ -586,7 +628,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -632,7 +674,7 @@ describe("NodeLink", () => {
     const { port1, port2 } = new MessageChannel();
     const events: string[] = [];
     const link = new NodeLink(new LinkPort(port1, "local-node"), {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -679,7 +721,7 @@ describe("NodeLink", () => {
     let closed = 0;
 
     const link = new NodeLink(new LinkPort(port1, "local-node"), {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -708,7 +750,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const { port1, port2 } = new MessageChannel();
     const link = new NodeLink(new LinkPort(port1, "local-node"), {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -746,7 +788,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    a.register("boom", {
+    serve(a, "boom", {
       fail: () => {
         throw new SwarmError("rejected", "REJECTED", "denied");
       },
@@ -775,7 +817,7 @@ describe("NodeLink", () => {
       b.close();
     });
 
-    a.register("boom", {
+    serve(a, "boom", {
       fail: () => {
         throw new SwarmError("failed", "CONGESTED", "peer is gone", true);
       },
@@ -811,7 +853,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    a.register("math", { add: () => 0 });
+    serve(a, "math", { add: () => 0 });
 
     const up = new Promise<WatchEvent>((resolve) => b.watch("math", resolve));
     const closing = new Promise<void>((resolve) => {
@@ -853,8 +895,8 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    a.register("math", { add: (_ctx, x: number, y: number) => x + y });
-    a.register("boom", {
+    serve(a, "math", { add: (_ctx, x: number, y: number) => x + y });
+    serve(a, "boom", {
       fail: () => {
         throw new Error("boom");
       },
@@ -896,7 +938,7 @@ describe("NodeLink", () => {
 
     assert.deepEqual(await news, { ok: true });
 
-    a.unregister("math");
+    unregister(a, "math");
 
     assert.equal((await down).instance.nodeId, a.nodeId);
 
@@ -909,7 +951,7 @@ describe("NodeLink", () => {
       }),
     );
 
-    a.register("late", { ping: () => "pong" });
+    serve(a, "late", { ping: () => "pong" });
 
     assert.equal((await late).instance.nodeId, a.nodeId);
     assert.equal(await b.call("late", "ping"), "pong");
@@ -945,7 +987,7 @@ describe("NodeLink", () => {
     });
     port2.postMessage({
       t: "changes",
-      items: [{ t: "up", from: "first", service: "math" }],
+      items: [{ t: "up", from: "first", service: "math", meta: instanceMeta }],
     });
 
     await up("math");
@@ -987,7 +1029,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    a.register("ret", { bad: () => () => {} });
+    serve(a, "ret", { bad: () => () => {} });
 
     const up = new Promise<WatchEvent>((resolve) => b.watch("ret", resolve));
 
@@ -1048,7 +1090,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    a.register("math", { add: () => 1 });
+    serve(a, "math", { add: () => 1 });
 
     a.attach(port1);
     b.attach(port2);
@@ -1083,7 +1125,7 @@ describe("NodeLink", () => {
     });
     port2.postMessage({
       t: "changes",
-      items: [{ t: "up", from: "origin", service: "fake" }],
+      items: [{ t: "up", from: "origin", service: "fake", meta: instanceMeta }],
     });
 
     const event = await up;
@@ -1100,7 +1142,7 @@ describe("NodeLink", () => {
 
     port2.postMessage({
       t: "changes",
-      items: [{ t: "down", from: "origin", service: "fake" }],
+      items: [{ t: "down", from: "origin", service: "fake", meta: instanceMeta }],
     });
 
     assert.equal((await down).instance.nodeId, "origin");
@@ -1118,9 +1160,9 @@ describe("NodeLink", () => {
     link.events.emit("envelope", {
       t: "changes",
       items: [
-        { t: "up", from: "peer-node", service: "math" },
-        { t: "up", from: "origin", service: "math" },
-        { t: "down", from: "origin", service: "math" },
+        { t: "up", from: "peer-node", service: "math", meta: instanceMeta },
+        { t: "up", from: "origin", service: "math", meta: instanceMeta },
+        { t: "down", from: "origin", service: "math", meta: instanceMeta },
       ],
     });
 
@@ -1143,8 +1185,8 @@ describe("NodeLink", () => {
     link.events.emit("envelope", {
       t: "changes",
       items: [
-        { t: "up", from: "origin", service: "math" },
-        { t: "up", from: "peer-node", service: "math" },
+        { t: "up", from: "origin", service: "math", meta: instanceMeta },
+        { t: "up", from: "peer-node", service: "math", meta: instanceMeta },
       ],
     });
 
@@ -1156,7 +1198,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1169,7 +1211,7 @@ describe("NodeLink", () => {
 
     link.events.emit("envelope", {
       t: "changes",
-      items: [{ t: "up", from: "origin", service: "math" }],
+      items: [{ t: "up", from: "origin", service: "math", meta: instanceMeta }],
     });
 
     assert.deepEqual(nodeLink.lookup("math"), []);
@@ -1258,7 +1300,7 @@ describe("NodeLink", () => {
     const { port1, port2 } = new MessageChannel();
     let calls = 0;
 
-    node.register("math", {
+    serve(node, "math", {
       add: () => {
         calls += 1;
         return 7;
@@ -1287,7 +1329,7 @@ describe("NodeLink", () => {
     });
     port2.postMessage({
       t: "changes",
-      items: [{ t: "up", from: "peer", service: "remote" }],
+      items: [{ t: "up", from: "peer", service: "remote", meta: instanceMeta }],
     });
 
     await up;
@@ -1329,7 +1371,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const { port1, port2 } = new MessageChannel();
     const link = new NodeLink(new LinkPort(port1, "local-node"), {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1368,12 +1410,13 @@ describe("NodeLink", () => {
     });
     port2.postMessage({
       t: "changes",
-      items: [{ t: "up", from: "peer-node", service: "math" }],
+      items: [{ t: "up", from: "peer-node", service: "math", meta: instanceMeta }],
     });
 
     assert.deepEqual((await up).instance, {
       service: "math",
       nodeId: "peer-node",
+      meta: instanceMeta,
     });
     assert.equal(link.peerId, "peer-node");
 
@@ -1381,7 +1424,7 @@ describe("NodeLink", () => {
     link.watch((event) => replay.push(event));
 
     assert.deepEqual(replay, [
-      { type: "up", instance: { service: "math", nodeId: "peer-node" } },
+      { type: "up", instance: { service: "math", nodeId: "peer-node", meta: instanceMeta } },
     ]);
 
     const down = new Promise<WatchEvent>((resolve) => {
@@ -1394,12 +1437,13 @@ describe("NodeLink", () => {
 
     port2.postMessage({
       t: "changes",
-      items: [{ t: "down", from: "peer-node", service: "math" }],
+      items: [{ t: "down", from: "peer-node", service: "math", meta: instanceMeta }],
     });
 
     assert.deepEqual((await down).instance, {
       service: "math",
       nodeId: "peer-node",
+      meta: instanceMeta,
     });
     assert.deepEqual(
       events.map((event) => event.type),
@@ -1411,7 +1455,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const { port1, port2 } = new MessageChannel();
     const link = new NodeLink(new LinkPort(port1, "local-node"), {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1490,18 +1534,11 @@ describe("NodeLink", () => {
 
   test("passes the frame's arrival time so a relayed call keeps its budget", async (t) => {
     const local = new NodeLocal("local-node");
-    const invoke = local.invoke.bind(local);
+    const provider = new LocalProvider(local);
 
-    let startedAt: number | undefined;
+    register(local, "math", { add: () => 1 });
 
-    local.invoke = ((...args: Parameters<typeof invoke>) => {
-      startedAt = (args as unknown[])[8] as number | undefined;
-      return invoke(...args);
-    }) as typeof local.invoke;
-
-    local.register("math", { add: () => 1 });
-
-    const { link, nodeLink } = attachStub(local);
+    const { link, nodeLink } = attachStub(local, {}, provider);
 
     t.after(() => {
       nodeLink.close();
@@ -1523,8 +1560,8 @@ describe("NodeLink", () => {
 
     await Promise.resolve();
 
-    assert.ok(startedAt !== undefined);
-    assert.ok(startedAt >= before);
+    assert.ok(provider.startedAt !== undefined);
+    assert.ok(provider.startedAt >= before);
   });
 
   test("rejects a second call that reuses an in-flight id", async (t) => {
@@ -1532,7 +1569,7 @@ describe("NodeLink", () => {
     let calls = 0;
     let release: (() => void) | undefined;
 
-    local.register("slow", {
+    register(local, "slow", {
       wait: () =>
         new Promise((resolve) => {
           calls += 1;
@@ -1583,7 +1620,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     let seen: { from: string; signal: AbortSignal } | undefined;
 
-    local.register("slow", {
+    register(local, "slow", {
       wait: (ctx) =>
         new Promise((resolve) => {
           seen = { from: ctx.from, signal: ctx.signal };
@@ -1656,7 +1693,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     let signal: AbortSignal | undefined;
 
-    local.register("slow", {
+    register(local, "slow", {
       wait: (ctx) =>
         new Promise((resolve) => {
           signal = ctx.signal;
@@ -1707,7 +1744,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const { port1, port2 } = new MessageChannel();
     const link = new NodeLink(new LinkPort(port1, "local-node"), {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1739,7 +1776,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const stub = new StubLink();
     const link = new NodeLink(stub, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1767,7 +1804,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const stub = new StubLink();
     const link = new NodeLink(stub, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1810,7 +1847,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const stub = new StubLink();
     const link = new NodeLink(stub, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1848,7 +1885,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const stub = new StubLink();
     const link = new NodeLink(stub, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1880,7 +1917,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const stub = new StubLink();
     const link = new NodeLink(stub, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1911,7 +1948,7 @@ describe("NodeLink", () => {
     const local = new NodeLocal("local-node");
     const stub = new StubLink();
     const link = new NodeLink(stub, {
-      provider: local,
+      provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2018,7 +2055,7 @@ describe("ready", () => {
     return {
       link,
       nodeLink: new NodeLink(link, {
-        provider: new NodeLocal("local-node"),
+        provider: new LocalProvider(new NodeLocal("local-node")),
         cluster: "default",
         passive: false,
         startup: 1,

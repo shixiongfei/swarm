@@ -12,6 +12,42 @@
 import { createServer } from "node:net";
 import { createSocket } from "node:dgram";
 import type { AddressInfo } from "node:net";
+import type { Methods } from "./local.ts";
+import type { Node } from "./node.ts";
+import type { NodeLocal } from "./nodelocal.ts";
+import type { InstanceMeta } from "./registry.ts";
+
+export const instanceMeta: InstanceMeta = {
+  stateful: false,
+  startup: 0,
+  phase: "owner",
+};
+
+export function register(
+  local: NodeLocal,
+  service: string,
+  methods: Methods,
+  meta: InstanceMeta = instanceMeta,
+) {
+  return local.register(service, methods, meta);
+}
+
+export function serve(
+  node: Node,
+  service: string,
+  methods: Methods,
+  meta?: InstanceMeta,
+) {
+  return node.register(
+    service,
+    methods,
+    meta === undefined ? { ...instanceMeta, startup: node.startup } : meta,
+  );
+}
+
+export function unregister(node: Node, service: string) {
+  return node.unregister(service);
+}
 
 export async function freePort() {
   const server = createServer();

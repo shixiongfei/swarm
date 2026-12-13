@@ -134,8 +134,8 @@ export class Router {
       target === undefined
         ? [links, hubLinks]
         : [
-            links.filter((link) => link.has(service, target)),
-            hubLinks.filter((link) => link.has(service, target)),
+            links.filter((link) => link.owned(service, target)),
+            hubLinks.filter((link) => link.owned(service, target)),
           ];
 
     if (

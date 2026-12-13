@@ -528,6 +528,10 @@ export class NodeLink implements Observable {
     return this.registry.has(service, nodeId);
   }
 
+  owned(service: string, nodeId?: string) {
+    return this.registry.owned(service, nodeId);
+  }
+
   watch(handler: WatchHandler): () => void;
   watch(service: string, handler: WatchHandler): () => void;
   watch(service: string | WatchHandler, handler?: WatchHandler) {

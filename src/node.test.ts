@@ -24,13 +24,13 @@ import { LinkPort } from "./linkport.ts";
 import { Link } from "./link.ts";
 import { protocolVersion } from "./envelope.ts";
 import { signToken } from "./token.ts";
-import { freePort, freeUdpPort, waitFor, within } from "./testutil.ts";
+import { freePort, freeUdpPort, instanceMeta, unregister, serve, waitFor, within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import { maxEnvelopeSize } from "./codec.ts";
 import type { Frame } from "./frame.ts";
 import type { LinkTransport } from "./link.ts";
 import type { NodeLinkDown } from "./node.ts";
-import type { MetaData, WatchEvent } from "./registry.ts";
+import type { InstanceMeta, WatchEvent } from "./registry.ts";
 
 const tlsKey = `-----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCbnk+vu+HrTf2i
@@ -141,7 +141,7 @@ async function attachGhost(node: Node, service: string) {
   });
   port2.postMessage({
     t: "changes",
-    items: [{ t: "up", from: "ghost", service }],
+    items: [{ t: "up", from: "ghost", service, meta: instanceMeta }],
   });
 
   await ready;
@@ -239,7 +239,7 @@ describe("Node", () => {
       impostor.close();
     });
 
-    hub.register("math", { add: async (_ctx, a: number, b: number) => a + b });
+    serve(hub, "math", { add: async (_ctx, a: number, b: number) => a + b });
 
     const { port } = await hub.listen("tcp://127.0.0.1:0");
 
@@ -265,7 +265,7 @@ describe("Node", () => {
       b.close();
     });
 
-    b.register("slow", { wait: () => gate.promise });
+    serve(b, "slow", { wait: () => gate.promise });
 
     a.attach(port1);
     b.attach(port2);
@@ -311,7 +311,7 @@ describe("Node", () => {
       b.close();
     });
 
-    b.register("slow", { wait: () => gate.promise });
+    serve(b, "slow", { wait: () => gate.promise });
 
     a.attach(port1);
     b.attach(port2);
@@ -372,7 +372,7 @@ describe("Node", () => {
     const node = makeNode(5000);
     const signals: AbortSignal[] = [];
 
-    node.register("probe", {
+    serve(node, "probe", {
       take: (ctx) => {
         signals.push(ctx.signal);
         return signals.length;
@@ -402,7 +402,7 @@ describe("Node", () => {
 
     let seen: AbortSignal | undefined;
 
-    node.register("slow", {
+    serve(node, "slow", {
       work: async (ctx) => {
         seen = ctx.signal;
         entered();
@@ -428,13 +428,6 @@ describe("Node", () => {
     assert.equal(seen?.aborted, true);
   });
 
-  test("register and unregister return the node", () => {
-    const node = makeNode();
-
-    assert.equal(node.register("math", { add: () => 0 }), node);
-    assert.equal(node.unregister("math"), node);
-  });
-
   test("secret defaults to an empty string", (t) => {
     const node = makeNode();
     const secured = new Node({ cluster: "test", secret: "s3cret" });
@@ -452,7 +445,7 @@ describe("Node", () => {
     const node = makeNode();
     let received: unknown[] | undefined;
 
-    node.register("echo", {
+    serve(node, "echo", {
       count: (_ctx, ...args: unknown[]) => {
         received = args;
         return args.length;
@@ -468,7 +461,7 @@ describe("Node", () => {
 
     t.after(() => node.close());
 
-    node.register("math", { add: () => 3 });
+    serve(node, "math", { add: () => 3 });
 
     const call = node.call("math", "add");
 
@@ -506,7 +499,7 @@ describe("Node", () => {
   test("call uses the node call timeout for a local service", async () => {
     const node = makeNode(20);
 
-    node.register("slow", {
+    serve(node, "slow", {
       wait: () => new Promise<void>((resolve) => setTimeout(resolve, 40)),
     });
 
@@ -523,7 +516,7 @@ describe("Node", () => {
 
     let calls = 0;
 
-    node.register("math", {
+    serve(node, "math", {
       add: (_ctx, ...values: number[]) => {
         calls += 1;
         return values.reduce((sum, value) => sum + value, 0);
@@ -595,7 +588,7 @@ describe("Node", () => {
 
     await waitFor(() => node.snapshot().links.length === 1);
 
-    node.register("billing", { charge: () => 1 }, { apiKey: "sk-live-999" });
+    serve(node, "billing", { charge: () => 1 });
     node.publish("orders", { orderId: 42 });
 
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -791,75 +784,7 @@ setTimeout(() => console.log("survived"), 500);
     assert.doesNotMatch(result.stdout, /survived/);
   });
 
-  test("register rejects invalid input", async () => {
-    const node = makeNode();
-
-    const cyclic: MetaData = { build: 1 };
-    const values: MetaData[] = [
-      { build: () => {} },
-      { tags: new Set(["a"]) },
-      Object.assign(cyclic, { self: cyclic }),
-    ];
-
-    for (const meta of values) {
-      assert.throws(
-        () => node.register("math", { add: () => 0 }, meta),
-        (err: SwarmError) =>
-          err.kind === "rejected" &&
-          err.message === "meta is not encodable" &&
-          err.code === "CLONE_FAILED",
-      );
-    }
-
-    assert.throws(
-      () =>
-        node.register(
-          "math",
-          { add: () => 0 },
-          new Date() as unknown as MetaData,
-        ),
-      (err: SwarmError) =>
-        err.kind === "rejected" && err.message === "meta is not a plain object",
-    );
-
-    assert.throws(
-      () => node.register(123 as unknown as string, { add: () => 0 }),
-      (err: SwarmError) =>
-        err.kind === "rejected" && err.message === "service must be a string",
-    );
-
-    assert.throws(
-      () => node.register("math", null as never),
-      (err: SwarmError) =>
-        err.kind === "rejected" && err.message === "methods must be an object",
-    );
-
-    assert.deepEqual(node.registrations(), []);
-
-    await assert.rejects(
-      node.call("math", "add"),
-      (err: SwarmError) => err.kind === "not-found",
-    );
-  });
-
-  test("register stores a snapshot of meta", () => {
-    const node = makeNode();
-    const meta = { build: 1, nested: { flags: ["a"] } };
-
-    node.register("math", { add: () => 0 }, meta);
-    meta.build = 2;
-    meta.nested.flags.push("b");
-
-    let stored: unknown;
-
-    node.watch("math", (event) => {
-      stored = event.instance.meta;
-    });
-
-    assert.deepEqual(stored, { build: 1, nested: { flags: ["a"] } });
-  });
-
-  test("re-registering updates the service metadata", async (t) => {
+  test("a phase transition propagates as up", async (t) => {
     const a = new Node({ cluster: "meta-a" });
     const b = new Node({ cluster: "meta-a" });
     const { port1, port2 } = new MessageChannel();
@@ -882,23 +807,32 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(port1);
     b.attach(port2);
 
-    a.register("math", { add: () => 1 }, { build: 1 });
+    const candidate: InstanceMeta = {
+      stateful: true,
+      startup: a.startup,
+      phase: "candidate",
+    };
 
-    assert.deepEqual(await within(first, 2000), { build: 1 });
+    serve(a, "math", { add: () => 1 }, candidate);
+
+    assert.deepEqual(await within(first, 2000), candidate);
 
     const second = new Promise<unknown>((resolve) =>
       b.watch("math", (event) => {
-        const meta = event.instance.meta as { build?: number } | undefined;
+        const meta = event.instance.meta;
 
-        if (event.instance.nodeId === a.nodeId && meta?.build === 2) {
+        if (event.instance.nodeId === a.nodeId && meta.phase === "owner") {
           resolve(meta);
         }
       }),
     );
 
-    a.register("math", { add: () => 2 }, { build: 2 });
+    a.register("math", {}, { ...candidate, phase: "owner" });
 
-    assert.deepEqual(await within(second, 2000), { build: 2 });
+    assert.deepEqual(await within(second, 2000), {
+      ...candidate,
+      phase: "owner",
+    });
   });
 
   test("unregister propagates through a triangle where peers know the owner", async (t) => {
@@ -915,7 +849,7 @@ setTimeout(() => console.log("survived"), 500);
       c.close();
     });
 
-    a.register("math", { add: () => 1 }, { build: 1 });
+    serve(a, "math", { add: () => 1 });
 
     a.attach(ac.port1);
     c.attach(ac.port2);
@@ -929,20 +863,20 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(ba.port2);
     assert.equal(await waitFor(() => a.snapshot().links.length === 2), true);
 
-    a.register("math", { add: () => 2 }, { build: 2 });
+    const candidate: InstanceMeta = {
+      stateful: true,
+      startup: a.startup,
+      phase: "candidate",
+    };
+
+    a.register("math", {}, candidate);
 
     assert.equal(
-      await waitFor(() => {
-        const meta = b.snapshot().services[0]?.meta as
-          | { build?: number }
-          | undefined;
-
-        return meta?.build === 2;
-      }),
+      await waitFor(() => b.snapshot().services[0]?.meta.phase === "candidate"),
       true,
     );
 
-    a.unregister("math");
+    unregister(a, "math");
 
     assert.equal(await waitFor(() => a.snapshot().services.length === 0), true);
     assert.equal(await waitFor(() => b.snapshot().services.length === 0), true);
@@ -974,7 +908,7 @@ setTimeout(() => console.log("survived"), 500);
       right.attach(channel.port2);
     }
 
-    d.register("math", { add: () => 1 });
+    serve(d, "math", { add: () => 1 });
 
     assert.equal(
       await waitFor(() =>
@@ -983,7 +917,7 @@ setTimeout(() => console.log("survived"), 500);
       true,
     );
 
-    d.unregister("math");
+    unregister(d, "math");
 
     assert.equal(
       await waitFor(
@@ -1019,7 +953,7 @@ setTimeout(() => console.log("survived"), 500);
 
     t.after(() => node.close());
 
-    node.register("math", { add: () => 1 });
+    serve(node, "math", { add: () => 1 });
     await runRelay();
 
     const updates = links.map((link) => link.frames.at(-1));
@@ -1403,11 +1337,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     for (let i = 0; i < 4; i += 1) {
-      node.register(
-        `svc-${i}`,
-        { run: () => 0 },
-        { blob: "x".repeat(3 * 1024 * 1024) },
-      );
+      serve(node, `${i}${"x".repeat(3 * 1024 * 1024)}`, { run: () => 0 });
     }
 
     await runRelay();
@@ -1448,11 +1378,11 @@ setTimeout(() => console.log("survived"), 500);
 
     links[0].events.emit("envelope", {
       t: "changes",
-      items: [{ t: "up", from: "peer-a", service: "math" }],
+      items: [{ t: "up", from: "peer-a", service: "math", meta: instanceMeta }],
     });
     links[0].events.emit("envelope", {
       t: "changes",
-      items: [{ t: "down", from: "peer-a", service: "math" }],
+      items: [{ t: "down", from: "peer-a", service: "math", meta: instanceMeta }],
     });
 
     await runRelay();
@@ -1494,7 +1424,7 @@ setTimeout(() => console.log("survived"), 500);
     for (let i = 0; i < 100; i += 1) {
       links[0].events.emit("envelope", {
         t: "changes",
-        items: [{ t: "up", from: "edge-a", service: `svc-${i}` }],
+        items: [{ t: "up", from: "edge-a", service: `svc-${i}`, meta: instanceMeta }],
       });
     }
 
@@ -1514,7 +1444,7 @@ setTimeout(() => console.log("survived"), 500);
     for (let i = 0; i < 100; i += 1) {
       links[0].events.emit("envelope", {
         t: "changes",
-        items: [{ t: "down", from: "edge-a", service: `svc-${i}` }],
+        items: [{ t: "down", from: "edge-a", service: `svc-${i}`, meta: instanceMeta }],
       });
     }
 
@@ -1561,7 +1491,7 @@ setTimeout(() => console.log("survived"), 500);
     b.attach(bd.port1);
     d.attach(bd.port2);
 
-    d.register("math", { add: () => 1 });
+    serve(d, "math", { add: () => 1 });
 
     assert.equal(
       await waitFor(() =>
@@ -1590,7 +1520,7 @@ setTimeout(() => console.log("survived"), 500);
       b.close();
     });
 
-    a.register("math", { add: () => 1 }, { build: 1 });
+    serve(a, "math", { add: () => 1 });
 
     a.attach(first.port1);
     b.attach(first.port2);
@@ -1600,7 +1530,7 @@ setTimeout(() => console.log("survived"), 500);
     b.attach(second.port2);
     assert.equal(await waitFor(() => b.snapshot().links.length === 2), true);
 
-    a.unregister("math");
+    unregister(a, "math");
 
     assert.equal(await waitFor(() => a.snapshot().services.length === 0), true);
     assert.equal(await waitFor(() => b.snapshot().services.length === 0), true);
@@ -1611,14 +1541,14 @@ setTimeout(() => console.log("survived"), 500);
     const ghost = await attachGhost(node, "math");
     t.after(ghost.close);
 
-    node.register("math", { add: () => 10 });
+    serve(node, "math", { add: () => 10 });
 
     assert.equal(await node.call("math", "add"), 10);
   });
 
   test("close is idempotent", () => {
     const node = makeNode();
-    node.register("math", { add: () => 0 });
+    serve(node, "math", { add: () => 0 });
 
     node.close();
 
@@ -1630,7 +1560,7 @@ setTimeout(() => console.log("survived"), 500);
     const events: WatchEvent[] = [];
 
     node.watch("math", (event) => events.push(event));
-    node.register("math", { add: () => 0 });
+    serve(node, "math", { add: () => 0 });
 
     node.close();
 
@@ -1644,13 +1574,13 @@ setTimeout(() => console.log("survived"), 500);
     const node = makeNode();
     const events: WatchEvent[] = [];
 
-    node.register("math", { add: () => 0 });
+    serve(node, "math", { add: () => 0 });
 
     const unwatch = node.watch((event) => events.push(event));
 
-    node.register("echo", { ping: () => "pong" });
+    serve(node, "echo", { ping: () => "pong" });
     unwatch();
-    node.register("late", { noop: () => 0 });
+    serve(node, "late", { noop: () => 0 });
     node.close();
 
     assert.deepEqual(
@@ -1668,7 +1598,7 @@ setTimeout(() => console.log("survived"), 500);
       node as unknown as { watcher: { watches: Map<string, unknown[]> } }
     ).watcher.watches;
 
-    node.register("math", { add: () => 0 });
+    serve(node, "math", { add: () => 0 });
 
     const present = await node.waitFor("math");
 
@@ -1678,7 +1608,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const late = node.waitFor("late", { timeout: 1000 });
 
-    setTimeout(() => node.register("late", { noop: () => 0 }), 5);
+    setTimeout(() => serve(node, "late", { noop: () => 0 }), 5);
 
     assert.equal((await late).nodeId, node.nodeId);
     assert.equal(watches.has("late"), false);
@@ -1738,7 +1668,7 @@ setTimeout(() => console.log("survived"), 500);
       entered = resolve;
     });
 
-    hub.register("slow", {
+    serve(hub, "slow", {
       wait: async () => {
         entered();
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1760,11 +1690,11 @@ setTimeout(() => console.log("survived"), 500);
     const closing = hub.close({ drain: 2000 });
 
     assert.throws(
-      () => hub.register("other", { ping: () => 1 }),
+      () => serve(hub, "other", { ping: () => 1 }),
       (err: SwarmError) => err.code === "CLOSED",
     );
 
-    hub.unregister("slow");
+    unregister(hub, "slow");
 
     assert.equal(hub.has("slow"), false);
 
@@ -1796,7 +1726,7 @@ setTimeout(() => console.log("survived"), 500);
       entered = resolve;
     });
 
-    slow.register("slow", {
+    serve(slow, "slow", {
       wait: async () => {
         entered();
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1840,7 +1770,7 @@ setTimeout(() => console.log("survived"), 500);
       entered = resolve;
     });
 
-    hub.register("slow", {
+    serve(hub, "slow", {
       wait: async () => {
         entered();
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1880,7 +1810,7 @@ setTimeout(() => console.log("survived"), 500);
       entered = resolve;
     });
 
-    hub.register("slow", {
+    serve(hub, "slow", {
       wait: async () => {
         entered();
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1920,7 +1850,7 @@ setTimeout(() => console.log("survived"), 500);
       entered = resolve;
     });
 
-    hub.register("slow", {
+    serve(hub, "slow", {
       wait: (ctx) =>
         new Promise((resolve) => {
           entered();
@@ -1961,15 +1891,15 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    node.register("math", { add: () => 0 });
+    serve(node, "math", { add: () => 0 });
     node.close();
 
     assert.throws(
-      () => node.register("math", {}),
+      () => serve(node, "math", {}),
       (err: SwarmError) => err.kind === "rejected",
     );
     assert.throws(
-      () => node.unregister("math"),
+      () => unregister(node, "math"),
       (err: SwarmError) => err.kind === "rejected",
     );
     assert.throws(
@@ -1996,7 +1926,7 @@ setTimeout(() => console.log("survived"), 500);
 
   test("snapshot reports empty after close", () => {
     const node = makeNode();
-    node.register("math", { add: () => 0 });
+    serve(node, "math", { add: () => 0 });
 
     assert.equal(node.snapshot().services.length, 1);
 
@@ -2255,7 +2185,7 @@ setTimeout(() => console.log("survived"), 500);
 
     t.after(() => node.close());
 
-    node.register("slow", {
+    serve(node, "slow", {
       work: () => new Promise(() => {}),
     });
 
@@ -2288,7 +2218,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<void>((resolve) => a.watch("slow", () => resolve()));
 
-    b.register("slow", {
+    serve(b, "slow", {
       work: (ctx) =>
         new Promise((resolve) => {
           seen = { from: ctx.from, signal: ctx.signal };
@@ -2332,7 +2262,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<void>((resolve) => a.watch("slow", () => resolve()));
 
-    b.register("slow", {
+    serve(b, "slow", {
       work: (ctx) => {
         seen = ctx.signal;
         return new Promise(() => {});
@@ -2371,7 +2301,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<void>((resolve) => a.watch("svc", () => resolve()));
 
-    b.register("svc", {
+    serve(b, "svc", {
       hit: async (_ctx, n: number) => {
         order.push(`start${n}`);
 
@@ -2418,7 +2348,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<void>((resolve) => a.watch("svc", () => resolve()));
 
-    b.register("svc", {
+    serve(b, "svc", {
       hit: async (ctx) => {
         signal = ctx.signal;
         ctx.signal.addEventListener("abort", () => {
@@ -2451,7 +2381,7 @@ setTimeout(() => console.log("survived"), 500);
 
     let calls = 0;
 
-    node.register("slow", {
+    serve(node, "slow", {
       work: () => {
         calls += 1;
         return new Promise((resolve) => setTimeout(() => resolve("done"), 20));
@@ -2527,7 +2457,7 @@ setTimeout(() => console.log("survived"), 500);
 
     let release: (value?: unknown) => void;
     const started = new Promise<void>((resolve) => {
-      b.register("slow", {
+      serve(b, "slow", {
         work: () => {
           resolve();
           return new Promise((r) => {
@@ -2622,7 +2552,7 @@ setTimeout(() => console.log("survived"), 500);
       second.port2.close();
     });
 
-    b.register("math", { add: () => 1 });
+    serve(b, "math", { add: () => 1 });
 
     const up = new Promise<WatchEvent>((resolve) => a.watch("math", resolve));
 
@@ -2671,7 +2601,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    a.register("math", { add: () => 1 });
+    serve(a, "math", { add: () => 1 });
 
     let local = 0;
     let remote = 0;
@@ -2715,7 +2645,7 @@ setTimeout(() => console.log("survived"), 500);
       b.close();
     });
 
-    b.register("math", { add: (_ctx, x: number, y: number) => x + y });
+    serve(b, "math", { add: (_ctx, x: number, y: number) => x + y });
 
     const address = await b.listen("tcp://127.0.0.1:0");
 
@@ -2751,8 +2681,8 @@ setTimeout(() => console.log("survived"), 500);
       second.port2.close();
     });
 
-    b.register("math", { add: () => 1 });
-    c.register("math", { add: () => 2 });
+    serve(b, "math", { add: () => 1 });
+    serve(c, "math", { add: () => 2 });
 
     const ready = new Promise<void>((resolve) => {
       let count = 0;
@@ -2806,13 +2736,13 @@ setTimeout(() => console.log("survived"), 500);
     let bCalls = 0;
     let cCalls = 0;
 
-    b.register("math", {
+    serve(b, "math", {
       add: () => {
         bCalls += 1;
         return 1;
       },
     });
-    c.register("math", {
+    serve(c, "math", {
       add: () => {
         cCalls += 1;
         return 2;
@@ -2869,8 +2799,8 @@ setTimeout(() => console.log("survived"), 500);
       second.port2.close();
     });
 
-    b.register("math", { add: () => new Promise(() => {}) });
-    c.register("math", {
+    serve(b, "math", { add: () => new Promise(() => {}) });
+    serve(c, "math", {
       add: () => {
         cCalls += 1;
         return 2;
@@ -2927,12 +2857,12 @@ setTimeout(() => console.log("survived"), 500);
 
     let cCalls = 0;
 
-    b.register("math", {
+    serve(b, "math", {
       add: () => {
         throw new Error("boom");
       },
     });
-    c.register("math", {
+    serve(c, "math", {
       add: () => {
         cCalls += 1;
         return 2;
@@ -2980,7 +2910,7 @@ setTimeout(() => console.log("survived"), 500);
       second.port2.close();
     });
 
-    b.register("math", { add: () => 1 });
+    serve(b, "math", { add: () => 1 });
 
     const up = new Promise<WatchEvent>((resolve) => a.watch("math", resolve));
 
@@ -3002,7 +2932,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const echo = new Promise<WatchEvent>((resolve) => a.watch("echo", resolve));
 
-    b.register("echo", { ping: () => "pong" });
+    serve(b, "echo", { ping: () => "pong" });
 
     assert.equal((await echo).instance.nodeId, b.nodeId);
     assert.equal(await a.call("echo", "ping"), "pong");
@@ -3021,7 +2951,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    a.register("math", { add: () => 1 });
+    serve(a, "math", { add: () => 1 });
 
     const ready = new Promise<void>((resolve) =>
       b.watch("math", () => resolve()),
@@ -3042,7 +2972,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<void>((resolve) => b.watch("echo", () => resolve()));
 
-    a.register("echo", { ping: () => "pong" });
+    serve(a, "echo", { ping: () => "pong" });
 
     await up;
 
@@ -3066,7 +2996,7 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(port1);
     b.attach(port2);
 
-    a.register("late", { ping: () => 1 });
+    serve(a, "late", { ping: () => 1 });
 
     assert.equal((await up).instance.service, "late");
     assert.equal(await b.call("late", "ping"), 1);
@@ -3217,7 +3147,7 @@ for (const protocol of ["tcp", "ws"] as const) {
 
         await connectPair(protocol, hub, peer);
 
-        peer.register("math", { add: (_ctx, a: number, b: number) => a + b });
+        serve(peer, "math", { add: (_ctx, a: number, b: number) => a + b });
 
         assert.equal((await up).instance.nodeId, peer.nodeId);
         assert.equal(await hub.call("math", "add", [2, 3]), 5);
@@ -3242,7 +3172,7 @@ for (const protocol of ["tcp", "ws"] as const) {
           peer.close();
         });
 
-        hub.register("core", { ping: () => "core" });
+        serve(hub, "core", { ping: () => "core" });
 
         const core = new Promise<WatchEvent>((resolve) =>
           peer.watch("core", resolve),
@@ -3257,7 +3187,7 @@ for (const protocol of ["tcp", "ws"] as const) {
           peer.watch("late", resolve),
         );
 
-        hub.register("late", { ping: () => "late" });
+        serve(hub, "late", { ping: () => "late" });
         await late;
 
         assert.equal(await peer.call("late", "ping"), "late");
@@ -3282,7 +3212,7 @@ for (const protocol of ["tcp", "ws"] as const) {
           peer.close();
         });
 
-        hub.register("core", { ping: () => "core" });
+        serve(hub, "core", { ping: () => "core" });
 
         const up = new Promise<WatchEvent>((resolve) =>
           peer.watch("core", resolve),
@@ -3317,7 +3247,7 @@ for (const protocol of ["tcp", "ws"] as const) {
         hub.subscribe("news", resolve),
       );
 
-      peer.register("math", { add: () => 0 });
+      serve(peer, "math", { add: () => 0 });
 
       await ready;
       peer.publish("news", { id: 1 });
@@ -3418,7 +3348,7 @@ for (const protocol of ["tcp", "ws"] as const) {
           peer.close();
         });
 
-        hub.register("core", { ping: () => "core" });
+        serve(hub, "core", { ping: () => "core" });
 
         const address = await hub.listen(`${protocol}://127.0.0.1:0`);
 
@@ -3457,7 +3387,7 @@ for (const protocol of ["tcp", "ws"] as const) {
         await hub.listen(new URL(url));
         await peer.connect(url);
 
-        peer.register("math", { add: () => 7 });
+        serve(peer, "math", { add: () => 7 });
 
         await up;
         assert.equal(await hub.call("math", "add"), 7);
@@ -3508,7 +3438,7 @@ for (const protocol of ["tcp", "ws"] as const) {
 
         await connectPair(protocol, hub, peer);
 
-        peer.register("math", { add: () => 1 });
+        serve(peer, "math", { add: () => 1 });
 
         await up;
         assert.equal(await hub.call("math", "add"), 1);
@@ -3540,11 +3470,11 @@ for (const protocol of ["tcp", "ws"] as const) {
           }),
         );
 
-        hub.register("math", { add: (_ctx, a: number, b: number) => a + b });
+        serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
 
         await connectPair(protocol, hub, peer);
 
-        peer.register("math", { mul: (_ctx, a: number, b: number) => a * b });
+        serve(peer, "math", { mul: (_ctx, a: number, b: number) => a * b });
 
         await up;
 
@@ -3667,30 +3597,12 @@ describe("Node transport and mesh", () => {
     assert.equal(peer.snapshot().links.length, 0);
   });
 
-  test("registrations hands out frozen instances", async (t) => {
+  test("registrations lists what the node provides", async (t) => {
     const node = new Node({ cluster: "node" });
 
     t.after(() => node.close());
 
-    node.register(
-      "math",
-      { add: (_ctx, a: number, b: number) => a + b },
-      { tags: { tier: ["a"] } },
-    );
-
-    const listed = node.registrations()[0] as unknown as {
-      service: string;
-      meta: { tags: { tier: string[] } };
-    };
-
-    assert.equal(Object.isFrozen(listed), true);
-    assert.equal(Object.isFrozen(listed.meta.tags), true);
-    assert.throws(() => {
-      listed.service = "hacked";
-    }, TypeError);
-    assert.throws(() => {
-      listed.meta.tags.tier.push("b");
-    }, TypeError);
+    serve(node, "math", { add: (_ctx, a: number, b: number) => a + b });
 
     assert.deepEqual(
       node.registrations().map((item) => item.service),
@@ -3776,8 +3688,8 @@ describe("Node transport and mesh", () => {
       hub.watch("math", () => resolve()),
     );
 
-    hub.register("echo", { ping: () => 2 }, { build: 2 });
-    peer.register("math", { add: () => 1 }, { build: 1 });
+    serve(hub, "echo", { ping: () => 2 });
+    serve(peer, "math", { add: () => 1 });
 
     const address = await hub.listen("tcp://127.0.0.1:0");
 
@@ -3791,7 +3703,11 @@ describe("Node transport and mesh", () => {
     assert.equal(links[0].transport, "socket");
     assert.equal(links[0].local, true);
     assert.deepEqual(links[0].services, [
-      { service: "math", nodeId: peer.nodeId, meta: { build: 1 } },
+      {
+        service: "math",
+        nodeId: peer.nodeId,
+        meta: { ...instanceMeta, startup: peer.startup },
+      },
     ]);
 
     const services = hub.snapshot().services;
@@ -3799,11 +3715,19 @@ describe("Node transport and mesh", () => {
     assert.equal(services.length, 2);
     assert.deepEqual(
       services.find((service) => service.service === "echo"),
-      { service: "echo", nodeId: hub.nodeId, meta: { build: 2 } },
+      {
+        service: "echo",
+        nodeId: hub.nodeId,
+        meta: { ...instanceMeta, startup: hub.startup },
+      },
     );
     assert.deepEqual(
       services.find((service) => service.service === "math"),
-      { service: "math", nodeId: peer.nodeId, meta: { build: 1 } },
+      {
+        service: "math",
+        nodeId: peer.nodeId,
+        meta: { ...instanceMeta, startup: peer.startup },
+      },
     );
   });
 
@@ -3820,7 +3744,7 @@ describe("Node transport and mesh", () => {
       hub.watch("math", () => resolve()),
     );
 
-    peer.register("math", { add: () => 1 });
+    serve(peer, "math", { add: () => 1 });
 
     const address = await hub.listen("ws://127.0.0.1:0");
 
@@ -3882,7 +3806,7 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    hub.register("math", { add: (_ctx, a: number, b: number) => a + b });
+    serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
 
     const ready = new Promise<void>((resolve) =>
       peer.watch("math", () => resolve()),
@@ -4224,7 +4148,7 @@ describe("Node transport and mesh", () => {
       bc.port2.close();
     });
 
-    c.register("math", { add: () => 1 });
+    serve(c, "math", { add: () => 1 });
 
     const known = new Promise<void>((resolve) =>
       a.watch("math", () => resolve()),
@@ -4260,7 +4184,7 @@ describe("Node transport and mesh", () => {
       bc.port2.close();
     });
 
-    c.register("math", { add: () => 1 });
+    serve(c, "math", { add: () => 1 });
 
     const known = new Promise<void>((resolve) =>
       a.watch("math", () => resolve()),
@@ -4298,7 +4222,7 @@ describe("Node transport and mesh", () => {
       bc.port2.close();
     });
 
-    c.register("math", { add: () => 1 });
+    serve(c, "math", { add: () => 1 });
 
     const known = new Promise<void>((resolve) =>
       a.watch("math", () => resolve()),
@@ -4324,7 +4248,7 @@ describe("Node transport and mesh", () => {
 
     t.after(() => node.close());
 
-    node.register("math", { add: () => 1 });
+    serve(node, "math", { add: () => 1 });
 
     for (const ttl of [0, -1, 1.5, NaN, Infinity, 65, 1000]) {
       await assert.rejects(
@@ -4358,8 +4282,8 @@ describe("Node transport and mesh", () => {
       bc.port2.close();
     });
 
-    a.register("math", { add: (_ctx, x: number, y: number) => x * y });
-    c.register("math", {
+    serve(a, "math", { add: (_ctx, x: number, y: number) => x * y });
+    serve(c, "math", {
       add: (_ctx, x: number, y: number) => {
         calls += 1;
         return x + y;
@@ -4406,7 +4330,7 @@ describe("Node transport and mesh", () => {
       channel.port2.close();
     });
 
-    b.register("math", { add: (_ctx, x: number, y: number) => x + y });
+    serve(b, "math", { add: (_ctx, x: number, y: number) => x + y });
 
     const known = new Promise<void>((resolve) =>
       a.watch("math", () => resolve()),
@@ -4432,10 +4356,10 @@ describe("Node transport and mesh", () => {
       remote.close();
     });
 
-    local.register("math", {
+    serve(local, "math", {
       add: async (_ctx, a: number, b: number) => a + b,
     });
-    remote.register("math", {
+    serve(remote, "math", {
       add: async (_ctx, a: number, b: number) => a + b + 2,
     });
 
@@ -4480,7 +4404,7 @@ describe("Node transport and mesh", () => {
       http.close();
     });
 
-    provider.register("math", {
+    serve(provider, "math", {
       add: async (_ctx, a: number, b: number) => a + b,
     });
 
@@ -4537,7 +4461,7 @@ describe("Node transport and mesh", () => {
 
     t.after(() => seed.close());
 
-    seed.register("math", { add: async (_ctx, a: number, b: number) => a + b });
+    serve(seed, "math", { add: async (_ctx, a: number, b: number) => a + b });
 
     await seed.listen(`tcp://127.0.0.1:${port}`);
 
@@ -4584,7 +4508,7 @@ describe("Node transport and mesh", () => {
       seed.close();
     });
 
-    right.register("math", {
+    serve(right, "math", {
       add: async (_ctx, a: number, b: number) => a + b,
     });
 
@@ -4712,7 +4636,7 @@ describe("Node transport and mesh", () => {
       provider.close();
     });
 
-    provider.register("math", { add: (_ctx, a: number, b: number) => a + b });
+    serve(provider, "math", { add: (_ctx, a: number, b: number) => a + b });
 
     const up = new Promise<boolean>((resolve) =>
       consumer.watch("math", (event) => {
@@ -4964,8 +4888,8 @@ describe("Node transport and mesh", () => {
       active.close();
     });
 
-    target.register("idle", { ping: () => 1 });
-    hub.register("math", { add: (_ctx, a: number, b: number) => a + b });
+    serve(target, "idle", { ping: () => 1 });
+    serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
 
     const targetAddr = await target.listen("tcp://127.0.0.1:0", {
       advertise: "tcp://127.0.0.1:0",
@@ -4997,8 +4921,8 @@ describe("Node transport and mesh", () => {
       caller.close();
     });
 
-    passive.register("svc", { ping: () => "pong" });
-    caller.register("other", { ping: () => "pong" });
+    serve(passive, "svc", { ping: () => "pong" });
+    serve(caller, "other", { ping: () => "pong" });
 
     const addr = await passive.listen("tcp://127.0.0.1:0", {
       advertise: "tcp://127.0.0.1:0",
@@ -5036,14 +4960,14 @@ describe("Node transport and mesh", () => {
       caller.close();
     });
 
-    caller.register("sink", {
+    serve(caller, "sink", {
       log: (_ctx, message: string) => {
         seen.push(message);
         return seen.length;
       },
     });
 
-    passive.register("job", {
+    serve(passive, "job", {
       run: (ctx, payload: string) =>
         passive.callTo(ctx.from, "sink", "log", [payload]),
     });
@@ -5089,7 +5013,7 @@ describe("Node transport and mesh", () => {
       active.close();
     });
 
-    node.register("pre-svc", { ping: () => "pre" });
+    serve(node, "pre-svc", { ping: () => "pre" });
 
     internals.attachLink(leaf);
     internals.attachLink(active);
@@ -5103,7 +5027,7 @@ describe("Node transport and mesh", () => {
     assert.equal(changes(leaf).length, 0);
     assert.equal(sent >= 1, true);
 
-    node.register("post-svc", { ping: () => "post" });
+    serve(node, "post-svc", { ping: () => "post" });
     await runRelay();
 
     assert.equal(changes(leaf).length, 0);
@@ -5131,7 +5055,7 @@ describe("Node transport and mesh", () => {
       token: signToken("", "ghost-node"),
     });
 
-    node.register("svc", { ping: () => "pong" });
+    serve(node, "svc", { ping: () => "pong" });
     await runRelay();
 
     assert.equal(
@@ -5155,8 +5079,8 @@ describe("Node transport and mesh", () => {
       other.close();
     });
 
-    hub.register("math", { add: (_ctx, a: number, b: number) => a + b });
-    other.register("idle", { ping: () => "pong" });
+    serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
+    serve(other, "idle", { ping: () => "pong" });
 
     const hubAddr = await hub.listen("tcp://127.0.0.1:0", {
       advertise: "tcp://127.0.0.1:0",
@@ -5283,7 +5207,7 @@ describe("Node transport and mesh", () => {
       provider.close();
     });
 
-    provider.register("math", {
+    serve(provider, "math", {
       add: async (_ctx, a: number, b: number) => a + b,
     });
 
@@ -5314,7 +5238,7 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    provider.unregister("math");
+    unregister(provider, "math");
     await down;
   });
 
@@ -5352,7 +5276,7 @@ describe("Node transport and mesh", () => {
     });
     port2.postMessage({
       t: "changes",
-      items: [{ t: "up", from: "peer", service: "math" }],
+      items: [{ t: "up", from: "peer", service: "math", meta: instanceMeta }],
     });
     await up;
 
@@ -5382,8 +5306,8 @@ describe("Node transport and mesh", () => {
       port2.close();
     });
 
-    target.register("math", { add: (_ctx, x: number, y: number) => x + y });
-    node.register("pingpong", { ping: () => "pong" });
+    serve(target, "math", { add: (_ctx, x: number, y: number) => x + y });
+    serve(node, "pingpong", { ping: () => "pong" });
 
     const bound = await target.listen("tcp://127.0.0.1:0");
 
@@ -5514,7 +5438,7 @@ describe("Node transport and mesh", () => {
       new Promise<void>((resolve) => b.events.on("discovery", () => resolve())),
     ];
 
-    b.register("math", { add: (_ctx, x: number, y: number) => x + y });
+    serve(b, "math", { add: (_ctx, x: number, y: number) => x + y });
 
     await Promise.all(started);
 
@@ -5590,13 +5514,13 @@ describe("Node transport and mesh", () => {
     c.attach(bc.port2);
     a.attach(ab.port1);
     b.attach(ab.port2);
-    c.register("db", { ping: () => "pong" });
+    serve(c, "db", { ping: () => "pong" });
 
     await waitFor(() =>
       a.registrations().some((item) => item.service === "db"),
     );
 
-    c.unregister("db");
+    unregister(c, "db");
 
     await waitFor(
       () =>
@@ -5617,7 +5541,7 @@ describe("Node transport and mesh", () => {
 
     first.attach(port1);
     second.attach(port2);
-    second.register("svc", {
+    serve(second, "svc", {
       boom: () => {
         throw new SwarmError("cancelled", "CANCELLED", "stop");
       },

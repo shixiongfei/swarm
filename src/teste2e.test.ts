@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { createNode } from "./node.ts";
 import { SwarmError } from "./errors.ts";
 import { Peer } from "./teste2e.ts";
-import { waitFor, within } from "./testutil.ts";
+import { serve, waitFor, within } from "./testutil.ts";
 import type { Node } from "./node.ts";
 
 function tagged(node: Node, tag: string) {
@@ -33,13 +33,13 @@ test("calls across processes in both directions", async (t) => {
   const { port } = await parent.listen("tcp://127.0.0.1:0");
   const url = `tcp://127.0.0.1:${port}`;
 
-  parent.register("sum", { add: (_ctx, a: number, b: number) => a + b });
+  serve(parent, "sum", { add: (_ctx, a: number, b: number) => a + b });
 
   const peers = ["a", "b"].map(
     (name) =>
       new Peer(`
 const node = createNode({ cluster: ${JSON.stringify(cluster)}, discovery: false });
-node.register("echo", { who: () => ${JSON.stringify(name)} });
+await defineService({ name: "echo", actions: () => ({ who: () => ${JSON.stringify(name)} }) }).serve(node);
 await node.connect(${JSON.stringify(url)});
 const deadline = Date.now() + 5000;
 while (!node.registrations().some((instance) => instance.service === "sum")) {
@@ -86,7 +86,7 @@ test("recovers after a peer is killed and restarted", async (t) => {
   const start = (tag: string, listenAt = "tcp://127.0.0.1:0") =>
     new Peer(`
 const node = createNode({ cluster: ${JSON.stringify(cluster)}, discovery: false });
-node.register("worker", { tag: () => ${JSON.stringify(tag)} });
+await defineService({ name: "worker", actions: () => ({ tag: () => ${JSON.stringify(tag)} }) }).serve(node);
 const { port } = await node.listen(${JSON.stringify(listenAt)});
 console.log(JSON.stringify({ tag: ${JSON.stringify(tag)}, url: "tcp://127.0.0.1:" + port }));
 `);
@@ -133,21 +133,24 @@ test("keeps calling while a peer blocks its event loop", async (t) => {
   const { port } = await parent.listen("tcp://127.0.0.1:0");
   const url = `tcp://127.0.0.1:${port}`;
 
-  parent.register("local", { ping: () => "pong" });
+  serve(parent, "local", { ping: () => "pong" });
 
   const peer = new Peer(`
 const node = createNode({ cluster: ${JSON.stringify(cluster)}, discovery: false });
 let blocked = false;
-node.register("stall", {
-  spin: (_ctx, ms) => {
-    if (!blocked) {
-      blocked = true;
-      const end = Date.now() + ms;
-      while (Date.now() < end) {}
-    }
-    return "done";
-  },
-});
+await defineService({
+  name: "stall",
+  actions: () => ({
+    spin: (_ctx, ms) => {
+      if (!blocked) {
+        blocked = true;
+        const end = Date.now() + ms;
+        while (Date.now() < end) {}
+      }
+      return "done";
+    },
+  }),
+}).serve(node);
 await node.connect(${JSON.stringify(url)});
 console.log(JSON.stringify({ ready: true }));
 `);
@@ -189,7 +192,7 @@ test("close releases every subsystem so the process can exit", async (t) => {
   const peer = new Peer(`
 const node = createNode({ cluster: "e2e-shutdown" });
 await node.listen("tcp://127.0.0.1:0");
-node.register("worker", { tag: () => "x" });
+await defineService({ name: "worker", actions: () => ({ tag: () => "x" }) }).serve(node);
 node.close();
 console.log(JSON.stringify({ closed: true }));
 `);

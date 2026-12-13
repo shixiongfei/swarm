@@ -12,12 +12,15 @@
 import { SwarmError } from "./errors.ts";
 import { Local } from "./local.ts";
 import { Registry } from "./registry.ts";
-import type { Provider } from "./provider.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { CallContext, Methods, TopicHandler } from "./local.ts";
-import type { MetaData, Observable, WatchHandler } from "./registry.ts";
+import type {
+  InstanceMeta,
+  Observable,
+  WatchHandler,
+} from "./registry.ts";
 
-export class NodeLocal implements Observable, Provider {
+export class NodeLocal implements Observable {
   private readonly nodeId: string;
   private readonly registry = new Registry();
   private readonly local: Local;
@@ -27,7 +30,11 @@ export class NodeLocal implements Observable, Provider {
     this.local = new Local({ onError });
   }
 
-  register(service: string, methods: Methods, meta?: MetaData) {
+  drain() {
+    this.registry.drain();
+  }
+
+  register(service: string, methods: Methods, meta: InstanceMeta) {
     this.local.register(service, methods);
     return this.registry.add(service, this.nodeId, meta);
   }
@@ -36,6 +43,7 @@ export class NodeLocal implements Observable, Provider {
     if (!this.local.unregister(service, methods)) {
       return undefined;
     }
+
     return this.registry.remove(service, this.nodeId);
   }
 
@@ -45,25 +53,6 @@ export class NodeLocal implements Observable, Provider {
 
   hasMethod(service: string, method: string) {
     return this.local.hasMethod(service, method);
-  }
-
-  invoke(
-    service: string,
-    method: string,
-    args: unknown[],
-    timeout?: number,
-    _ttl?: number,
-    source?: NodeLink,
-    _target?: string,
-    signal?: AbortSignal,
-  ) {
-    return this.call(
-      service,
-      method,
-      this.context(source, signal),
-      args,
-      timeout,
-    );
   }
 
   call(

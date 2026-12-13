@@ -15,7 +15,7 @@ import { connect, createServer } from "node:net";
 import { LinkStream } from "./linkstream.ts";
 import { decode, encode, maxEnvelopeSize } from "./codec.ts";
 import { frame } from "./frame.ts";
-import { waitFor } from "./testutil.ts";
+import { instanceMeta, waitFor } from "./testutil.ts";
 import type { AddressInfo, Server, Socket } from "node:net";
 import type { Envelope } from "./envelope.ts";
 import type { SwarmError } from "./errors.ts";
@@ -439,7 +439,7 @@ describe("LinkStream", () => {
     link.send(
       frame({
         t: "changes",
-        items: [{ t: "up", from: "peer", service: "svc" }],
+        items: [{ t: "up", from: "peer", service: "svc", meta: instanceMeta }],
       }),
     );
     link.send(frame({ t: "pong", from: "client-node" }));
@@ -537,7 +537,7 @@ describe("LinkStream", () => {
     link.send(
       frame({
         t: "changes",
-        items: [{ t: "up", from: "peer", service: "svc" }],
+        items: [{ t: "up", from: "peer", service: "svc", meta: instanceMeta }],
       }),
     );
     link.send(frame({ t: "bye", from: "client-node" }));
@@ -581,7 +581,7 @@ describe("LinkStream", () => {
     link.send(
       frame({
         t: "changes",
-        items: [{ t: "up", from: "peer", service: "svc" }],
+        items: [{ t: "up", from: "peer", service: "svc", meta: instanceMeta }],
       }),
     );
     link.send(

@@ -111,21 +111,3 @@ function writableCopy(value: object) {
 function readOnly(): never {
   throw new TypeError("object is not writable");
 }
-
-export function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
-  if (!isObject(value) || seen.has(value)) {
-    return value;
-  }
-
-  if (!Array.isArray(value) && !isPlainObject(value)) {
-    return value;
-  }
-
-  seen.add(value);
-
-  for (const key of Object.keys(value)) {
-    deepFreeze((value as Record<string, unknown>)[key], seen);
-  }
-
-  return Object.freeze(value);
-}

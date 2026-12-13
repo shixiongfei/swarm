@@ -21,6 +21,7 @@ function stub(transport: LinkTransport, ...services: string[]) {
     transport,
     latency: undefined as number | undefined,
     has: (service: string) => services.includes(service),
+    owned: (service: string) => services.includes(service),
   };
 }
 
@@ -30,6 +31,7 @@ function link(peerId: string, call: () => Promise<unknown>) {
     latency: undefined as number | undefined,
     peerId,
     has: (service: string) => service === "math",
+    owned: (service: string) => service === "math",
     call,
   } as unknown as NodeLink;
 }
@@ -136,6 +138,7 @@ describe("Balancer", () => {
       transport: "port" as LinkTransport,
       latency: undefined as number | undefined,
       has: () => true,
+      owned: () => true,
     };
 
     for (let i = 0; i < 5000; i++) {

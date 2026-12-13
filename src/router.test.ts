@@ -16,6 +16,7 @@ import { Router } from "./router.ts";
 import { SwarmError } from "./errors.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { Instance } from "./registry.ts";
+import { instanceMeta, register } from "./testutil.ts";
 
 type Call = {
   peer: string;
@@ -39,7 +40,7 @@ function fakeLink(
     transport: "tcp" as const,
     latency: 1,
     calls,
-    has(service: string, target?: string) {
+    owned(service: string, target?: string) {
       return (
         services.includes(service) &&
         (target === undefined || target === peerId)
@@ -95,7 +96,7 @@ describe("Router", () => {
   test("invokes a local service when no link serves it", async () => {
     const local = new NodeLocal("self");
 
-    local.register("math", { add: (_ctx, a: number, b: number) => a + b });
+    register(local, "math", { add: (_ctx, a: number, b: number) => a + b });
 
     const { router } = makeRouter({ local, links: [fakeLink("peer", [])] });
 
@@ -105,7 +106,7 @@ describe("Router", () => {
   test("targets this node without touching links", async () => {
     const local = new NodeLocal("self");
 
-    local.register("math", { add: () => 7 });
+    register(local, "math", { add: () => 7 });
 
     const link = fakeLink("peer", ["math"]);
     const { router } = makeRouter({ local, links: [link] });
@@ -128,7 +129,7 @@ describe("Router", () => {
   test("resolves a synchronous local handler", async () => {
     const local = new NodeLocal("self");
 
-    local.register("math", { add: () => 42 });
+    register(local, "math", { add: () => 42 });
 
     const { router } = makeRouter({ local });
     const controller = new AbortController();
@@ -151,7 +152,7 @@ describe("Router", () => {
   test("does not forward a not-found thrown by a local handler", () => {
     const local = new NodeLocal("self");
 
-    local.register("boom", {
+    register(local, "boom", {
       fail: () => {
         throw new SwarmError("not-found", "NOT_FOUND", "business missing");
       },
@@ -232,7 +233,7 @@ describe("Router", () => {
     const local = new NodeLocal("self");
     const failure = new Error("boom");
 
-    local.register("math", {
+    register(local, "math", {
       add: () => {
         throw failure;
       },
@@ -246,8 +247,8 @@ describe("Router", () => {
       local,
       links: [remote],
       instances: [
-        { nodeId: "self", service: "math" },
-        { nodeId: "remote", service: "math" },
+        { nodeId: "self", service: "math", meta: instanceMeta },
+        { nodeId: "remote", service: "math", meta: instanceMeta },
       ],
     });
 
@@ -271,8 +272,8 @@ describe("Router", () => {
     const { router } = makeRouter({
       links: [link],
       instances: [
-        { nodeId: "a", service: "math" },
-        { nodeId: "b", service: "echo" },
+        { nodeId: "a", service: "math", meta: instanceMeta },
+        { nodeId: "b", service: "echo", meta: instanceMeta },
       ],
     });
 
@@ -294,7 +295,7 @@ describe("Router", () => {
     let executed = 0;
     const local = new NodeLocal("self");
 
-    local.register("math", {
+    register(local, "math", {
       add: () => {
         executed += 1;
         return 1;
@@ -367,7 +368,7 @@ describe("Router", () => {
   test("charges the hop's elapsed time to a local call", async () => {
     const local = new NodeLocal("self");
 
-    local.register("math", {
+    register(local, "math", {
       add: async () => {
         await new Promise((resolve) => setTimeout(resolve, 120));
         return 3;

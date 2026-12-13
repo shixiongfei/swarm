@@ -9,21 +9,14 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { eventlite } from "eventlite.js";
 import { SwarmError, toSwarmError } from "./errors.ts";
-import { reportError, rethrowAsync } from "./events.ts";
-import { sharedTopic } from "./feed.ts";
-import type { EventLite } from "eventlite.js";
+import { reportError } from "./events.ts";
 import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
-import type { MetaData, WatchEvent } from "./registry.ts";
+import type { StateApi } from "./owner.ts";
+import type { WatchEvent } from "./registry.ts";
 
-export type ServiceStatus = "idle" | "waiting" | "ready";
-
-export type ServiceEvents = {
-  attached: (node: Node) => void;
-  detached: () => void;
-};
+export type ServiceStatus = "waiting" | "ready";
 
 export type SetupOptions = {
   node: Node;
@@ -32,67 +25,73 @@ export type SetupOptions = {
 export type ServiceOptions<M extends Methods> = {
   name: string;
   requires?: string[];
-  meta?: (node: Node) => MetaData | undefined;
+  stateful?: boolean;
   setup: (options: SetupOptions) => M | Promise<M>;
+  gate?: () => boolean;
+  start?: (node: Node, recheck: () => void) => () => void;
+  state?: () => StateApi<any>;
 };
 
 export type Service<M extends Methods = Methods> = {
   readonly name: string;
-  readonly node: Node | undefined;
+  readonly node: Node;
   readonly status: ServiceStatus;
-  readonly events: EventLite<ServiceEvents>;
-  attach(node: Node): Promise<Service<M>>;
-  detach(): void;
+  stop(): void;
+};
+
+export type StatefulService<T, M extends Methods = Methods> = Service<M> & {
+  readonly state: StateApi<T>;
 };
 
 class ServiceImpl<M extends Methods> implements Service<M> {
   readonly name: string;
-  readonly events = eventlite<ServiceEvents>({
-    isolate: { onError: rethrowAsync },
-  });
+  readonly node: Node;
 
   private readonly requires: string[];
-  private readonly meta: ServiceOptions<M>["meta"];
-  private readonly setup: ServiceOptions<M>["setup"];
+  private readonly stateful: boolean;
+  private readonly options: ServiceOptions<M>;
   private readonly providers = new Map<string, Set<string>>();
   private readonly unsubscribes: Array<() => void> = [];
-  private host: Node | undefined;
   private methods: M | undefined;
-  private current: ServiceStatus = "idle";
-  private registered = false;
+  private current: ServiceStatus = "waiting";
   private preparing = false;
-  private attaching = false;
+  private attaching = true;
+  private closed = false;
   private generation = 0;
   private waiting = false;
+  private stopStart: (() => void) | undefined;
 
-  constructor(options: ServiceOptions<M>) {
+  constructor(node: Node, options: ServiceOptions<M>) {
     this.name = options.name;
     this.requires = options.requires === undefined ? [] : options.requires;
-    this.meta = options.meta;
-    this.setup = options.setup;
+    this.stateful = options.stateful === true;
+    this.options = options;
+    this.node = node;
 
     for (const dependency of this.requires) {
       this.providers.set(dependency, new Set<string>());
     }
   }
 
-  get node() {
-    return this.host;
-  }
-
   get status() {
     return this.current;
   }
 
-  async attach(node: Node) {
-    if (this.host !== undefined) {
+  get state() {
+    if (this.options.state === undefined) {
       throw new SwarmError(
         "rejected",
-        "SERVICE_ATTACHED",
-        `service ${this.name} is already attached`,
+        "NOT_OWNER",
+        `service ${this.name} has no state`,
         false,
       );
     }
+
+    return this.options.state();
+  }
+
+  async start() {
+    const node = this.node;
 
     if (!node.isOpen) {
       throw new SwarmError(
@@ -103,7 +102,15 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       );
     }
 
-    if (node.has(this.name)) {
+    if (
+      node
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === this.name &&
+            instance.nodeId === node.nodeId,
+        )
+    ) {
       throw new SwarmError(
         "rejected",
         "SERVICE_DUPLICATE",
@@ -112,25 +119,23 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       );
     }
 
-    this.host = node;
     this.generation += 1;
     this.current = "waiting";
-    this.attaching = true;
-
-    for (const providers of this.providers.values()) {
-      providers.clear();
-    }
 
     for (const dependency of this.requires) {
-      const observe = (event: WatchEvent) => this.observe(dependency, event);
-
       this.unsubscribes.push(
-        node.watch(dependency, observe),
-        node.watch(`${sharedTopic(dependency)}:candidate`, observe),
+        node.watch(dependency, (event) => this.observe(dependency, event)),
       );
     }
 
-    this.unsubscribes.push(node.events.on("close", () => this.detach()));
+    this.unsubscribes.push(node.events.on("close", () => this.stop()));
+
+    this.announce();
+    this.stopStart = this.options.start?.(node, () => {
+      if (!this.attaching) {
+        void this.evaluate();
+      }
+    });
 
     const generation = this.generation;
     let failure;
@@ -145,127 +150,61 @@ class ServiceImpl<M extends Methods> implements Service<M> {
     }
 
     if (failure !== undefined) {
+      this.stop();
       throw failure;
     }
 
-    if (this.generation === generation && !this.registered) {
+    if (this.generation === generation && !this.served() && !this.stateful) {
       void this.evaluate();
-    }
-
-    if (this.generation === generation) {
-      this.events.emit("attached", node);
     }
 
     return this;
   }
 
-  detach() {
-    const node = this.host;
-    const methods = this.methods;
-    const registered = this.registered;
-
-    this.generation += 1;
-    this.methods = undefined;
-
-    if (node === undefined) {
-      this.current = "idle";
+  stop() {
+    if (this.closed) {
       return;
     }
 
-    this.host = undefined;
-    this.registered = false;
+    this.closed = true;
+    this.generation += 1;
 
-    if (registered && !node.isClosed) {
-      node.unregister(this.name, methods);
+    const methods = this.methods;
+
+    this.methods = undefined;
+    this.current = "waiting";
+
+    if (!this.node.isClosed) {
+      this.node.unregister(this.name);
     }
+
+    this.stopStart?.();
+    this.stopStart = undefined;
 
     for (const unsubscribe of this.unsubscribes) {
       unsubscribe();
     }
 
     this.unsubscribes.length = 0;
-    this.current = "idle";
 
     if (methods !== undefined) {
-      this.dispose(node, methods);
+      this.dispose(methods);
     }
-
-    this.events.emit("detached");
   }
 
-  private observe(dependency: string, event: WatchEvent) {
-    const providers = this.providers.get(dependency);
-
-    if (providers === undefined) {
-      return;
-    }
-
-    if (event.type === "up") {
-      providers.add(event.instance.nodeId);
-    } else {
-      providers.delete(event.instance.nodeId);
-    }
-
-    if (this.attaching) {
-      return;
-    }
-
-    void this.evaluate();
-  }
-
-  private present() {
-    for (const providers of this.providers.values()) {
-      if (providers.size === 0) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  private evaluate() {
-    const node = this.host;
-
-    if (node === undefined) {
-      return undefined;
-    }
-
-    if (!this.present()) {
-      this.withdraw();
-      return undefined;
-    }
-
-    return this.serve().then((failure) => {
-      if (failure !== undefined && !this.waiting) {
-        reportError(node.events, failure);
-      }
-
-      return failure;
-    });
-  }
-
-  private withdraw() {
-    const node = this.host;
-
-    if (this.current !== "idle") {
-      this.current = "waiting";
-    }
-
-    if (!this.registered) {
-      return;
-    }
-
-    this.registered = false;
-
-    if (node !== undefined && this.methods !== undefined) {
-      node.unregister(this.name, this.methods);
-    }
+  private served() {
+    return this.node
+      .registrations()
+      .some(
+        (instance) =>
+          instance.service === this.name &&
+          instance.nodeId === this.node.nodeId &&
+          instance.meta.phase === "owner",
+      );
   }
 
   private async serve() {
-    const node = this.host;
-
-    if (node === undefined || this.registered || this.preparing) {
+    if (this.closed || this.preparing || this.served()) {
       return undefined;
     }
 
@@ -278,29 +217,19 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       let methods = this.methods;
 
       if (methods === undefined) {
-        methods = await this.setup({ node });
+        methods = await this.options.setup({ node: this.node });
 
         if (this.generation === generation) {
           this.methods = methods;
         } else {
-          this.dispose(node, methods);
+          this.dispose(methods);
         }
       }
 
       if (this.generation === generation && this.present()) {
-        if (node.has(this.name)) {
-          throw new SwarmError(
-            "rejected",
-            "SERVICE_DUPLICATE",
-            `service ${this.name} is already registered`,
-            false,
-          );
-        }
-
-        node.register(this.name, methods, this.meta?.(node));
-        this.registered = true;
+        this.node.register(this.name, methods, this.meta("owner"));
         this.current = "ready";
-      } else if (this.host !== undefined) {
+      } else if (!this.closed) {
         this.current = "waiting";
       }
     } catch (err) {
@@ -311,32 +240,133 @@ class ServiceImpl<M extends Methods> implements Service<M> {
       this.preparing = false;
     }
 
-    if (!this.registered && this.host !== undefined) {
+    if (!this.served() && !this.closed && !this.stateful) {
       void this.evaluate();
     }
 
     return failure;
   }
 
-  private dispose(node: Node, methods: M) {
+  private withdraw() {
+    if (!this.served()) {
+      return;
+    }
+
+    this.generation += 1;
+
+    if (!this.closed) {
+      this.current = "waiting";
+    }
+
+    const methods = this.methods;
+
+    if (this.stateful) {
+      this.methods = undefined;
+    }
+
+    this.node.register(this.name, {}, this.meta("candidate"));
+
+    if (this.stateful && methods !== undefined) {
+      this.dispose(methods);
+    }
+  }
+
+  private present() {
+    for (const providers of this.providers.values()) {
+      if (providers.size === 0) {
+        return false;
+      }
+    }
+
+    return this.options.gate === undefined ? true : this.options.gate();
+  }
+
+  private meta(phase: "candidate" | "owner") {
+    return {
+      stateful: this.stateful,
+      startup: this.node.startup,
+      phase,
+    } as const;
+  }
+
+  private observe(dependency: string, event: WatchEvent) {
+    const providers = this.providers.get(dependency);
+
+    if (providers === undefined) {
+      return;
+    }
+
+    if (event.type === "up" && event.instance.meta.phase === "owner") {
+      providers.add(event.instance.nodeId);
+    } else {
+      providers.delete(event.instance.nodeId);
+    }
+
+    if (this.attaching) {
+      return;
+    }
+
+    void this.evaluate();
+  }
+
+  private evaluate() {
+    if (this.closed) {
+      return undefined;
+    }
+
+    if (!this.present()) {
+      this.withdraw();
+      return undefined;
+    }
+
+    return this.serve().then((failure) => {
+      if (failure !== undefined && !this.waiting) {
+        reportError(this.node.events, failure);
+      }
+
+      return failure;
+    });
+  }
+
+  private announce() {
+    this.node.register(this.name, {}, this.meta("candidate"));
+  }
+
+  private dispose(methods: M) {
     try {
       methods[Symbol.dispose]?.();
     } catch (error) {
-      reportError(node.events, error);
+      reportError(this.node.events, error);
     }
   }
 
   private fail(error: unknown) {
     const failure = toSwarmError(error, "SETUP_FAILED");
 
-    this.detach();
+    this.stop();
 
     return failure;
   }
 }
 
+export function createService<T, M extends Methods>(
+  node: Node,
+  options: ServiceOptions<M> & { state: () => StateApi<T> },
+): Promise<StatefulService<T, M>>;
 export function createService<M extends Methods>(
+  node: Node,
   options: ServiceOptions<M>,
-): Service<M> {
-  return new ServiceImpl(options);
+): Promise<Service<M>>;
+export function createService<M extends Methods>(
+  node: Node,
+  options: ServiceOptions<M>,
+): Promise<Service<M>> {
+  const service = new ServiceImpl(node, options);
+
+  return service.start().then(
+    () => service,
+    (error) => {
+      throw error;
+    },
+  );
 }

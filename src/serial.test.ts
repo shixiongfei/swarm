@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { serial } from "./serial.ts";
-import { within } from "./testutil.ts";
+import { serve, within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { CallContext, Methods } from "./local.ts";
 
@@ -24,7 +24,7 @@ describe("serial", () => {
 
     t.after(() => node.close());
 
-    node.register(
+    serve(node, 
       "svc",
       serial({
         hit: async (_ctx, n: number) => {

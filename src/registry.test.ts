@@ -12,30 +12,24 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Registry, sameMeta } from "./registry.ts";
-import type { SwarmError } from "./errors.ts";
+import { instanceMeta } from "./testutil.ts";
+import { SwarmError } from "./errors.ts";
 import type { WatchEvent } from "./registry.ts";
 
 describe("Registry", () => {
   test("add stores an instance", () => {
     const registry = new Registry();
-    const instance = registry.add("math", "node-a");
+    const instance = registry.add("math", "node-a", instanceMeta);
 
-    assert.deepEqual(instance, { service: "math", nodeId: "node-a" });
+    assert.deepEqual(instance, { service: "math", nodeId: "node-a", meta: instanceMeta });
     assert.deepEqual(registry.lookup("math"), [instance]);
-  });
-
-  test("add keeps meta when given", () => {
-    const registry = new Registry();
-    const instance = registry.add("math", "node-a", { build: 1 });
-
-    assert.deepEqual(instance.meta, { build: 1 });
   });
 
   test("add appends multiple nodes for the same service", () => {
     const registry = new Registry();
 
-    registry.add("math", "node-a");
-    registry.add("math", "node-b");
+    registry.add("math", "node-a", instanceMeta);
+    registry.add("math", "node-b", instanceMeta);
 
     assert.deepEqual(
       registry.lookup("math").map((item) => item.nodeId),
@@ -43,20 +37,43 @@ describe("Registry", () => {
     );
   });
 
-  test("add updates the meta of a duplicate service", () => {
+  test("add updates the phase of a duplicate service", () => {
     const registry = new Registry();
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
 
-    const instance = registry.add("math", "node-a");
-    const updated = registry.add("math", "node-a", { build: 2 });
+    const candidate = { ...instanceMeta, stateful: true, phase: "candidate" } as const;
+    const instance = registry.add("math", "node-a", candidate);
+    const owner = { ...instanceMeta, stateful: true, phase: "owner" } as const;
+    const updated = registry.add("math", "node-a", owner);
 
     assert.deepEqual(registry.lookup("math"), [updated]);
     assert.deepEqual(events, [
       { type: "up", instance },
       { type: "up", instance: updated },
     ]);
-    assert.equal(registry.add("math", "node-a", { build: 2 }), updated);
+    assert.equal(registry.add("math", "node-a", owner), updated);
+  });
+
+  test("a draining registry keeps phase updates and rejects new instances", () => {
+    const registry = new Registry();
+    const candidate = registry.add("math", "node-a", {
+      ...instanceMeta,
+      phase: "candidate",
+    });
+
+    registry.drain();
+
+    assert.throws(
+      () => registry.add("math", "node-b", instanceMeta),
+      (error: unknown) => error instanceof SwarmError && error.code === "CLOSED",
+    );
+
+    const owner = registry.add("math", "node-a", instanceMeta);
+
+    assert.notEqual(owner, candidate);
+    assert.equal(owner.meta.phase, "owner");
+    assert.deepEqual(registry.remove("math", "node-a"), owner);
   });
 
   test("watch delivers the snapshot before increments", () => {
@@ -67,8 +84,8 @@ describe("Registry", () => {
 
     for (const item of cases) {
       const registry = new Registry();
-      const a = registry.add(item.first, "node-a");
-      const b = registry.add(item.second, "node-b");
+      const a = registry.add(item.first, "node-a", instanceMeta);
+      const b = registry.add(item.second, "node-b", instanceMeta);
       const events: WatchEvent[] = [];
       const handler = (event: WatchEvent) => events.push(event);
 
@@ -78,7 +95,7 @@ describe("Registry", () => {
         registry.watch(item.service, handler);
       }
 
-      const c = registry.add(item.next, "node-c");
+      const c = registry.add(item.next, "node-c", instanceMeta);
 
       assert.deepEqual(events, [
         { type: "up", instance: a },
@@ -92,7 +109,7 @@ describe("Registry", () => {
     const registry = new Registry();
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
-    const instance = registry.add("math", "node-a");
+    const instance = registry.add("math", "node-a", instanceMeta);
 
     registry.remove("math", "node-a");
 
@@ -104,7 +121,7 @@ describe("Registry", () => {
     const registry = new Registry();
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
-    registry.add("math", "node-a");
+    registry.add("math", "node-a", instanceMeta);
     const before = events.length;
 
     registry.remove("nope", "node-a");
@@ -116,8 +133,8 @@ describe("Registry", () => {
 
   test("remove only drops the matching node", () => {
     const registry = new Registry();
-    registry.add("math", "node-a");
-    registry.add("math", "node-b");
+    registry.add("math", "node-a", instanceMeta);
+    registry.add("math", "node-b", instanceMeta);
 
     registry.remove("math", "node-a");
 
@@ -129,7 +146,7 @@ describe("Registry", () => {
 
   test("lookup returns a copy", () => {
     const registry = new Registry();
-    registry.add("math", "node-a");
+    registry.add("math", "node-a", instanceMeta);
 
     registry.lookup("math").pop();
 
@@ -144,7 +161,7 @@ describe("Registry", () => {
 
   test("has matches by service or by node", () => {
     const registry = new Registry();
-    registry.add("math", "node-a");
+    registry.add("math", "node-a", instanceMeta);
 
     assert.equal(registry.has("math"), true);
     assert.equal(registry.has("math", "node-a"), true);
@@ -155,76 +172,35 @@ describe("Registry", () => {
   test("snapshot returns every instance in insertion order", () => {
     const registry = new Registry();
 
-    registry.add("math", "node-a");
-    registry.add("echo", "node-b");
+    registry.add("math", "node-a", instanceMeta);
+    registry.add("echo", "node-b", instanceMeta);
 
     assert.deepEqual(registry.snapshot(), [
-      { service: "math", nodeId: "node-a" },
-      { service: "echo", nodeId: "node-b" },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
+      { service: "echo", nodeId: "node-b", meta: instanceMeta },
     ]);
   });
 
   test("registrations filters by nodeId", () => {
     const registry = new Registry();
 
-    registry.add("math", "node-a");
-    registry.add("echo", "node-b");
-    registry.add("text", "node-a", { build: 1 });
+    registry.add("math", "node-a", instanceMeta);
+    registry.add("echo", "node-b", instanceMeta);
+    registry.add("text", "node-a", instanceMeta);
 
     assert.deepEqual(registry.registrations("node-a"), [
-      { service: "math", nodeId: "node-a" },
-      { service: "text", nodeId: "node-a", meta: { build: 1 } },
+      { service: "math", nodeId: "node-a", meta: instanceMeta },
+      { service: "text", nodeId: "node-a", meta: instanceMeta },
     ]);
     assert.deepEqual(registry.registrations("nope"), []);
-  });
-
-  test("snapshot and lookup hand out frozen instances", () => {
-    const registry = new Registry();
-
-    registry.add("math", "node-a", { build: 1, tags: { tier: ["a"] } });
-
-    const instance = registry.lookup("math")[0] as unknown as {
-      service: string;
-      meta: { build: number; tags: { tier: string[] } };
-    };
-
-    assert.equal(Object.isFrozen(instance), true);
-    assert.equal(Object.isFrozen(instance.meta), true);
-    assert.equal(Object.isFrozen(instance.meta.tags), true);
-    assert.equal(Object.isFrozen(instance.meta.tags.tier), true);
-    assert.throws(() => {
-      instance.service = "hacked";
-    }, TypeError);
-    assert.throws(() => {
-      instance.meta.build = 99;
-    }, TypeError);
-    assert.throws(() => {
-      instance.meta.tags.tier.push("b");
-    }, TypeError);
-
-    assert.equal(registry.lookup("math")[0], instance);
-    assert.deepEqual(registry.lookup("math"), [
-      {
-        service: "math",
-        nodeId: "node-a",
-        meta: { build: 1, tags: { tier: ["a"] } },
-      },
-    ]);
-    assert.deepEqual(registry.registrations("node-a"), [
-      {
-        service: "math",
-        nodeId: "node-a",
-        meta: { build: 1, tags: { tier: ["a"] } },
-      },
-    ]);
   });
 
   test("drop removes every instance of one node", () => {
     const registry = new Registry();
 
-    registry.add("math", "node-a");
-    registry.add("math", "node-b");
-    registry.add("echo", "node-a");
+    registry.add("math", "node-a", instanceMeta);
+    registry.add("math", "node-b", instanceMeta);
+    registry.add("echo", "node-a", instanceMeta);
 
     registry.drop("node-a");
 
@@ -240,8 +216,8 @@ describe("Registry", () => {
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
 
-    const a = registry.add("math", "node-a");
-    const b = registry.add("math", "node-b");
+    const a = registry.add("math", "node-a", instanceMeta);
+    const b = registry.add("math", "node-b", instanceMeta);
     registry.drop("node-a");
 
     assert.deepEqual(events, [
@@ -261,12 +237,12 @@ describe("Registry", () => {
           ? registry.watch(handler)
           : registry.watch(service, handler);
 
-      registry.add("math", "node-a");
+      registry.add("math", "node-a", instanceMeta);
       const before = events.length;
 
       unsubscribe();
       unsubscribe();
-      registry.add("math", "node-b");
+      registry.add("math", "node-b", instanceMeta);
 
       assert.equal(events.length, before);
     }
@@ -282,7 +258,7 @@ describe("Registry", () => {
     registry.watch("math", (event) => second.push(event));
 
     unsubscribeFirst();
-    registry.add("math", "node-a");
+    registry.add("math", "node-a", instanceMeta);
 
     assert.equal(first.length, 0);
     assert.equal(second.length, 1);
@@ -304,7 +280,7 @@ describe("Registry", () => {
         registry.watch(service, (event) => events.push(event));
       }
 
-      const instance = registry.add("math", "node-a");
+      const instance = registry.add("math", "node-a", instanceMeta);
 
       assert.deepEqual(registry.lookup("math"), [instance]);
       assert.deepEqual(events, [{ type: "up", instance }]);
@@ -318,7 +294,7 @@ describe("Registry", () => {
         throw new Error("boom");
       };
 
-      registry.add("math", "node-a");
+      registry.add("math", "node-a", instanceMeta);
 
       assert.doesNotThrow(() => {
         if (service === undefined) {
@@ -333,7 +309,7 @@ describe("Registry", () => {
   test("global watch receives down events", () => {
     const registry = new Registry();
     const events: WatchEvent[] = [];
-    const instance = registry.add("math", "node-a");
+    const instance = registry.add("math", "node-a", instanceMeta);
 
     registry.watch((event) => events.push(event));
     registry.remove("math", "node-a");
@@ -352,7 +328,7 @@ describe("Registry", () => {
     registry.watch((event) => globalEvents.push(event));
     registry.watch("math", (event) => serviceEvents.push(event));
 
-    const instance = registry.add("math", "node-a");
+    const instance = registry.add("math", "node-a", instanceMeta);
     registry.remove("math", "node-a");
 
     assert.deepEqual(globalEvents, [
@@ -378,8 +354,8 @@ describe("Registry", () => {
         registry.watch("echo", handler);
       }
 
-      const a = registry.add("math", "node-a");
-      const b = registry.add("echo", "node-b");
+      const a = registry.add("math", "node-a", instanceMeta);
+      const b = registry.add("echo", "node-b", instanceMeta);
 
       registry.close();
       registry.close();
@@ -392,7 +368,7 @@ describe("Registry", () => {
       ]);
 
       assert.throws(
-        () => registry.add("math", "node-c"),
+        () => registry.add("math", "node-c", instanceMeta),
         (err: SwarmError) => err.kind === "rejected",
       );
       assert.equal(events.length, 4);
@@ -410,7 +386,7 @@ describe("Registry", () => {
     assert.deepEqual(registry.registrations("node-a"), []);
 
     assert.throws(
-      () => registry.add("math", "node-a"),
+      () => registry.add("math", "node-a", instanceMeta),
       (err: SwarmError) => err.kind === "rejected",
     );
     assert.throws(
@@ -438,13 +414,13 @@ describe("Registry", () => {
       }
 
       try {
-        registry.add("math", "node-b");
+        registry.add("math", "node-b", instanceMeta);
       } catch (err) {
         error = err as SwarmError;
       }
     });
 
-    registry.add("math", "node-a");
+    registry.add("math", "node-a", instanceMeta);
     registry.close();
 
     assert.equal(error !== undefined && error.kind === "rejected", true);
@@ -453,69 +429,10 @@ describe("Registry", () => {
 });
 
 describe("sameMeta", () => {
-  test("compares plain objects, arrays, dates, maps and sets", () => {
-    assert.equal(
-      sameMeta({ build: 1, tags: ["a", "b"] }, { build: 1, tags: ["a", "b"] }),
-      true,
-    );
-    assert.equal(
-      sameMeta({ build: 1, tags: ["a"] }, { build: 1, tags: ["a", "b"] }),
-      false,
-    );
-    assert.equal(sameMeta({ build: 1 }, { build: "1" }), false);
-
-    assert.equal(sameMeta({ at: new Date(1) }, { at: new Date(1) }), true);
-    assert.equal(sameMeta({ at: new Date(1) }, { at: new Date(2) }), false);
-    assert.equal(sameMeta({ at: new Date(NaN) }, { at: new Date(NaN) }), true);
-
-    const map = new Map([
-      ["a", 1],
-      ["b", 2],
-    ]);
-    const flipped = new Map([
-      ["b", 2],
-      ["a", 1],
-    ]);
-
-    assert.equal(sameMeta({ m: map }, { m: flipped }), true);
-    assert.equal(
-      sameMeta({ m: new Map([["a", 1]]) }, { m: new Map([["a", 2]]) }),
-      false,
-    );
-    assert.equal(
-      sameMeta(
-        { m: new Map([["a", { build: 1 }]]) },
-        { m: new Map([["a", { build: 1 }]]) },
-      ),
-      true,
-    );
-
-    assert.equal(
-      sameMeta({ s: new Set([1, 2]) }, { s: new Set([2, 1]) }),
-      true,
-    );
-    assert.equal(sameMeta({ s: new Set([1]) }, { s: new Set([2]) }), false);
-    assert.equal(sameMeta({ s: new Set([1, 2]) }, { s: new Set([1]) }), false);
-  });
-
-  test("compares cyclic values without recursing forever", () => {
-    const a: Record<string, unknown> = { build: 1 };
-    const b: Record<string, unknown> = { build: 1 };
-    a.self = a;
-    b.self = b;
-
-    assert.equal(sameMeta(a, b), true);
-
-    b.build = 2;
-
-    assert.equal(sameMeta(a, b), false);
-
-    const left = new Map<string, unknown>();
-    const right = new Map<string, unknown>();
-    left.set("self", left);
-    right.set("self", right);
-
-    assert.equal(sameMeta({ m: left }, { m: right }), true);
-    assert.equal(sameMeta({ m: left }, { m: new Map() }), false);
+  test("compares the three meta fields", () => {
+    assert.equal(sameMeta(instanceMeta, { ...instanceMeta }), true);
+    assert.equal(sameMeta(instanceMeta, { ...instanceMeta, phase: "candidate" }), false);
+    assert.equal(sameMeta(instanceMeta, { ...instanceMeta, startup: 1 }), false);
+    assert.equal(sameMeta(instanceMeta, { ...instanceMeta, stateful: true }), false);
   });
 });
