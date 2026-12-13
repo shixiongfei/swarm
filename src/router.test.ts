@@ -15,7 +15,7 @@ import { NodeLocal } from "./nodelocal.ts";
 import { Router } from "./router.ts";
 import { SwarmError } from "./errors.ts";
 import type { NodeLink } from "./nodelink.ts";
-import type { Instance } from "./registry.ts";
+import type { Instance, WatchHandler } from "./registry.ts";
 import { instanceMeta, register } from "./testutil.ts";
 
 type Call = {
@@ -30,10 +30,17 @@ type Call = {
 
 function fakeLink(
   peerId: string,
-  services: string[],
+  services:
+    | string[]
+    | ((service: string, target?: string) => boolean),
   result: (call: Call) => unknown = () => "ok",
 ) {
   const calls: Call[] = [];
+  const owns =
+    typeof services === "function"
+      ? services
+      : (service: string, target?: string) =>
+          services.includes(service) && (target === undefined || target === peerId);
 
   const link = {
     peerId,
@@ -41,10 +48,7 @@ function fakeLink(
     latency: 1,
     calls,
     owned(service: string, target?: string) {
-      return (
-        services.includes(service) &&
-        (target === undefined || target === peerId)
-      );
+      return owns(service, target);
     },
     async call(
       peer: string,
@@ -75,6 +79,8 @@ function makeRouter(options: {
   callTimeout?: number;
 }) {
   const local = options.local ?? new NodeLocal("self");
+  const instances = options.instances ?? [];
+  const handlers = new Map<string, WatchHandler[]>();
 
   const router = new Router({
     nodeId: "self",
@@ -84,12 +90,39 @@ function makeRouter(options: {
     links: () => options.links ?? [],
     hubLinks: () => options.hubLinks ?? [],
     instances: (service) =>
-      (options.instances ?? []).filter(
-        (instance) => instance.service === service,
-      ),
+      instances.filter((instance) => instance.service === service),
+    watch: (service, handler) => {
+      const bucket = handlers.get(service);
+
+      if (bucket === undefined) {
+        handlers.set(service, [handler]);
+      } else {
+        bucket.push(handler);
+      }
+
+      for (const instance of instances) {
+        if (instance.service === service) {
+          handler({ type: "up", instance });
+        }
+      }
+
+      return () => {
+        const bucket = handlers.get(service);
+
+        if (bucket === undefined) {
+          return;
+        }
+
+        const index = bucket.indexOf(handler);
+
+        if (index >= 0) {
+          bucket.splice(index, 1);
+        }
+      };
+    },
   });
 
-  return { router, local };
+  return { router, local, instances, handlers };
 }
 
 describe("Router", () => {
@@ -229,6 +262,82 @@ describe("Router", () => {
     assert.equal(b.calls[0].target, "b");
   });
 
+  test("waits for the owner that takes over the service", async () => {
+    const candidate: Instance = {
+      nodeId: "a",
+      service: "math",
+      meta: { ...instanceMeta, phase: "candidate" },
+    };
+    const instances: Instance[] = [candidate];
+    const link = fakeLink("a", (service) =>
+      instances.some(
+        (instance) =>
+          instance.service === service && instance.meta.phase === "owner",
+      ),
+    );
+    const { router, handlers } = makeRouter({
+      links: [link],
+      instances,
+    });
+
+    const pending = router.invoke("math", "add", []);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    instances[0] = { ...candidate, meta: { ...candidate.meta, phase: "owner" } };
+
+    for (const handler of handlers.get("math") ?? []) {
+      handler({ type: "up", instance: instances[0] });
+    }
+
+    assert.equal(await pending, "ok");
+    assert.equal(link.calls.length, 1);
+    assert.ok(link.calls[0].timeout < 1000);
+  });
+
+  test("times out while no owner takes over within the budget", async () => {
+    const candidate: Instance = {
+      nodeId: "a",
+      service: "math",
+      meta: { ...instanceMeta, phase: "candidate" },
+    };
+    const { router } = makeRouter({
+      links: [fakeLink("a", ["math"])],
+      instances: [candidate],
+      callTimeout: 20,
+    });
+
+    await assert.rejects(
+      () => router.invoke("math", "add", []),
+      (err: SwarmError) => err.kind === "timeout",
+    );
+  });
+
+  test("reports not-found only after the service goes down", async () => {
+    const candidate: Instance = {
+      nodeId: "a",
+      service: "math",
+      meta: { ...instanceMeta, phase: "candidate" },
+    };
+    const { router, instances, handlers } = makeRouter({
+      instances: [candidate],
+      callTimeout: 1000,
+    });
+
+    const pending = router.invoke("math", "add", []);
+
+    instances.length = 0;
+
+    for (const handler of handlers.get("math") ?? []) {
+      handler({ type: "down", instance: candidate });
+    }
+
+    await assert.rejects(
+      () => pending,
+      (err: SwarmError) => err.kind === "not-found",
+    );
+  });
+
   test("callAll invokes local and remote instances and isolates failures", async () => {
     const local = new NodeLocal("self");
     const failure = new Error("boom");
@@ -318,6 +427,11 @@ describe("Router", () => {
         undefined,
         controller.signal,
       ),
+      (err: SwarmError) => err.kind === "cancelled",
+    );
+
+    await assert.rejects(
+      router.callAll("math", "add", [], { signal: controller.signal }),
       (err: SwarmError) => err.kind === "cancelled",
     );
 

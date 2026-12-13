@@ -376,7 +376,8 @@ export class Node implements Provider {
       callTimeout: this.callTimeout,
       links: () => this.nodeLinks,
       hubLinks: () => this.nodeHub.links,
-      instances: (service) => this.watcher.owners(service),
+      instances: (service) => this.watcher.instances(service),
+      watch: (service, handler) => this.watcher.watch(service, handler),
     });
 
     const multicast =

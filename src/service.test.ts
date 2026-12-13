@@ -24,7 +24,7 @@ import {
   serve,
   waitFor,
 } from "./testutil.ts";
-import { SwarmError } from "./errors.ts";
+import { isRetriable, SwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
 import type { PassiveMode } from "./envelope.ts";
 
@@ -1752,6 +1752,48 @@ describe("defineService", () => {
     assert.equal(await defs[2].follow(ranked[2]).remote().value(), 0);
   });
 
+  test("waits for an owner that is still setting up", async (t) => {
+    const { a, b } = await pair("shared-wait-owner");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const slow = defineService({
+      name: "slow",
+      actions: async () => {
+        await gate;
+
+        return { ping: () => "pong" };
+      },
+    });
+
+    const serving = slow.serve(a);
+
+    await waitFor(() =>
+      b
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "slow" && instance.meta.phase === "candidate",
+        ),
+    );
+
+    const pending = b.call("slow", "ping");
+
+    release();
+
+    await serving;
+
+    assert.equal(await pending, "pong");
+  });
+
   test("resets above a snapshot whose version is ahead of the clock", async (t) => {
     const { a, b } = await pair("shared-reset-version");
     const counter = counterService(true);
@@ -1915,16 +1957,20 @@ describe("defineService", () => {
     const owner = defineService({
       name: "svc",
       requires: ["dep"],
-      state: () => 1,
+      state: () => 0,
       actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
         value: (_ctx: CallContext) => state.get(),
       }),
     });
 
     const rival = defineService({
       name: "svc",
-      state: () => 1,
+      state: () => 0,
       actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
         value: (_ctx: CallContext) => state.get(),
       }),
     });
@@ -1932,6 +1978,10 @@ describe("defineService", () => {
     const dependency = await dep.serve(a);
     await owner.serve(a);
     await waitFor(() => owns(a, "svc"));
+
+    for (let i = 0; i < 5; i += 1) {
+      await a.call("svc", "add", [1]);
+    }
 
     await rival.serve(b);
     await waitFor(() =>
@@ -1950,6 +2000,17 @@ describe("defineService", () => {
     await waitFor(() => owns(b, "svc"));
     assert.equal(owns(b, "svc"), true);
     assert.equal(owns(a, "svc"), false);
+    await waitFor(async () => {
+      try {
+        return (await b.call("svc", "value")) === 5;
+      } catch (failure) {
+        if (!isRetriable(failure)) {
+          throw failure;
+        }
+
+        return false;
+      }
+    });
   });
 
   test("keeps the published state when a better instance joins", async (t) => {
@@ -2004,6 +2065,115 @@ describe("defineService", () => {
     assert.equal(inits, 1);
     assert.equal(view.local.state, 5);
     assert.equal(await b.call("counter", "value"), 5);
+  });
+
+  test("keeps the follower sequence monotonic across alternating takeovers", async (t) => {
+    const cluster = "shared-alternating-takeover";
+    const a = new Node({ cluster });
+    const addr = `tcp://127.0.0.1:${await freePort()}`;
+
+    await a.listen(addr);
+
+    const spawn = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+
+      const node = new Node({ cluster });
+
+      await node.connect(addr);
+
+      return node;
+    };
+
+    const b = await spawn();
+    const c = await spawn();
+    const f = await spawn();
+
+    t.after(() => {
+      a.close();
+      b.close();
+      c.close();
+      f.close();
+    });
+
+    const counter = defineService({
+      name: "counter",
+      state: () => 0,
+      actions: ({ state }) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    });
+
+    const follower = counter.follow(f);
+
+    const handles = new Map<Node, { stop(): void }>();
+
+    handles.set(a, await counter.serve(a));
+    await waitFor(() => owns(a, "counter"));
+    await follower.ready();
+
+    for (const node of [b, c]) {
+      await node.waitFor("counter", { timeout: 2000 });
+      handles.set(node, await counter.serve(node));
+    }
+
+    const oneOwnerEverywhere = () => {
+      const ids = [a, b, c, f].map((node) =>
+        node
+          .registrations()
+          .filter(
+            (instance) =>
+              instance.service === "counter" &&
+              instance.meta.phase === "owner",
+          )
+          .map((instance) => instance.nodeId),
+      );
+
+      return (
+        ids.every((list) => list.length === 1) &&
+        new Set(ids.map((list) => list[0])).size === 1
+      );
+    };
+
+    await waitFor(oneOwnerEverywhere);
+
+    const seen: number[] = [];
+
+    for (let round = 1; round <= 10; round += 1) {
+      await a.call("counter", "add", [1]);
+      await waitFor(() => follower.local.state === round);
+
+      const observed = follower.local.state;
+      assert.ok(observed !== undefined);
+      seen.push(observed);
+
+      const owner = [a, b, c].find((node) => owns(node, "counter"));
+      assert.ok(owner !== undefined);
+
+      handles.get(owner)!.stop();
+
+      const rest = [a, b, c].filter((node) => node !== owner);
+      await waitFor(() => rest.some((node) => owns(node, "counter")));
+
+      await owner.waitFor("counter", { timeout: 2000 });
+      handles.set(owner, await counter.serve(owner));
+
+      await waitFor(oneOwnerEverywhere);
+      await waitFor(async () => {
+        try {
+          return (await f.call("counter", "value")) === round;
+        } catch (failure) {
+          if (!isRetriable(failure)) {
+            throw failure;
+          }
+
+          return false;
+        }
+      });
+    }
+
+    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   test("keeps the candidate alive when the prime snapshot fetch fails", async (t) => {

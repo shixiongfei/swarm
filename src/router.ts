@@ -14,7 +14,7 @@ import { withTimeout } from "./timeout.ts";
 import { Balancer } from "./balancer.ts";
 import type { NodeLocal } from "./nodelocal.ts";
 import type { NodeLink } from "./nodelink.ts";
-import type { Instance } from "./registry.ts";
+import type { Instance, WatchHandler } from "./registry.ts";
 import type { CallOptions } from "./node.ts";
 
 export const maxHopsLimit = 64;
@@ -31,6 +31,7 @@ export type RouterOptions = {
   links: () => readonly NodeLink[];
   hubLinks: () => readonly NodeLink[];
   instances: (service: string) => Instance[];
+  watch: (service: string, handler: WatchHandler) => () => void;
 };
 
 export class Router {
@@ -42,6 +43,7 @@ export class Router {
   private readonly links: RouterOptions["links"];
   private readonly hubLinks: RouterOptions["hubLinks"];
   private readonly instances: RouterOptions["instances"];
+  private readonly watch: RouterOptions["watch"];
 
   constructor(options: RouterOptions) {
     this.nodeId = options.nodeId;
@@ -51,6 +53,7 @@ export class Router {
     this.links = options.links;
     this.hubLinks = options.hubLinks;
     this.instances = options.instances;
+    this.watch = options.watch;
   }
 
   invoke(
@@ -119,6 +122,47 @@ export class Router {
       );
     }
 
+    const deadline = budget !== undefined ? budget : this.callTimeout;
+
+    const route = (timeout: number) =>
+      this.route(
+        service,
+        method,
+        args,
+        timeout,
+        remaining,
+        source,
+        target,
+        signal,
+      );
+
+    const instances = this.instances(service);
+    const pending =
+      target === undefined &&
+      instances.length > 0 &&
+      !instances.some((instance) => instance.meta.phase === "owner");
+
+    if (!pending) {
+      return route(deadline);
+    }
+
+    const started = Date.now();
+
+    return this.wait(service, method, deadline, signal).then(() =>
+      route(deadline - (Date.now() - started)),
+    );
+  }
+
+  private route(
+    service: string,
+    method: string,
+    args: unknown[],
+    budget: number,
+    remaining: number,
+    source: NodeLink | undefined,
+    target: string | undefined,
+    signal: AbortSignal | undefined,
+  ) {
     const outbound = this.links();
     const inbound = this.hubLinks();
     const links =
@@ -154,7 +198,7 @@ export class Router {
           service,
           method,
           args,
-          budget !== undefined ? budget : this.callTimeout,
+          budget,
           remaining - 1,
           target,
           signal,
@@ -166,11 +210,53 @@ export class Router {
       service,
       method,
       args,
-      budget !== undefined ? budget : this.callTimeout,
+      budget,
       remaining - 1,
       target,
       signal,
       ...routed,
+    );
+  }
+
+  private wait(
+    service: string,
+    method: string,
+    budget: number,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const routable = () => {
+      const instances = this.instances(service);
+
+      return (
+        instances.length === 0 ||
+        instances.some((instance) => instance.meta.phase === "owner")
+      );
+    };
+
+    let unsubscribe: (() => void) | undefined;
+
+    const value = new Promise<void>((resolve) => {
+      unsubscribe = this.watch(service, () => {
+        if (routable()) {
+          resolve();
+        }
+      });
+    });
+
+    return withTimeout(
+      value,
+      { timeout: budget, signal },
+      {
+        timeoutError: () =>
+          new SwarmError(
+            "timeout",
+            "TIMEOUT",
+            `call timed out: ${service}.${method}`,
+          ),
+        onSettle: () => {
+          unsubscribe?.();
+        },
+      },
     );
   }
 
@@ -188,7 +274,9 @@ export class Router {
 
     const timeout =
       options.timeout === undefined ? this.callTimeout : options.timeout;
-    const instances = this.instances(service);
+    const instances = this.instances(service).filter(
+      (instance) => instance.meta.phase === "owner",
+    );
 
     if (instances.length === 0) {
       throw new SwarmError(
