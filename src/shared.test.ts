@@ -819,39 +819,6 @@ describe("defineService", () => {
   });
 
   test("skips a write that does not replace the state", async (t) => {
-    const node = new Node({ cluster: "shared-replace" });
-
-    t.after(() => node.close());
-
-    const same = defineService({
-      name: "same",
-      state: () => ({ count: 0 }),
-      actions: ({ state }) => ({
-        noop: (_ctx: CallContext) => state.update((current) => current),
-        replace: (_ctx: CallContext) => state.set(state.get()),
-      }),
-    });
-
-    await same.serve(node);
-
-    const view = same.follow(node);
-
-    await view.ready();
-
-    let changes = 0;
-
-    view.local.onChange(() => (changes += 1));
-
-    await view.remote().noop();
-    await view.remote().replace();
-
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    assert.equal(changes, 0);
-    assert.deepEqual(view.local.state, { count: 0 });
-  });
-
-  test("skips a frame when a replaced root has no diff", async (t) => {
     const { a, b } = await pair("shared-no-diff");
     const frames: Array<Record<string, unknown>> = [];
 
@@ -864,6 +831,8 @@ describe("defineService", () => {
       name: "no-diff",
       state: () => ({ count: 0, list: [1, 2] }),
       actions: ({ state }) => ({
+        noop: (_ctx: CallContext) => state.update((current) => current),
+        replace: (_ctx: CallContext) => state.set(state.get()),
         copy: (_ctx: CallContext) => state.set({ ...state.get() }),
       }),
     });
@@ -877,21 +846,29 @@ describe("defineService", () => {
       frames.push(input as Record<string, unknown>);
     });
 
-    const view = player.follow(b);
+    const owner = player.follow(a);
+    const follower = player.follow(b);
 
-    await view.ready();
+    await owner.ready();
+    await follower.ready();
     frames.length = 0;
 
-    let changes = 0;
+    let ownerChanges = 0;
+    let followerChanges = 0;
 
-    view.local.onChange(() => (changes += 1));
+    owner.local.onChange(() => (ownerChanges += 1));
+    follower.local.onChange(() => (followerChanges += 1));
 
-    await view.remote().copy();
+    await owner.remote().noop();
+    await owner.remote().replace();
+    await follower.remote().copy();
     await new Promise((resolve) => setTimeout(resolve, 50));
 
+    assert.equal(ownerChanges, 0);
+    assert.equal(followerChanges, 0);
     assert.equal(frames.length, 0);
-    assert.equal(changes, 0);
-    assert.deepEqual(view.local.state, { count: 0, list: [1, 2] });
+    assert.deepEqual(owner.local.state, { count: 0, list: [1, 2] });
+    assert.deepEqual(follower.local.state, { count: 0, list: [1, 2] });
   });
 
   test("does not follow a value the owner mutated in place", async (t) => {
@@ -1448,6 +1425,42 @@ describe("defineService", () => {
         .length,
       2,
     );
+  });
+
+  test("registers once per phase, and goes down only at retirement", async (t) => {
+    const { a, b } = await pair("shared-registration");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const events: string[] = [];
+
+    a.watch("counter", (event) => {
+      if (event.instance.nodeId === a.nodeId) {
+        events.push(`${event.type}:${event.instance.meta.phase}`);
+      }
+    });
+
+    const served = await counterService().serve(a);
+
+    await waitFor(() => served.status === "ready");
+
+    serve(b, "counter", { value: () => 0 }, {
+      stateful: true,
+      startup: 0,
+      phase: "owner",
+    });
+
+    await waitFor(() => served.status === "waiting");
+    served.stop();
+
+    const kinds = events.map((event) => event.split(":")[0]);
+    const phases = events.map((event) => event.split(":")[1]);
+
+    assert.deepEqual(kinds, ["up", "up", "up", "down"]);
+    assert.deepEqual(phases.slice(0, 3), ["candidate", "owner", "candidate"]);
   });
 
   test("keeps the published state when a better instance joins", async (t) => {

@@ -776,7 +776,7 @@ describe("NodeLink", () => {
     );
   });
 
-  test("propagates the handler error kind over a link", async (t) => {
+  test("propagates the handler error kind, code and retriable over a link", async (t) => {
     const a = new Node({ cluster: "kind-a" });
     const b = new Node({ cluster: "kind-a" });
     const { port1, port2 } = new MessageChannel();
@@ -789,36 +789,10 @@ describe("NodeLink", () => {
     });
 
     serve(a, "boom", {
-      fail: () => {
+      byKind: () => {
         throw new SwarmError("rejected", "REJECTED", "denied");
       },
-    });
-
-    const up = new Promise<WatchEvent>((resolve) => b.watch("boom", resolve));
-
-    b.attach(port2);
-    a.attach(port1);
-
-    await up;
-
-    await assert.rejects(
-      b.call("boom", "fail"),
-      (err: SwarmError) => err.kind === "rejected" && err.message === "denied",
-    );
-  });
-
-  test("propagates the handler error code and retriable over a link", async (t) => {
-    const a = new Node({ cluster: "code-a" });
-    const b = new Node({ cluster: "code-a" });
-    const { port1, port2 } = new MessageChannel();
-
-    t.after(() => {
-      a.close();
-      b.close();
-    });
-
-    serve(a, "boom", {
-      fail: () => {
+      byCode: () => {
         throw new SwarmError("failed", "CONGESTED", "peer is gone", true);
       },
     });
@@ -831,7 +805,11 @@ describe("NodeLink", () => {
     await up;
 
     await assert.rejects(
-      b.call("boom", "fail"),
+      b.call("boom", "byKind"),
+      (err: SwarmError) => err.kind === "rejected" && err.message === "denied",
+    );
+    await assert.rejects(
+      b.call("boom", "byCode"),
       (err: SwarmError) =>
         err.kind === "failed" &&
         err.code === "CONGESTED" &&

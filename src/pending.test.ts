@@ -164,84 +164,84 @@ describe("PendingCalls", () => {
     assert.doesNotThrow(() => pending.clear(() => failure));
   });
 
-  test("removes the abort listener when the call settles", async () => {
-    const { pending, ids, send, timeoutError, sendError } = makePending();
-    const controller = new AbortController();
-    const reply = pending.call(
-      send,
+  test("removes the abort listener however the call ends", async () => {
+    const settled = makePending();
+    const settleController = new AbortController();
+    const settledReply = settled.pending.call(
+      settled.send,
       1000,
-      timeoutError,
-      sendError,
-      controller.signal,
+      settled.timeoutError,
+      settled.sendError,
+      settleController.signal,
     );
 
-    assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+    assert.equal(getEventListeners(settleController.signal, "abort").length, 1);
 
-    pending.settle(ids[0], 1);
-    await reply;
+    settled.pending.settle(settled.ids[0], 1);
+    await settledReply;
 
-    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-  });
+    assert.equal(getEventListeners(settleController.signal, "abort").length, 0);
 
-  test("removes the abort listener when the call is rejected", async () => {
-    const { pending, ids, send, timeoutError, sendError } = makePending();
-    const controller = new AbortController();
-    const reply = pending.call(
-      send,
+    const rejected = makePending();
+    const rejectController = new AbortController();
+    const rejectedReply = rejected.pending.call(
+      rejected.send,
       1000,
-      timeoutError,
-      sendError,
-      controller.signal,
+      rejected.timeoutError,
+      rejected.sendError,
+      rejectController.signal,
     );
 
-    pending.reject(ids[0], new SwarmError("failed", "FAILED", "boom"));
-
-    await assert.rejects(reply, (err: SwarmErrorType) => err.kind === "failed");
-    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-  });
-
-  test("removes the abort listener on timeout", async () => {
-    const { pending, send, timeoutError, sendError } = makePending();
-    const controller = new AbortController();
-    const reply = pending.call(
-      send,
-      10,
-      timeoutError,
-      sendError,
-      controller.signal,
+    rejected.pending.reject(
+      rejected.ids[0],
+      new SwarmError("failed", "FAILED", "boom"),
     );
 
     await assert.rejects(
-      reply,
+      rejectedReply,
+      (err: SwarmErrorType) => err.kind === "failed",
+    );
+    assert.equal(getEventListeners(rejectController.signal, "abort").length, 0);
+
+    const timedOut = makePending();
+    const timeoutController = new AbortController();
+    const timeoutReply = timedOut.pending.call(
+      timedOut.send,
+      10,
+      timedOut.timeoutError,
+      timedOut.sendError,
+      timeoutController.signal,
+    );
+
+    await assert.rejects(
+      timeoutReply,
       (err: SwarmErrorType) => err.kind === "timeout",
     );
-    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-  });
+    assert.equal(getEventListeners(timeoutController.signal, "abort").length, 0);
 
-  test("removes the abort listener on clear", async () => {
-    const { pending, send, timeoutError, sendError } = makePending();
-    const controller = new AbortController();
-    const first = pending.call(
-      send,
+    const cleared = makePending();
+    const clearController = new AbortController();
+    const first = cleared.pending.call(
+      cleared.send,
       1000,
-      timeoutError,
-      sendError,
-      controller.signal,
+      cleared.timeoutError,
+      cleared.sendError,
+      clearController.signal,
     );
-    const second = pending.call(
-      send,
+    const second = cleared.pending.call(
+      cleared.send,
       1000,
-      timeoutError,
-      sendError,
-      controller.signal,
+      cleared.timeoutError,
+      cleared.sendError,
+      clearController.signal,
     );
 
-    assert.equal(getEventListeners(controller.signal, "abort").length, 2);
+    assert.equal(getEventListeners(clearController.signal, "abort").length, 2);
 
-    pending.clear(() => new SwarmError("failed", "FAILED", "node is closed"));
+    cleared.pending.clear(() => new SwarmError("failed", "FAILED", "node is closed"));
 
     await assert.rejects(first);
     await assert.rejects(second);
-    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+    assert.equal(getEventListeners(clearController.signal, "abort").length, 0);
   });
 });

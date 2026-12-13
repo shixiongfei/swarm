@@ -169,6 +169,23 @@ describe("Registry", () => {
     assert.equal(registry.has("nope"), false);
   });
 
+  test("owned counts only the instances that hold the owner phase", () => {
+    const registry = new Registry();
+
+    registry.add("math", "node-a", { ...instanceMeta, phase: "candidate" });
+
+    assert.equal(registry.owned("math"), false);
+    assert.equal(registry.owned("math", "node-a"), false);
+    assert.equal(registry.owned("math", "nope"), false);
+    assert.equal(registry.owned("nope"), false);
+
+    registry.add("math", "node-b", instanceMeta);
+
+    assert.equal(registry.owned("math"), true);
+    assert.equal(registry.owned("math", "node-a"), false);
+    assert.equal(registry.owned("math", "node-b"), true);
+  });
+
   test("snapshot returns every instance in insertion order", () => {
     const registry = new Registry();
 
@@ -195,12 +212,17 @@ describe("Registry", () => {
     assert.deepEqual(registry.registrations("nope"), []);
   });
 
-  test("drop removes every instance of one node", () => {
+  test("drop removes every instance of one node and emits down for each", () => {
     const registry = new Registry();
+    const events: WatchEvent[] = [];
 
-    registry.add("math", "node-a", instanceMeta);
-    registry.add("math", "node-b", instanceMeta);
+    registry.watch("math", (event) => events.push(event));
+
+    const a = registry.add("math", "node-a", instanceMeta);
+
     registry.add("echo", "node-a", instanceMeta);
+
+    const b = registry.add("math", "node-b", instanceMeta);
 
     registry.drop("node-a");
 
@@ -209,17 +231,6 @@ describe("Registry", () => {
       ["node-b"],
     );
     assert.deepEqual(registry.lookup("echo"), []);
-  });
-
-  test("drop emits down for each removed instance", () => {
-    const registry = new Registry();
-    const events: WatchEvent[] = [];
-    registry.watch("math", (event) => events.push(event));
-
-    const a = registry.add("math", "node-a", instanceMeta);
-    const b = registry.add("math", "node-b", instanceMeta);
-    registry.drop("node-a");
-
     assert.deepEqual(events, [
       { type: "up", instance: a },
       { type: "up", instance: b },

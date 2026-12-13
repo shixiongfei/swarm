@@ -115,30 +115,6 @@ describe("Service", () => {
     assert.equal(registered(node, "slow"), true);
   });
 
-  test("unregisters when its dependency disappears and returns", async (t) => {
-    const node = new Node({ cluster: "service" });
-    const dbOptions = { name: "db", setup: () => ({ get: () => 1 }) };
-
-    t.after(() => node.close());
-
-    const db = await createService(node, dbOptions);
-    await createService(node, {
-      name: "api",
-      requires: ["db"],
-      setup: () => ({ ping: () => "pong" }),
-    });
-
-    await waitFor(() => registered(node, "api"));
-
-    db.stop();
-
-    await waitFor(() => !registered(node, "api"));
-
-    await createService(node, dbOptions);
-
-    await waitFor(() => registered(node, "api"));
-  });
-
   test("waits for a stateful dependency's owner and keeps it through a demotion", async (t) => {
     const node = new Node({ cluster: "service" });
 

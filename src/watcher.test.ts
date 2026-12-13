@@ -147,7 +147,7 @@ describe("Watcher", () => {
     assert.deepEqual(serviceEvents, []);
   });
 
-  test("instances returns every observed instance", () => {
+  test("instances returns every observed instance, or one service bucket", () => {
     const watcher = new Watcher();
     const source = new Registry();
 
@@ -159,20 +159,24 @@ describe("Watcher", () => {
       { service: "math", nodeId: "node-a", meta: instanceMeta },
       { service: "echo", nodeId: "node-b", meta: instanceMeta },
     ]);
-  });
-
-  test("instances reads a single service bucket", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
-
-    watcher.addSource(source);
-    source.add("math", "node-a", instanceMeta);
-    source.add("echo", "node-b", instanceMeta);
-
     assert.deepEqual(watcher.instances("math"), [
       { service: "math", nodeId: "node-a", meta: instanceMeta },
     ]);
     assert.deepEqual(watcher.instances("nope"), []);
+  });
+
+  test("owners keeps only the instances that hold the owner phase", () => {
+    const watcher = new Watcher();
+    const source = new Registry();
+
+    watcher.addSource(source);
+    source.add("math", "node-a", { ...instanceMeta, phase: "candidate" });
+    source.add("math", "node-b", instanceMeta);
+
+    assert.deepEqual(watcher.owners("math"), [
+      { service: "math", nodeId: "node-b", meta: instanceMeta },
+    ]);
+    assert.deepEqual(watcher.owners("nope"), []);
   });
 
   test("hands out the instance as it was when the change happened", () => {

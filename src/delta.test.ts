@@ -95,22 +95,21 @@ describe("delta helpers", () => {
     assert.deepEqual(applyDelta(list, frame([["push", [], [3]]])), [1, 2, 3]);
     assert.deepEqual(applyDelta(list, frame([["cut", [], 1]])), [1]);
     assert.deepEqual(list, [1, 2]);
-  });
 
-  test("applying a delta leaves the input state untouched after a failure", () => {
-    const base = { hp: 100, team: { id: "red" } };
-    const before = structuredClone(base);
+    const broken = { hp: 100, team: { id: "red" } };
+    const brokenBefore = structuredClone(broken);
 
-    const result = applyDelta(
-      base,
-      frame([
-        ["set", ["hp"], 1],
-        ["set", ["missing", "id"], "blue"],
-      ]),
+    assert.equal(
+      applyDelta(
+        broken,
+        frame([
+          ["set", ["hp"], 1],
+          ["set", ["missing", "id"], "blue"],
+        ]),
+      ),
+      undefined,
     );
-
-    assert.equal(result, undefined);
-    assert.deepEqual(base, before);
+    assert.deepEqual(broken, brokenBefore);
   });
 
   test("a delta replaces the whole state at an empty path", () => {
