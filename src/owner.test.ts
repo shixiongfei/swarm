@@ -155,4 +155,25 @@ describe("owner replication", () => {
 
     stop?.();
   });
+
+  test("publishes one baseline per ownership, not per phase echo", async () => {
+    const fake = fakeNode("me");
+    const service = createService();
+    const stop = service.start?.(fake.node, () => {});
+
+    await service.setup?.({ node: fake.node });
+
+    fake.track(fake.up("me"));
+
+    await waitFor(() => fake.frames.length === 1);
+
+    fake.track(fake.up("me"));
+    fake.track(fake.up("me"));
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(fake.frames.length, 1);
+
+    stop?.();
+  });
 });

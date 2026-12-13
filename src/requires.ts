@@ -14,9 +14,22 @@ import type { WatchEvent } from "./registry.ts";
 
 type Provider = {
   live: Set<string>;
-  owned: boolean;
+  established: boolean;
   stateful: boolean;
 };
+
+function forget(provider: Provider) {
+  provider.established = false;
+  provider.stateful = false;
+}
+
+function available(provider: Provider) {
+  if (provider.live.size === 0) {
+    return false;
+  }
+
+  return !provider.stateful || provider.established;
+}
 
 export class Requires {
   private readonly providers = new Map<string, Provider>();
@@ -25,7 +38,7 @@ export class Requires {
     for (const dependency of dependencies) {
       this.providers.set(dependency, {
         live: new Set<string>(),
-        owned: false,
+        established: false,
         stateful: false,
       });
     }
@@ -47,11 +60,7 @@ export class Requires {
 
   usable() {
     for (const provider of this.providers.values()) {
-      if (provider.live.size === 0) {
-        return false;
-      }
-
-      if (provider.stateful && !provider.owned) {
+      if (!available(provider)) {
         return false;
       }
     }
@@ -79,13 +88,12 @@ export class Requires {
       provider.stateful = meta.stateful;
 
       if (meta.phase === "owner") {
-        provider.owned = true;
+        provider.established = true;
       }
     }
 
     if (provider.live.size === 0) {
-      provider.owned = false;
-      provider.stateful = false;
+      forget(provider);
     }
 
     onChange();

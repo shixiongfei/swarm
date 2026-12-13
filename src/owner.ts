@@ -40,6 +40,10 @@ function assertChange<T>(previous: T, next: T): StateOp[] {
   return ops;
 }
 
+function stamp(from: number) {
+  return Math.max(Date.now(), from + 1);
+}
+
 export function createOwnerService<T, M extends Methods>(
   name: string,
   initial: () => T | Promise<T>,
@@ -60,7 +64,6 @@ export function createOwnerService<T, M extends Methods>(
   const store = createStore<T>();
 
   let host: Node | undefined;
-  let asserted = false;
   let publish: ((snapshot?: boolean) => void) | undefined;
   let active: StateApi<T> | undefined;
   let frame: ((since: number | null) => Snapshot<T> | Delta | null) | undefined;
@@ -145,10 +148,18 @@ export function createOwnerService<T, M extends Methods>(
     publish = undefined;
     active = undefined;
     frame = undefined;
-    asserted = false;
+  };
+
+  const sole = () => {
+    const owners = [...instances].filter(
+      ([, entry]) => entry.phase === "owner",
+    );
+
+    return owners.length === 1 && owners[0][0] === host?.nodeId;
   };
 
   const track = (event: WatchEvent) => {
+    const before = sole();
     const { nodeId, meta } = event.instance;
 
     if (event.type === "up") {
@@ -165,17 +176,7 @@ export function createOwnerService<T, M extends Methods>(
       instances.delete(nodeId);
     }
 
-    const owners = [...instances].filter(
-      ([, entry]) => entry.phase === "owner",
-    );
-
-    if (
-      owners.length === 1 &&
-      owners[0][0] === host?.nodeId &&
-      publish !== undefined &&
-      !asserted
-    ) {
-      asserted = true;
+    if (!before && sole() && publish !== undefined) {
       publish(true);
     }
   };
@@ -195,9 +196,7 @@ export function createOwnerService<T, M extends Methods>(
     } else {
       current = await initial();
       version =
-        store.raw === undefined
-          ? Date.now()
-          : Math.max(Date.now(), store.version + 1);
+        store.raw === undefined ? stamp(0) : stamp(store.version);
     }
 
     assertEncodable(current);
@@ -219,7 +218,7 @@ export function createOwnerService<T, M extends Methods>(
         sent = true;
         baseline = current;
         prepared = undefined;
-        version = Math.max(Date.now(), version + 1);
+        version = stamp(version);
         node.publish(topic, { version, value: current } satisfies Snapshot<T>);
         return;
       }
@@ -239,7 +238,7 @@ export function createOwnerService<T, M extends Methods>(
 
       const since = version;
 
-      version = Math.max(Date.now(), version + 1);
+      version = stamp(version);
       baseline = current;
       node.publish(topic, { version, since, ops } satisfies Delta);
     };
@@ -368,7 +367,6 @@ export function createOwnerService<T, M extends Methods>(
     start: (node, recheck) => {
       host = node;
       instances.clear();
-      asserted = false;
       publish = undefined;
       active = undefined;
 
@@ -392,7 +390,6 @@ export function createOwnerService<T, M extends Methods>(
 
         host = undefined;
         instances.clear();
-        asserted = false;
         publish = undefined;
         active = undefined;
         store.reset();

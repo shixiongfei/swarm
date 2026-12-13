@@ -256,64 +256,80 @@ class ServiceImpl<M extends Methods> implements Service {
 
     this.preparing = true;
 
-    const attempt = new AbortController();
-
-    this.attempting = attempt;
-
-    let failure;
-
     try {
-      const reused = this.stateful ? undefined : this.methods;
-      const methods =
-        reused === undefined
-          ? await this.options.setup({ node: this.node })
-          : reused;
-
-      if (this.closed || attempt.signal.aborted) {
-        if (reused === undefined) {
-          this.dispose(methods);
-        }
-      } else {
-        const snapshot = this.options.snapshot;
-
-        if (snapshot !== undefined) {
-          Object.assign(methods, {
-            [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
-              snapshot(typeof since === "number" ? since : null),
-          });
+      for (;;) {
+        if (this.closed || this.served()) {
+          return undefined;
         }
 
-        this.methods = methods;
-
-        if (this.available() && this.elected()) {
-          this.node.register(this.name, methods, this.meta("owner"));
-        } else if (!this.available()) {
+        if (!this.available()) {
           this.resign();
-        } else {
-          this.withdraw();
+          return undefined;
         }
-      }
-    } catch (err) {
-      if (!this.closed) {
-        if (attempt.signal.aborted) {
-          reportError(this.node.events, toSwarmError(err, "SETUP_FAILED"));
-        } else if (this.available() && this.elected()) {
-          failure = this.fail(err);
+
+        if (!this.elected()) {
+          this.withdraw();
+          return undefined;
+        }
+
+        const attempt = new AbortController();
+
+        this.attempting = attempt;
+
+        let failure;
+
+        try {
+          const reused = this.stateful ? undefined : this.methods;
+          const methods =
+            reused === undefined
+              ? await this.options.setup({ node: this.node })
+              : reused;
+
+          if (this.closed || attempt.signal.aborted) {
+            if (reused === undefined) {
+              this.dispose(methods);
+            }
+          } else {
+            const snapshot = this.options.snapshot;
+
+            if (snapshot !== undefined) {
+              Object.assign(methods, {
+                [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
+                  snapshot(typeof since === "number" ? since : null),
+              });
+            }
+
+            this.methods = methods;
+
+            if (this.available() && this.elected()) {
+              this.node.register(this.name, methods, this.meta("owner"));
+            } else if (!this.available()) {
+              this.resign();
+            } else {
+              this.withdraw();
+            }
+          }
+        } catch (err) {
+          if (!this.closed) {
+            if (attempt.signal.aborted) {
+              reportError(this.node.events, toSwarmError(err, "SETUP_FAILED"));
+            } else if (this.available() && this.elected()) {
+              failure = this.fail(err);
+            }
+          }
+        } finally {
+          if (this.attempting === attempt) {
+            this.attempting = undefined;
+          }
+        }
+
+        if (failure !== undefined || !attempt.signal.aborted) {
+          return failure;
         }
       }
     } finally {
       this.preparing = false;
-
-      if (this.attempting === attempt) {
-        this.attempting = undefined;
-      }
     }
-
-    if (!this.closed && attempt.signal.aborted) {
-      return this.evaluate();
-    }
-
-    return failure;
   }
 
   private withdraw() {
