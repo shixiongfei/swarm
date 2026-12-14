@@ -95,16 +95,6 @@ describe("epoch", () => {
     assert.equal(sibling.live, true);
   });
 
-  test("ancestors runs from self to root", () => {
-    const root = createEpoch();
-    const child = root.child();
-    const grandchild = child.child();
-
-    assert.deepEqual(
-      grandchild.ancestors().map((e) => e.id),
-      [grandchild.id, child.id, root.id],
-    );
-  });
 });
 
 describe("classifyFailure", () => {
@@ -163,67 +153,20 @@ describe("classifyFailure", () => {
 });
 
 describe("createDecider", () => {
-  const config = { maxRestarts: 2, periodMs: 1000, baseDelayMs: 10 };
-
-  test("expected stops, fatal raises", () => {
-    const decider = createDecider(config);
-    const epoch = createEpoch();
+  test("expected stops, fatal raises, retryable retries", () => {
+    const decider = createDecider();
     const cause = new Error("x");
 
-    assert.deepEqual(decider.decide(epoch, { kind: "expected", cause }), {
+    assert.deepEqual(decider.decide({ kind: "expected", cause }), {
       action: "stop",
     });
-    assert.deepEqual(decider.decide(epoch, { kind: "fatal", cause }), {
+    assert.deepEqual(decider.decide({ kind: "fatal", cause }), {
       action: "raise",
       error: cause,
     });
-  });
-
-  test("retryable backs off within budget", () => {
-    const decider = createDecider(config);
-    const parent = createEpoch();
-    const first = parent.child();
-    const second = first.child();
-    const cause = new Error("transient");
-
-    second.failedAt = Date.now();
-
-    assert.deepEqual(decider.decide(second, { kind: "retryable", cause }), {
+    assert.deepEqual(decider.decide({ kind: "retryable", cause }), {
       action: "retry",
-      delay: 20,
-    });
-  });
-
-  test("retryable escalates to parent when budget is exhausted", () => {
-    const decider = createDecider(config);
-    const parent = createEpoch();
-    const first = parent.child();
-    const second = first.child();
-    const cause = new Error("transient");
-
-    first.failedAt = Date.now();
-    second.failedAt = Date.now();
-
-    const decision = decider.decide(second, { kind: "retryable", cause });
-
-    assert.equal(decision.action, "cascade");
-    if (decision.action === "cascade") {
-      assert.equal(decision.to.id, first.id);
-      assert.equal(decision.cause, cause);
-    }
-  });
-
-  test("failures outside the period do not consume budget", () => {
-    const decider = createDecider(config);
-    const parent = createEpoch();
-    const child = parent.child();
-    const cause = new Error("transient");
-
-    child.failedAt = Date.now() - 2000;
-
-    assert.deepEqual(decider.decide(child, { kind: "retryable", cause }), {
-      action: "retry",
-      delay: 10,
+      cause,
     });
   });
 });

@@ -17,9 +17,8 @@ export type Failure = {
 };
 
 export type Decision =
-  | { action: "retry"; delay: number }
+  | { action: "retry"; cause: Error }
   | { action: "raise"; error: Error }
-  | { action: "cascade"; to: Epoch; cause: Error }
   | { action: "stop" };
 
 export interface Epoch {
@@ -27,15 +26,13 @@ export interface Epoch {
   readonly signal: AbortSignal;
   readonly live: boolean;
   readonly parent?: Epoch;
-  failedAt?: number;
-  ancestors(): Epoch[];
   child(): Epoch;
   complete(): void;
   abort(): void;
 }
 
 export type Decider = {
-  decide(epoch: Epoch, failure: Failure): Decision;
+  decide(failure: Failure): Decision;
 };
 
 let nextId = 1;
@@ -43,8 +40,7 @@ let nextId = 1;
 class EpochImpl implements Epoch {
   readonly id: number;
   readonly signal: AbortSignal;
-  readonly parent?: Epoch;
-  failedAt?: number;
+  readonly parent?: EpochImpl;
 
   private readonly controller = new AbortController();
   private readonly children = new Set<EpochImpl>();
@@ -63,16 +59,6 @@ class EpochImpl implements Epoch {
 
   child(): Epoch {
     return new EpochImpl(this);
-  }
-
-  ancestors(): Epoch[] {
-    const chain: Epoch[] = [];
-    let cursor: Epoch | undefined = this;
-    while (cursor !== undefined) {
-      chain.push(cursor);
-      cursor = cursor.parent;
-    }
-    return chain;
   }
 
   complete(): void {
@@ -131,15 +117,9 @@ export function classifyFailure(
   return { kind: "fatal", cause };
 }
 
-export type DeciderConfig = {
-  maxRestarts: number;
-  periodMs: number;
-  baseDelayMs: number;
-};
-
-export function createDecider(config: DeciderConfig): Decider {
+export function createDecider(): Decider {
   return {
-    decide(epoch, failure) {
+    decide(failure) {
       switch (failure.kind) {
         case "expected":
           return { action: "stop" };
@@ -147,28 +127,8 @@ export function createDecider(config: DeciderConfig): Decider {
         case "fatal":
           return { action: "raise", error: failure.cause };
 
-        case "retryable": {
-          const since = Date.now() - config.periodMs;
-          const restarts = epoch
-            .ancestors()
-            .filter(
-              (ancestor) =>
-                ancestor.failedAt !== undefined && ancestor.failedAt >= since,
-            ).length;
-
-          if (restarts >= config.maxRestarts) {
-            return {
-              action: "cascade",
-              to: epoch.parent ?? epoch,
-              cause: failure.cause,
-            };
-          }
-
-          return {
-            action: "retry",
-            delay: config.baseDelayMs * 2 ** restarts,
-          };
-        }
+        case "retryable":
+          return { action: "retry", cause: failure.cause };
       }
     },
   };

@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import { describe, test } from "node:test";
 import { Node } from "./node.ts";
+import { createEpoch } from "./epoch.ts";
 import { createService, defineService } from "./service.ts";
 import { createFeed, sharedTopic } from "./feed.ts";
 import { isSnapshot, snapshotMethod } from "./store.ts";
@@ -445,6 +446,7 @@ function bareFeedNode(
   let rise!: (event: unknown) => void;
 
   const node = {
+    epoch: createEpoch(),
     subscribe: (_topic: string, handler: (input: unknown) => void) => {
       options.receive?.(handler as unknown);
       return () => {};
@@ -1797,6 +1799,69 @@ describe("defineService", () => {
     assert.equal(service.status, "stopped");
   });
 
+  test("disposes a stateless setup that finishes after the node closed", async (t) => {
+    const node = new Node({ cluster: "service-stateless-setup-close" });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let disposed = 0;
+
+    const started = createService(node, {
+      name: "worker",
+      setup: async () => {
+        await gate;
+
+        return {
+          value: (_ctx: CallContext) => 0,
+          [Symbol.dispose]: () => {
+            disposed += 1;
+          },
+        };
+      },
+    });
+
+    await waitFor(() =>
+      node
+        .registrations()
+        .some((instance) => instance.service === "worker"),
+    );
+
+    node.close();
+    release();
+    await started;
+
+    assert.equal(disposed, 1, "the aborted setup's methods must be disposed");
+    assert.equal(owns(node, "worker"), false);
+  });
+
+  test("does not report a stateless setup that throws after the node closed", async (t) => {
+    const node = new Node({ cluster: "service-stateless-setup-throw" });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const errors: SwarmError[] = [];
+
+    node.events.on("error", (error) => errors.push(error as SwarmError));
+
+    const started = createService(node, {
+      name: "worker",
+      setup: async () => {
+        await gate;
+        throw new Error("late failure");
+      },
+    });
+
+    await waitFor(() =>
+      node
+        .registrations()
+        .some((instance) => instance.service === "worker"),
+    );
+
+    node.close();
+    release();
+    await started;
+
+    assert.deepEqual(errors, [], "a setup after close must not be reported");
+  });
+
   test("rebuilds a state whose dependency dropped while its setup was in flight", async (t) => {
     const node = new Node({ cluster: "service-setup-lost" });
 
@@ -1906,6 +1971,51 @@ describe("defineService", () => {
     assert.equal(await node.call("worker", "value"), 3);
     assert.equal(errors.length, 1);
     assert.equal(errors[0]?.code, "SETUP_FAILED");
+  });
+
+  test("a setup that throws after losing election stops silently", async (t) => {
+    const node = new Node({ cluster: "service-setup-lost-election" });
+
+    t.after(() => node.close());
+
+    let elected = true;
+    let recheck!: () => void;
+    let builds = 0;
+    const errors: SwarmError[] = [];
+
+    node.events.on("error", (error) => errors.push(error as SwarmError));
+
+    const service = await createService(node, {
+      name: "worker",
+      gate: () => elected,
+      start: (_node, notify) => {
+        recheck = notify;
+
+        return () => {};
+      },
+      setup: async () => {
+        builds += 1;
+
+        if (builds === 1) {
+          elected = false;
+          throw new Error("lost election");
+        }
+
+        return { value: (_ctx: CallContext) => builds };
+      },
+    });
+
+    assert.equal(builds, 1);
+    assert.equal(service.status, "waiting");
+    assert.equal(errors.length, 0);
+
+    elected = true;
+    recheck();
+    await waitFor(() => builds === 2, 3000);
+
+    assert.equal(service.status, "ready");
+    assert.equal(await node.call("worker", "value"), 2);
+    assert.equal(errors.length, 0);
   });
 
   test("reports one setup failure per dependency flap", async (t) => {
@@ -2608,8 +2718,8 @@ describe("defineService", () => {
     node.close();
 
     await assert.rejects(view.ready(), {
-      code: "CLOSED",
-      message: "node is closed",
+      code: "CANCELLED",
+      message: "cancelled",
     });
     assert.equal(view.local.state, undefined);
   });
@@ -3044,6 +3154,7 @@ describe("defineService", () => {
     const calls: unknown[][] = [];
 
     const node = {
+      epoch: createEpoch(),
       subscribe: (_topic: string, handler: (input: unknown) => void) => {
         receive = handler;
         return () => {};

@@ -11,10 +11,12 @@
 
 import { SwarmError, toSwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
+import { classifyFailure, createDecider } from "./epoch.ts";
 import { createOwnerService } from "./owner.ts";
 import { Requires } from "./requires.ts";
 import { createFollow } from "./view.ts";
 import { snapshotMethod } from "./store.ts";
+import type { Epoch, Failure } from "./epoch.ts";
 import type { Feed } from "./feed.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
@@ -90,9 +92,10 @@ class ServiceImpl<M extends Methods> implements Service {
   private readonly unsubscribes: Array<() => void> = [];
   private methods: M | undefined;
   private evaluating = false;
-  private attempting: AbortController | undefined;
+  private attempting: Epoch | undefined;
+  private readonly lifetime: Epoch;
+  private readonly decider = createDecider();
   private attaching = true;
-  private closed = false;
   private waiting = false;
   private stopStart: (() => void) | undefined;
 
@@ -104,10 +107,11 @@ class ServiceImpl<M extends Methods> implements Service {
     this.stateful = options.stateful === true;
     this.options = options;
     this.node = node;
+    this.lifetime = node.epoch.child();
   }
 
   get status(): ServiceStatus {
-    if (this.closed) {
+    if (!this.lifetime.live) {
       return "stopped";
     }
 
@@ -178,7 +182,7 @@ class ServiceImpl<M extends Methods> implements Service {
     if (this.options.prime !== undefined) {
       await this.options.prime(node);
 
-      if (this.closed) {
+      if (!this.lifetime.live) {
         return this;
       }
     }
@@ -211,11 +215,11 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   stop() {
-    if (this.closed) {
+    if (!this.lifetime.live) {
       return;
     }
 
-    this.closed = true;
+    this.lifetime.abort();
 
     const methods = this.methods;
 
@@ -254,12 +258,12 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   private async serve(): Promise<SwarmError | undefined> {
-    if (this.closed || this.served()) {
+    if (!this.lifetime.live || this.served()) {
       return undefined;
     }
 
     for (;;) {
-      if (this.closed || this.served()) {
+      if (!this.lifetime.live || this.served()) {
         return undefined;
       }
 
@@ -273,7 +277,7 @@ class ServiceImpl<M extends Methods> implements Service {
         return undefined;
       }
 
-      const attempt = new AbortController();
+      const attempt = this.lifetime.child();
 
       this.attempting = attempt;
 
@@ -286,7 +290,7 @@ class ServiceImpl<M extends Methods> implements Service {
             ? await this.options.setup({ node: this.node })
             : reused;
 
-        if (this.closed || attempt.signal.aborted) {
+        if (!attempt.live) {
           if (reused === undefined) {
             this.dispose(methods);
           }
@@ -311,11 +315,26 @@ class ServiceImpl<M extends Methods> implements Service {
           }
         }
       } catch (err) {
-        if (!this.closed) {
-          if (attempt.signal.aborted) {
-            reportError(this.node.events, toSwarmError(err, "SETUP_FAILED"));
-          } else if (this.available() && this.elected()) {
-            failure = this.fail(err);
+        if (this.lifetime.live) {
+          const classifiable: Failure = classifyFailure(err, {
+            closed: () =>
+              attempt.live && !(this.available() && this.elected()),
+            retriable: () => !attempt.live,
+          });
+          const decision = this.decider.decide(classifiable);
+
+          switch (decision.action) {
+            case "retry":
+              reportError(
+                this.node.events,
+                toSwarmError(decision.cause, "SETUP_FAILED"),
+              );
+              break;
+            case "raise":
+              failure = this.fail(decision.error);
+              break;
+            case "stop":
+              break;
           }
         }
       } finally {
@@ -324,7 +343,7 @@ class ServiceImpl<M extends Methods> implements Service {
         }
       }
 
-      if (failure !== undefined || !attempt.signal.aborted) {
+      if (failure !== undefined || attempt.live) {
         return failure;
       }
     }
@@ -391,7 +410,7 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   private async evaluate(): Promise<SwarmError | undefined> {
-    if (this.closed || this.evaluating) {
+    if (!this.lifetime.live || this.evaluating) {
       return undefined;
     }
 

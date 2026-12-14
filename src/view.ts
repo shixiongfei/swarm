@@ -106,7 +106,7 @@ export function createFollow<T, M extends Methods>(
     void feed.pull();
   }
 
-  const closed = new AbortController();
+  const lifetime = node.epoch.child();
 
   const current = (waitOptions: WaitOptions) => {
     const instance = node.waitFor(name, waitOptions).then(() => {});
@@ -123,7 +123,7 @@ export function createFollow<T, M extends Methods>(
       return view?.value;
     },
     onChange(handler) {
-      if (view === undefined || closed.signal.aborted) {
+      if (view === undefined || !lifetime.live) {
         return () => {};
       }
 
@@ -136,7 +136,7 @@ export function createFollow<T, M extends Methods>(
   };
 
   const assertLive = () => {
-    if (closed.signal.aborted) {
+    if (!lifetime.live) {
       throw new SwarmError(
         "cancelled",
         "CANCELLED",
@@ -182,7 +182,7 @@ export function createFollow<T, M extends Methods>(
         current({ signal: call.signal }),
         {
           timeout: waitOptions.timeout,
-          signal: [...toArray(waitOptions.signal), closed.signal],
+          signal: [...toArray(waitOptions.signal), lifetime.signal],
         },
         {
           timeoutError: () =>
@@ -193,7 +193,7 @@ export function createFollow<T, M extends Methods>(
     },
 
     unfollow() {
-      closed.abort();
+      lifetime.abort();
       opened?.close();
 
       for (const unsubscribe of [...unsubscribes]) {

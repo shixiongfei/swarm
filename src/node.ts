@@ -11,6 +11,7 @@
 
 import { eventlite } from "eventlite.js";
 import { randomId } from "./random.ts";
+import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
 import { isAdvertisable, normalizePath, parseUrl } from "./address.ts";
@@ -164,6 +165,7 @@ function assertCall(service: unknown, method: unknown, args: unknown) {
 export class Node implements Provider {
   readonly nodeId = randomId();
   readonly startup = Date.now();
+  readonly epoch = createEpoch();
   readonly passive: false | PassiveMode;
   readonly cluster: string;
   readonly secret: string;
@@ -877,6 +879,7 @@ export class Node implements Provider {
     }
 
     this.events.emit("close");
+    this.epoch.abort();
     this.membership.close();
     this.discovery.close();
 

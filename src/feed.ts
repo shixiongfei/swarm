@@ -13,6 +13,7 @@ import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
 import { readonly } from "./object.ts";
 import { createStore, snapshotMethod } from "./store.ts";
+import type { Epoch } from "./epoch.ts";
 import type { Node } from "./node.ts";
 
 export const sharedTopic = (name: string) => `$swarm:${name}`;
@@ -54,8 +55,7 @@ export function createFeed<T>(
   const unsubscribes: Array<() => void> = [];
   const store = createStore<T>();
   let repull = false;
-  let started = false;
-  let attempt = new AbortController();
+  let epoch: Epoch | undefined;
 
   const feed: Feed<T> = {
     value: undefined,
@@ -66,11 +66,11 @@ export function createFeed<T>(
     resolveReady: () => settleReady(),
 
     start() {
-      if (started) {
+      if (epoch !== undefined) {
         return;
       }
 
-      started = true;
+      epoch = node.epoch.child();
 
       unsubscribes.push(
         node.subscribe(topic, feed.apply),
@@ -84,10 +84,9 @@ export function createFeed<T>(
     },
 
     stop() {
-      started = false;
+      epoch?.abort();
+      epoch = undefined;
 
-      attempt.abort();
-      attempt = new AbortController();
       feed.pulling = undefined;
       repull = false;
 
@@ -105,7 +104,7 @@ export function createFeed<T>(
     },
 
     apply(input) {
-      if (!started) {
+      if (epoch === undefined) {
         return;
       }
 
@@ -154,21 +153,25 @@ export function createFeed<T>(
         return feed.pulling;
       }
 
+      if (epoch === undefined) {
+        return Promise.resolve();
+      }
+
       const since = store.raw === undefined ? null : store.version;
-      const cycle = attempt;
+      const cycle = epoch.child();
 
       const task = node
         .call(name, snapshotMethod, [since], { signal: cycle.signal })
         .then(
           (snapshot) => {
-            if (cycle !== attempt) {
+            if (!cycle.live) {
               return;
             }
 
             feed.apply(snapshot);
           },
           (failure: unknown) => {
-            if (!started || cycle !== attempt) {
+            if (!cycle.live) {
               return;
             }
 
@@ -192,6 +195,8 @@ export function createFeed<T>(
       feed.pulling = task;
 
       void task.then(() => {
+        cycle.complete();
+
         if (feed.pulling === task) {
           feed.pulling = undefined;
 
