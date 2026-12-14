@@ -1820,9 +1820,7 @@ describe("defineService", () => {
     });
 
     await waitFor(() =>
-      node
-        .registrations()
-        .some((instance) => instance.service === "worker"),
+      node.registrations().some((instance) => instance.service === "worker"),
     );
 
     node.close();
@@ -1850,9 +1848,7 @@ describe("defineService", () => {
     });
 
     await waitFor(() =>
-      node
-        .registrations()
-        .some((instance) => instance.service === "worker"),
+      node.registrations().some((instance) => instance.service === "worker"),
     );
 
     node.close();
@@ -2075,6 +2071,59 @@ describe("defineService", () => {
 
     assert.equal(service.status, "ready");
     assert.equal(await node.call("worker", "value"), 5);
+  });
+
+  test("discards a setup whose dependency flapped while it was in flight", async (t) => {
+    const node = new Node({ cluster: "service-setup-flap-discard" });
+
+    t.after(() => node.close());
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let builds = 0;
+    const errors: SwarmError[] = [];
+
+    node.events.on("error", (error) => errors.push(error as SwarmError));
+
+    serve(node, "dep", { ping: () => "pong" });
+
+    const service = await defineService({
+      name: "worker",
+      requires: ["dep"],
+      state: async () => {
+        const build = ++builds;
+
+        if (build === 2) {
+          await gate;
+        }
+
+        return build;
+      },
+      actions: ({ state }) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }).serve(node);
+
+    assert.equal(await node.call("worker", "value"), 1);
+
+    unregister(node, "dep");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    serve(node, "dep", { ping: () => "pong" });
+    await waitFor(() => builds === 2);
+
+    unregister(node, "dep");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    serve(node, "dep", { ping: () => "pong" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    release();
+    await waitFor(() => owns(node, "worker"), 3000);
+
+    assert.equal(await node.call("worker", "value"), 3);
+    assert.equal(errors.length, 0);
+    assert.equal(service.status, "ready");
   });
 
   test("hands over to the next candidate when an owner's initial throws", async (t) => {
