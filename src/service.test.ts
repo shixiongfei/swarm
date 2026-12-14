@@ -385,6 +385,24 @@ describe("Service", () => {
     assert.equal(owns(node, "broken"), false);
   });
 
+  test("keeps the retriable flag written by the setup", async (t) => {
+    const node = new Node({ cluster: "service" });
+
+    t.after(() => node.close());
+
+    await assert.rejects(
+      createService(node, {
+        name: "flaky",
+        setup: () => {
+          throw new SwarmError("timeout", "TIMEOUT", "transient", true);
+        },
+      }),
+      (err: SwarmError) => {
+        return err.code === "TIMEOUT" && err.retriable === true;
+      },
+    );
+  });
+
   test("the node closing stops the service", async (t) => {
     const node = new Node({ cluster: "service" });
     const db = await createService(node, {
@@ -1965,8 +1983,7 @@ describe("defineService", () => {
     await waitFor(() => builds === 3, 3000);
     assert.equal(service.status, "ready");
     assert.equal(await node.call("worker", "value"), 3);
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0]?.code, "SETUP_FAILED");
+    assert.equal(errors.length, 0);
   });
 
   test("a setup that throws after losing election stops silently", async (t) => {
@@ -2014,7 +2031,7 @@ describe("defineService", () => {
     assert.equal(errors.length, 0);
   });
 
-  test("reports one setup failure per dependency flap", async (t) => {
+  test("does not report a setup that throws while its dependency flaps", async (t) => {
     const node = new Node({ cluster: "service-setup-report-per-flap" });
     const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -2057,18 +2074,13 @@ describe("defineService", () => {
       serve(node, "dep", { ping: () => "pong" });
       await tick();
       releases.shift()?.();
-      await waitFor(() => errors.length === expected, 3000);
+      await waitFor(() => builds === expected, 3000);
     };
 
-    await flap(1);
-    await flap(2);
+    await flap(3);
+    await flap(5);
 
-    assert.equal(errors.length, 2);
-
-    for (const error of errors) {
-      assert.equal(error.code, "SETUP_FAILED");
-    }
-
+    assert.equal(errors.length, 0);
     assert.equal(service.status, "ready");
     assert.equal(await node.call("worker", "value"), 5);
   });

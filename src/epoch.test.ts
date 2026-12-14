@@ -11,8 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { classifyFailure, createDecider, createEpoch } from "./epoch.ts";
-import { SwarmError } from "./errors.ts";
+import { createEpoch } from "./epoch.ts";
 
 describe("epoch", () => {
   test("assigns a strictly increasing id to every epoch", () => {
@@ -93,80 +92,5 @@ describe("epoch", () => {
     assert.equal(parent.live, true);
     assert.equal(child.live, false);
     assert.equal(sibling.live, true);
-  });
-
-});
-
-describe("classifyFailure", () => {
-  test("expected for cancelled and closed errors", () => {
-    const cancelled = new SwarmError("cancelled", "CANCELLED", "x");
-    const closed = new SwarmError("failed", "CLOSED", "x");
-
-    const isCancelled = (e: unknown) =>
-      e instanceof SwarmError && e.code === "CANCELLED";
-    const isClosed = (e: unknown) =>
-      e instanceof SwarmError && e.code === "CLOSED";
-
-    assert.equal(
-      classifyFailure(cancelled, { cancelled: isCancelled }).kind,
-      "expected",
-    );
-    assert.equal(
-      classifyFailure(closed, { closed: isClosed }).kind,
-      "expected",
-    );
-    assert.equal(
-      classifyFailure(closed, { cancelled: isCancelled, closed: isClosed })
-        .kind,
-      "expected",
-    );
-  });
-
-  test("cancelled takes priority over retriable", () => {
-    const error = new SwarmError("cancelled", "CANCELLED", "x", true);
-
-    const failure = classifyFailure(error, {
-      cancelled: (e) => e instanceof SwarmError && e.code === "CANCELLED",
-      retriable: (e) => e instanceof SwarmError && e.retriable,
-    });
-
-    assert.equal(failure.kind, "expected");
-  });
-
-  test("retryable only when the predicate accepts it", () => {
-    const error = new SwarmError("timeout", "TIMEOUT", "x", true);
-
-    assert.equal(
-      classifyFailure(error, { retriable: (e) => e === error }).kind,
-      "retryable",
-    );
-    assert.equal(classifyFailure(error).kind, "fatal");
-  });
-
-  test("wraps a non-Error cause", () => {
-    const failure = classifyFailure("boom");
-
-    assert.equal(failure.kind, "fatal");
-    assert.ok(failure.cause instanceof Error);
-    assert.equal(failure.cause.message, "boom");
-  });
-});
-
-describe("createDecider", () => {
-  test("expected stops, fatal raises, retryable retries", () => {
-    const decider = createDecider();
-    const cause = new Error("x");
-
-    assert.deepEqual(decider.decide({ kind: "expected", cause }), {
-      action: "stop",
-    });
-    assert.deepEqual(decider.decide({ kind: "fatal", cause }), {
-      action: "raise",
-      error: cause,
-    });
-    assert.deepEqual(decider.decide({ kind: "retryable", cause }), {
-      action: "retry",
-      cause,
-    });
   });
 });

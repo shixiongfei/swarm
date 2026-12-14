@@ -11,12 +11,11 @@
 
 import { SwarmError, toSwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
-import { classifyFailure, createDecider } from "./epoch.ts";
 import { createOwnerService } from "./owner.ts";
 import { Requires } from "./requires.ts";
 import { createFollow } from "./view.ts";
 import { snapshotMethod } from "./store.ts";
-import type { Epoch, Failure } from "./epoch.ts";
+import type { Epoch } from "./epoch.ts";
 import type { Feed } from "./feed.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
@@ -94,7 +93,6 @@ class ServiceImpl<M extends Methods> implements Service {
   private evaluating = false;
   private attempting: Epoch | undefined;
   private readonly lifetime: Epoch;
-  private readonly decider = createDecider();
   private attaching = true;
   private waiting = false;
   private stopStart: (() => void) | undefined;
@@ -315,27 +313,8 @@ class ServiceImpl<M extends Methods> implements Service {
           }
         }
       } catch (err) {
-        if (this.lifetime.live) {
-          const classifiable: Failure = classifyFailure(err, {
-            closed: () =>
-              attempt.live && !(this.available() && this.elected()),
-            retriable: () => !attempt.live,
-          });
-          const decision = this.decider.decide(classifiable);
-
-          switch (decision.action) {
-            case "retry":
-              reportError(
-                this.node.events,
-                toSwarmError(decision.cause, "SETUP_FAILED"),
-              );
-              break;
-            case "raise":
-              failure = this.fail(decision.error);
-              break;
-            case "stop":
-              break;
-          }
+        if (attempt.live && this.available() && this.elected()) {
+          failure = this.fail(err);
         }
       } finally {
         if (this.attempting === attempt) {

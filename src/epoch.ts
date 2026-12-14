@@ -9,18 +9,6 @@
  * https://github.com/shixiongfei/swarm
  */
 
-export type FailureKind = "retryable" | "fatal" | "expected";
-
-export type Failure = {
-  kind: FailureKind;
-  cause: Error;
-};
-
-export type Decision =
-  | { action: "retry"; cause: Error }
-  | { action: "raise"; error: Error }
-  | { action: "stop" };
-
 export interface Epoch {
   readonly id: number;
   readonly signal: AbortSignal;
@@ -30,10 +18,6 @@ export interface Epoch {
   complete(): void;
   abort(): void;
 }
-
-export type Decider = {
-  decide(failure: Failure): Decision;
-};
 
 let nextId = 1;
 
@@ -94,42 +78,4 @@ class EpochImpl implements Epoch {
 
 export function createEpoch(parent?: Epoch): Epoch {
   return new EpochImpl(parent as EpochImpl | undefined);
-}
-
-export function classifyFailure(
-  error: unknown,
-  options: {
-    cancelled?: (error: unknown) => boolean;
-    closed?: (error: unknown) => boolean;
-    retriable?: (error: unknown) => boolean;
-  } = {},
-): Failure {
-  const cause = error instanceof Error ? error : new Error(String(error));
-
-  if (options.cancelled?.(error) || options.closed?.(error)) {
-    return { kind: "expected", cause };
-  }
-
-  if (options.retriable?.(error)) {
-    return { kind: "retryable", cause };
-  }
-
-  return { kind: "fatal", cause };
-}
-
-export function createDecider(): Decider {
-  return {
-    decide(failure) {
-      switch (failure.kind) {
-        case "expected":
-          return { action: "stop" };
-
-        case "fatal":
-          return { action: "raise", error: failure.cause };
-
-        case "retryable":
-          return { action: "retry", cause: failure.cause };
-      }
-    },
-  };
 }
