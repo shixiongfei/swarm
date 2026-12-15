@@ -174,13 +174,16 @@ export class Node implements Provider {
     isolate: { onError: rethrowAsync },
   });
 
-  private readonly nodeLocal = new NodeLocal(this.nodeId, (error) =>
-    reportError(this.events, error),
+  private readonly nodeLocal = new NodeLocal(
+    this.nodeId,
+    (error) => reportError(this.events, error),
+    this.epoch.child(),
   );
   private readonly nodeLinks: NodeLink[] = [];
   private readonly nodeHub: NodeHub;
-  private readonly watcher = new Watcher((error) =>
-    reportError(this.events, error),
+  private readonly watcher = new Watcher(
+    (error) => reportError(this.events, error),
+    this.epoch.child(),
   );
   private readonly transport: Transport;
   private readonly membership: Membership;
@@ -344,6 +347,7 @@ export class Node implements Provider {
     });
 
     this.membership = new Membership({
+      epoch: this.epoch.child(),
       id: this.nodeId,
       memberTtl,
       dialTtl,
@@ -363,6 +367,7 @@ export class Node implements Provider {
     });
 
     this.pubsub = new PubSub({
+      epoch: this.epoch.child(),
       nodeId: this.nodeId,
       maxHops: this.maxHops,
       links: () => [...this.nodeLinks, ...this.nodeHub.links],
@@ -390,6 +395,7 @@ export class Node implements Provider {
           : config.multicast;
 
     this.discovery = new Discovery({
+      epoch: this.epoch.child(),
       nodeId: this.nodeId,
       cluster: this.cluster,
       secret: this.secret,
@@ -404,6 +410,7 @@ export class Node implements Provider {
     });
 
     this.nodeHub = new NodeHub({
+      epoch: this.epoch.child(),
       secret: this.secret,
       provider: this,
       startup: this.startup,
@@ -880,8 +887,6 @@ export class Node implements Provider {
 
     this.events.emit("close");
     this.epoch.abort();
-    this.membership.close();
-    this.discovery.close();
 
     const links = [...this.nodeLinks, ...this.nodeHub.links];
 
@@ -890,11 +895,6 @@ export class Node implements Provider {
     }
 
     this.nodeHub.close();
-
-    this.pubsub.close();
-
-    this.nodeLocal.close();
-    this.watcher.close();
 
     for (const nodeLink of links) {
       nodeLink.close();

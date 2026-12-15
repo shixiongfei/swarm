@@ -12,18 +12,23 @@
 import { SwarmError } from "./errors.ts";
 import { Local } from "./local.ts";
 import { Registry } from "./registry.ts";
+import { createEpoch } from "./epoch.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { CallContext, Methods, TopicHandler } from "./local.ts";
 import type { InstanceMeta, Observable, WatchHandler } from "./registry.ts";
+import type { Epoch } from "./epoch.ts";
 
 export class NodeLocal implements Observable {
   private readonly nodeId: string;
-  private readonly registry = new Registry();
+  private readonly epoch: Epoch;
+  private readonly registry: Registry;
   private readonly local: Local;
 
-  constructor(nodeId: string, onError?: (error: unknown) => void) {
+  constructor(nodeId: string, onError?: (error: unknown) => void, epoch?: Epoch) {
     this.nodeId = nodeId;
-    this.local = new Local({ onError });
+    this.epoch = epoch !== undefined ? epoch : createEpoch();
+    this.registry = new Registry(this.epoch.child());
+    this.local = new Local({ onError, epoch: this.epoch.child() });
   }
 
   drain() {
@@ -98,7 +103,6 @@ export class NodeLocal implements Observable {
   }
 
   close() {
-    this.local.close();
-    this.registry.close();
+    this.epoch.abort();
   }
 }

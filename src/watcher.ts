@@ -12,6 +12,8 @@
 import { SwarmError } from "./errors.ts";
 import { sameMeta } from "./registry.ts";
 import { rethrowAsync } from "./events.ts";
+import { createEpoch } from "./epoch.ts";
+import type { Epoch } from "./epoch.ts";
 import type {
   Instance,
   Observable,
@@ -31,9 +33,18 @@ export class Watcher implements Observable {
   private readonly watches = new Map<string, WatchHandler[]>();
   private readonly handlers: WatchHandler[] = [];
   private readonly onError: (error: unknown) => void;
+  private readonly epoch: Epoch;
 
-  constructor(onError: (error: unknown) => void = rethrowAsync) {
+  constructor(
+    onError: (error: unknown) => void = rethrowAsync,
+    epoch?: Epoch,
+  ) {
     this.onError = onError;
+    this.epoch = epoch !== undefined ? epoch : createEpoch();
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
+    });
   }
 
   addSource(source: Observable) {
@@ -110,6 +121,10 @@ export class Watcher implements Observable {
   }
 
   close() {
+    this.epoch.abort();
+  }
+
+  private teardown() {
     const instances = this.instances();
 
     for (const unsubscribe of this.unsubscribes.values()) {

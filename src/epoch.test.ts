@@ -93,4 +93,38 @@ describe("epoch", () => {
     assert.equal(child.live, false);
     assert.equal(sibling.live, true);
   });
+
+  test("an attached signal aborts the epoch", () => {
+    const controller = new AbortController();
+    const epoch = createEpoch(undefined, controller.signal);
+
+    assert.equal(epoch.live, true);
+
+    controller.abort();
+
+    assert.equal(epoch.live, false);
+    assert.equal(epoch.signal.aborted, true);
+  });
+
+  test("an already aborted signal finishes the epoch immediately", () => {
+    const controller = new AbortController();
+
+    controller.abort();
+
+    const epoch = createEpoch(undefined, controller.signal);
+
+    assert.equal(epoch.live, false);
+    assert.equal(epoch.signal.aborted, true);
+  });
+
+  test("aborting an attached signal leaves the parent live", () => {
+    const parent = createEpoch();
+    const controller = new AbortController();
+    const child = createEpoch(parent, controller.signal);
+
+    controller.abort();
+
+    assert.equal(child.live, false);
+    assert.equal(parent.live, true);
+  });
 });

@@ -12,6 +12,8 @@
 import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
 import { isObject } from "./object.ts";
+import { createEpoch } from "./epoch.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type InstancePhase = "candidate" | "owner";
 
@@ -55,7 +57,15 @@ export class Registry implements Observable {
     isolate: true,
   });
   private draining = false;
-  private closed = false;
+  private readonly epoch: Epoch;
+
+  constructor(epoch?: Epoch) {
+    this.epoch = epoch !== undefined ? epoch : createEpoch();
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
+    });
+  }
 
   drain() {
     this.draining = true;
@@ -175,12 +185,10 @@ export class Registry implements Observable {
   }
 
   close() {
-    if (this.closed) {
-      return;
-    }
+    this.epoch.abort();
+  }
 
-    this.closed = true;
-
+  private teardown() {
     for (const instance of this.snapshot()) {
       this.evict(instance.service, instance.nodeId);
     }
@@ -252,7 +260,7 @@ export class Registry implements Observable {
   }
 
   private checkOpen() {
-    if (this.closed) {
+    if (!this.epoch.live) {
       throw new SwarmError("rejected", "CLOSED", "registry is closed", false);
     }
   }

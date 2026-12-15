@@ -28,17 +28,27 @@ class EpochImpl implements Epoch {
 
   private readonly controller = new AbortController();
   private readonly children = new Set<EpochImpl>();
-  private done = false;
+  private finished = false;
 
-  constructor(parent?: EpochImpl) {
+  constructor(parent?: EpochImpl, signal?: AbortSignal) {
     this.id = nextId++;
     this.parent = parent;
     this.signal = this.controller.signal;
     parent?.children.add(this);
+
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        this.finish(true);
+      } else {
+        signal.addEventListener("abort", () => this.finish(true), {
+          once: true,
+        });
+      }
+    }
   }
 
   get live(): boolean {
-    return !this.done && (this.parent?.live ?? true);
+    return !this.finished && (this.parent?.live ?? true);
   }
 
   child(): Epoch {
@@ -54,17 +64,17 @@ class EpochImpl implements Epoch {
   }
 
   private finish(abort: boolean): void {
-    if (this.done) {
+    if (this.finished) {
       return;
     }
 
-    this.done = true;
+    this.finished = true;
 
     if (abort) {
       this.controller.abort();
 
       for (const child of this.children) {
-        child.abort();
+        child.finish(true);
       }
     }
 
@@ -76,6 +86,6 @@ class EpochImpl implements Epoch {
   }
 }
 
-export function createEpoch(parent?: Epoch): Epoch {
-  return new EpochImpl(parent as EpochImpl | undefined);
+export function createEpoch(parent?: Epoch, signal?: AbortSignal): Epoch {
+  return new EpochImpl(parent as EpochImpl | undefined, signal);
 }

@@ -12,9 +12,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { PubSub } from "./pubsub.ts";
+import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import type { Frame } from "./frame.ts";
 import type { NodeLink } from "./nodelink.ts";
+import type { Epoch } from "./epoch.ts";
 
 type Sent = {
   topic: string;
@@ -51,11 +53,12 @@ function makeLink(
   } as unknown as NodeLink;
 }
 
-function makePubSub(links: NodeLink[], maxHops = 3) {
+function makePubSub(links: NodeLink[], maxHops = 3, epoch?: Epoch) {
   const local: Array<{ topic: string; data: unknown; origin: string }> = [];
   const dropped: SwarmError[] = [];
 
   const pubsub = new PubSub({
+    epoch,
     nodeId: "self",
     maxHops,
     links: () => links,
@@ -235,7 +238,19 @@ describe("PubSub", () => {
     assert.equal(dropped[0].message, "envelope is not encodable");
   });
 
-  test("close clears the seen ids so they can be published again", async () => {
+  test("a parent abort stops the publishes", async () => {
+    const sent: Sent[] = [];
+    const root = createEpoch();
+    const { pubsub } = makePubSub([makeLink("a", sent)], 3, root.child());
+
+    root.abort();
+    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    await flush();
+
+    assert.equal(sent.length, 0);
+  });
+
+  test("a closed pubsub publishes nothing", async () => {
     const sent: Sent[] = [];
     const { pubsub } = makePubSub([makeLink("a", sent)]);
 
@@ -243,10 +258,10 @@ describe("PubSub", () => {
     await flush();
     pubsub.close();
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, "pub-2");
     await flush();
 
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 1);
   });
 
   test("close drops the queued publishes", async () => {

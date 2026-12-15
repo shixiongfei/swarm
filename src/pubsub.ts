@@ -14,8 +14,10 @@ import { chunk } from "./chunk.ts";
 import { maxEnvelopeSize } from "./codec.ts";
 import { SwarmError } from "./errors.ts";
 import { pubsFrame } from "./frame.ts";
+import { createEpoch } from "./epoch.ts";
 import type { PubEnvelope } from "./envelope.ts";
 import type { NodeLink } from "./nodelink.ts";
+import type { Epoch } from "./epoch.ts";
 
 const maxSeenPubs = 1024;
 
@@ -25,6 +27,7 @@ export type PubSubOptions = {
   links: () => NodeLink[];
   local: (topic: string, data: unknown, origin: string) => void;
   drop: (error: SwarmError) => void;
+  epoch?: Epoch;
 };
 
 type QueuedPub = { skip: string | undefined; item: PubEnvelope };
@@ -35,6 +38,7 @@ export class PubSub {
   private readonly links: PubSubOptions["links"];
   private readonly local: PubSubOptions["local"];
   private readonly drop: PubSubOptions["drop"];
+  private readonly epoch: Epoch;
   private readonly seen = new Set<string>();
   private queue: QueuedPub[] = [];
   private scheduled = false;
@@ -45,6 +49,11 @@ export class PubSub {
     this.links = options.links;
     this.local = options.local;
     this.drop = options.drop;
+    this.epoch = options.epoch !== undefined ? options.epoch : createEpoch();
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
+    });
   }
 
   publish(
@@ -55,6 +64,10 @@ export class PubSub {
     id?: string,
     ttl?: number,
   ) {
+    if (!this.epoch.live) {
+      return;
+    }
+
     const source = origin !== undefined ? origin : this.nodeId;
     const pubId = id !== undefined ? id : randomId();
     const remaining =
@@ -113,6 +126,10 @@ export class PubSub {
   }
 
   close() {
+    this.epoch.abort();
+  }
+
+  private teardown() {
     this.seen.clear();
     this.queue.length = 0;
   }

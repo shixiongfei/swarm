@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Membership } from "./membership.ts";
+import { createEpoch } from "./epoch.ts";
 import type { MembershipOptions } from "./membership.ts";
 import type { NodeMember } from "./membership.ts";
 
@@ -25,6 +26,7 @@ function makeMembership(overrides: Partial<MembershipOptions> = {}) {
   let broadcasts = 0;
 
   const membership = new Membership({
+    epoch: createEpoch(),
     id: "self",
     memberTtl: 60000,
     dialTtl: 60000,
@@ -423,6 +425,18 @@ describe("Membership", () => {
 
     assert.deepEqual(membership.snapshot(), []);
     assert.deepEqual(down, []);
+  });
+
+  test("a parent abort clears the member table", (t) => {
+    const root = createEpoch();
+    const { membership } = makeMembership({ epoch: root.child() });
+
+    t.after(() => root.abort());
+
+    membership.learn([remote], true);
+    root.abort();
+
+    assert.deepEqual(membership.snapshot(), []);
   });
 
   test("learn skips entries whose address cannot be parsed", (t) => {

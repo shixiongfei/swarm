@@ -15,8 +15,10 @@ import { rethrowAsync } from "./events.ts";
 import { sign, verify } from "./jwt.ts";
 import { isLoopback, parseUrl } from "./address.ts";
 import { isPassiveMode } from "./envelope.ts";
+import { createEpoch } from "./epoch.ts";
 import type { RemoteInfo, Socket } from "node:dgram";
 import type { PeerEntry } from "./envelope.ts";
+import type { Epoch } from "./epoch.ts";
 
 type PeerSource = () => PeerEntry[];
 
@@ -33,6 +35,7 @@ export type MulticastConfig = MulticastOptions & {
   cluster: string;
   nodeId: string;
   secret: string;
+  epoch?: Epoch;
   onError?: (error: unknown) => void;
 };
 
@@ -65,7 +68,7 @@ export class Multicast {
   private timer: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private settleOpen: (() => void) | undefined;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(config: MulticastConfig) {
     this.cluster = config.cluster;
@@ -82,6 +85,11 @@ export class Multicast {
     this.iface = config.interface;
     this.ttl = config.ttl !== undefined ? config.ttl : 1;
     this.onError = config.onError ?? rethrowAsync;
+    this.epoch = config.epoch !== undefined ? config.epoch : createEpoch();
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
+    });
   }
 
   get active() {
@@ -91,7 +99,7 @@ export class Multicast {
   async open(local: PeerSource) {
     this.local = local;
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -138,7 +146,7 @@ export class Multicast {
           return;
         }
 
-        if (this.closed) {
+        if (!this.epoch.live) {
           this.dropSocket();
           finish();
           return;
@@ -157,7 +165,7 @@ export class Multicast {
   }
 
   send(entries: PeerEntry[]) {
-    if (this.closed || this.socket === undefined) {
+    if (!this.epoch.live || this.socket === undefined) {
       return;
     }
 
@@ -187,12 +195,10 @@ export class Multicast {
   }
 
   close() {
-    if (this.closed) {
-      return;
-    }
+    this.epoch.abort();
+  }
 
-    this.closed = true;
-
+  private teardown() {
     if (this.retry !== undefined) {
       clearTimeout(this.retry);
       this.retry = undefined;
@@ -208,7 +214,7 @@ export class Multicast {
   }
 
   private recover(socket: Socket) {
-    if (this.closed || this.socket !== socket) {
+    if (!this.epoch.live || this.socket !== socket) {
       return;
     }
 
@@ -217,14 +223,14 @@ export class Multicast {
   }
 
   private retryLater() {
-    if (this.closed || this.retry !== undefined) {
+    if (!this.epoch.live || this.retry !== undefined) {
       return;
     }
 
     const timer = setTimeout(() => {
       this.retry = undefined;
 
-      if (this.closed) {
+      if (!this.epoch.live) {
         return;
       }
 

@@ -16,6 +16,7 @@ import type { Link } from "./link.ts";
 import type { PeerEntry } from "./envelope.ts";
 import type { Multicast, MulticastOptions } from "./multicast.ts";
 import type { UnixDiscovery } from "./unixdiscovery.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type DiscoveryOptions = {
   dir?: string;
@@ -23,6 +24,7 @@ export type DiscoveryOptions = {
 };
 
 export type DiscoveryHostOptions = {
+  epoch: Epoch;
   nodeId: string;
   cluster: string;
   secret: string;
@@ -50,9 +52,10 @@ export class Discovery {
   private readonly onReady: DiscoveryHostOptions["onReady"];
   private multicast: Multicast | undefined;
   private unixDiscovery: UnixDiscovery | undefined;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(options: DiscoveryHostOptions) {
+    this.epoch = options.epoch;
     this.nodeId = options.nodeId;
     this.cluster = options.cluster;
     this.secret = options.secret;
@@ -84,16 +87,7 @@ export class Discovery {
   }
 
   close() {
-    this.closed = true;
-
-    if (this.multicast !== undefined) {
-      this.multicast.close();
-    }
-
-    if (this.unixDiscovery !== undefined) {
-      this.unixDiscovery.close();
-      this.unixDiscovery = undefined;
-    }
+    this.epoch.abort();
   }
 
   async startMulticast() {
@@ -106,11 +100,12 @@ export class Discovery {
     try {
       const { Multicast } = await import("./multicast.ts");
 
-      if (this.multicast !== undefined || this.closed) {
+      if (this.multicast !== undefined || !this.epoch.live) {
         return;
       }
 
       const multicast = new Multicast({
+        epoch: this.epoch.child(),
         cluster: this.cluster,
         nodeId: this.nodeId,
         secret: this.secret,
@@ -131,7 +126,7 @@ export class Discovery {
     } catch (err) {
       this.multicast = undefined;
 
-      if (!this.closed) {
+      if (this.epoch.live) {
         this.onError(
           new SwarmError(
             "failed",
@@ -154,7 +149,7 @@ export class Discovery {
     if (
       this.unixDiscovery !== undefined ||
       options === undefined ||
-      this.closed
+      !this.epoch.live
     ) {
       return;
     }
@@ -164,11 +159,12 @@ export class Discovery {
     try {
       const { UnixDiscovery } = await import("./unixdiscovery.ts");
 
-      if (this.unixDiscovery !== undefined || this.closed) {
+      if (this.unixDiscovery !== undefined || !this.epoch.live) {
         return;
       }
 
       discovery = new UnixDiscovery({
+        epoch: this.epoch.child(),
         nodeId: this.nodeId,
         cluster: this.cluster,
         secret: this.secret,
@@ -192,7 +188,7 @@ export class Discovery {
 
       await discovery.open();
 
-      if (this.unixDiscovery === discovery && !this.closed) {
+      if (this.unixDiscovery === discovery && this.epoch.live) {
         this.onReady(discovery.dir);
       }
     } catch (err) {
@@ -204,7 +200,7 @@ export class Discovery {
         this.unixDiscovery = undefined;
       }
 
-      if (!this.closed) {
+      if (this.epoch.live) {
         this.onError(
           err instanceof Error ? err : new Error("unix discovery failed"),
         );

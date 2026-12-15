@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createSocket } from "node:dgram";
 import { Multicast } from "./multicast.ts";
+import { createEpoch } from "./epoch.ts";
 import { sign } from "./jwt.ts";
 import { freeUdpPort, within } from "./testutil.ts";
 import type { PeerEntry } from "./envelope.ts";
@@ -375,6 +376,7 @@ describe("Multicast", () => {
 
     multicast.close();
 
+    assert.equal(multicast.active, false);
     assert.doesNotThrow(() => multicast.close());
   });
 
@@ -483,6 +485,24 @@ describe("Multicast", () => {
       errors.map((error) => (error as Error).message),
       ["boom-peers"],
     );
+
+    multicast.close();
+  });
+
+  test("a parent abort keeps a new socket from opening", async () => {
+    const root = createEpoch();
+    const multicast = new Multicast({
+      epoch: root.child(),
+      cluster: "multicast",
+      nodeId: "a",
+      secret: "",
+      port: await freeUdpPort(),
+    });
+
+    root.abort();
+    await multicast.open(() => []);
+
+    assert.equal(multicast.active, false);
 
     multicast.close();
   });

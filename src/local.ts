@@ -14,7 +14,9 @@ import { SwarmError, toSwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
 import { rethrowAsync } from "./events.ts";
 import { hasOwn, isThenable } from "./object.ts";
+import { createEpoch } from "./epoch.ts";
 import type { EventLite } from "eventlite.js";
+import type { Epoch } from "./epoch.ts";
 
 export type CallContext = {
   readonly from: string;
@@ -31,13 +33,14 @@ export type TopicHandler = (data: unknown, origin: string) => void;
 
 export type LocalOptions = {
   onError?: (error: unknown) => void;
+  epoch?: Epoch;
 };
 
 export class Local {
   private readonly services = new Map<string, Methods>();
   private readonly topics: EventLite<string>;
   private readonly onError: (error: unknown) => void;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(options: LocalOptions = {}) {
     this.onError =
@@ -45,6 +48,11 @@ export class Local {
     this.topics = eventlite<string>({
       allowDuplicate: true,
       isolate: { onError: this.onError },
+    });
+    this.epoch = options.epoch !== undefined ? options.epoch : createEpoch();
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
     });
   }
 
@@ -65,7 +73,7 @@ export class Local {
   }
 
   has(service: string) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return false;
     }
 
@@ -73,7 +81,7 @@ export class Local {
   }
 
   hasMethod(service: string, method: string) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return false;
     }
 
@@ -160,18 +168,16 @@ export class Local {
   }
 
   close() {
-    if (this.closed) {
-      return;
-    }
+    this.epoch.abort();
+  }
 
-    this.closed = true;
-
+  private teardown() {
     this.services.clear();
     this.topics.removeAllListeners();
   }
 
   private checkOpen() {
-    if (this.closed) {
+    if (!this.epoch.live) {
       throw new SwarmError("rejected", "CLOSED", "local is closed", false);
     }
   }

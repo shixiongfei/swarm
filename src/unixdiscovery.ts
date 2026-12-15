@@ -25,7 +25,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { eventlite } from "eventlite.js";
 import { rethrowAsync } from "./events.ts";
+import { createEpoch } from "./epoch.ts";
 import type { Socket } from "node:net";
+import type { Epoch } from "./epoch.ts";
 
 export type UnixDiscoveryConfig = {
   nodeId: string;
@@ -33,6 +35,7 @@ export type UnixDiscoveryConfig = {
   secret: string;
   dir?: string;
   interval?: number;
+  epoch?: Epoch;
   onError?: (error: unknown) => void;
 };
 
@@ -71,7 +74,7 @@ export class UnixDiscovery {
   private readonly failures = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private path: string | undefined;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(config: UnixDiscoveryConfig) {
     const hash = discoveryHash(config.cluster, config.secret);
@@ -85,6 +88,11 @@ export class UnixDiscovery {
       config.interval !== undefined ? config.interval : defaultInterval;
     this.staleAfter = Math.max(this.interval * staleTicks, minStaleAfter);
     this.onError = config.onError ?? rethrowAsync;
+    this.epoch = config.epoch !== undefined ? config.epoch : createEpoch();
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
+    });
   }
 
   get active() {
@@ -92,7 +100,7 @@ export class UnixDiscovery {
   }
 
   async open() {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -116,7 +124,7 @@ export class UnixDiscovery {
       });
     });
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       if (this.server.listening) {
         this.server.close();
       }
@@ -135,7 +143,7 @@ export class UnixDiscovery {
 
     await this.scan();
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -143,12 +151,10 @@ export class UnixDiscovery {
   }
 
   close() {
-    if (this.closed) {
-      return;
-    }
+    this.epoch.abort();
+  }
 
-    this.closed = true;
-
+  private teardown() {
     if (this.timer !== undefined) {
       clearInterval(this.timer);
       this.timer = undefined;
@@ -181,7 +187,7 @@ export class UnixDiscovery {
   }
 
   private onAccept(socket: Socket) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       socket.destroy();
       return;
     }
@@ -190,7 +196,7 @@ export class UnixDiscovery {
   }
 
   private async scan() {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -270,7 +276,7 @@ export class UnixDiscovery {
   }
 
   private dial(path: string) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -315,7 +321,7 @@ export class UnixDiscovery {
       socket.off("error", onError);
       this.failures.delete(path);
 
-      if (this.closed) {
+      if (!this.epoch.live) {
         forget();
         socket.destroy();
         return;

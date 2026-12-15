@@ -11,12 +11,14 @@
 
 import { isAdvertisable, isLoopback, parseUrl } from "./address.ts";
 import type { PassiveMode, PeerEntry } from "./envelope.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type NodeMember = PeerEntry;
 
 const maxDeparted = 1024;
 
 export type MembershipOptions = {
+  epoch: Epoch;
   id: string;
   memberTtl: number;
   dialTtl: number;
@@ -47,9 +49,10 @@ export class Membership {
   private readonly onUp: MembershipOptions["onUp"];
   private readonly onDown: MembershipOptions["onDown"];
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(options: MembershipOptions) {
+    this.epoch = options.epoch;
     this.id = options.id;
     this.memberTtl = options.memberTtl;
     this.dialTtl = options.dialTtl;
@@ -60,6 +63,10 @@ export class Membership {
     this.broadcast = options.broadcast;
     this.onUp = options.onUp;
     this.onDown = options.onDown;
+
+    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
+      once: true,
+    });
   }
 
   learn(entries: PeerEntry[], local: boolean) {
@@ -286,8 +293,10 @@ export class Membership {
   }
 
   close() {
-    this.closed = true;
+    this.epoch.abort();
+  }
 
+  private teardown() {
     if (this.timer !== undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;
@@ -355,7 +364,7 @@ export class Membership {
   }
 
   private schedule(now: number) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 

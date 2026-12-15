@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Discovery } from "./discovery.ts";
+import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import type { DiscoveryOptions } from "./discovery.ts";
 import type { MulticastOptions } from "./multicast.ts";
@@ -28,6 +29,7 @@ function makeDiscovery(
   const ready: string[] = [];
 
   const instance = new Discovery({
+    epoch: createEpoch(),
     nodeId: "self",
     cluster: `discovery-${randomUUID()}`,
     secret: "",
@@ -146,6 +148,7 @@ describe("Discovery", () => {
     const errors: Error[] = [];
     const ready: string[] = [];
     const discovery = new Discovery({
+      epoch: createEpoch(),
       nodeId: "self",
       cluster: `discovery-${randomUUID()}`,
       secret: "",

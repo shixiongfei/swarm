@@ -18,6 +18,7 @@ import type { Link } from "./link.ts";
 import type { NodeLinkConfig } from "./nodelink.ts";
 import type { Provider } from "./provider.ts";
 import type { PeerEntry } from "./envelope.ts";
+import type { Epoch } from "./epoch.ts";
 import type { Observable, WatchHandler } from "./registry.ts";
 
 export type NodeHubEvents = {
@@ -28,7 +29,7 @@ export type NodeHubEvents = {
   drop: (error: SwarmError) => void;
 };
 
-export type NodeHubConfig = NodeLinkConfig;
+export type NodeHubConfig = NodeLinkConfig & { epoch: Epoch };
 
 export class NodeHub implements Observable {
   readonly events = eventlite<NodeHubEvents>({
@@ -50,9 +51,10 @@ export class NodeHub implements Observable {
   private readonly maxInboundTimeout?: number;
   private readonly nodeLinks: NodeLink[] = [];
   private readonly watcher = new Watcher((error) => this.onError(error));
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(config: NodeHubConfig) {
+    this.epoch = config.epoch;
     this.onError =
       config.onError !== undefined ? config.onError : rethrowAsync;
     this.provider = config.provider;
@@ -118,11 +120,7 @@ export class NodeHub implements Observable {
   }
 
   close() {
-    if (this.closed) {
-      return;
-    }
-
-    this.closed = true;
+    this.epoch.abort();
 
     const links = [...this.nodeLinks];
 

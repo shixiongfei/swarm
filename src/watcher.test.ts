@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
 import { Registry } from "./registry.ts";
 import { Watcher } from "./watcher.ts";
+import { createEpoch } from "./epoch.ts";
 import { instanceMeta } from "./testutil.ts";
 import type { InstanceMeta, WatchEvent } from "./registry.ts";
 
@@ -233,6 +234,26 @@ describe("Watcher", () => {
 
     assert.deepEqual(globalEvents, [up, down]);
     assert.deepEqual(mathEvents, [up, down]);
+    assert.deepEqual(watcher.instances(), []);
+  });
+
+  test("a parent abort closes the watcher", () => {
+    const root = createEpoch();
+    const watcher = new Watcher(undefined, root.child());
+    const source = new Registry();
+    const events: WatchEvent[] = [];
+
+    watcher.addSource(source);
+    watcher.watch((event) => events.push(event));
+
+    source.add("math", "node-a", instanceMeta);
+    root.abort();
+    source.add("echo", "node-b", instanceMeta);
+
+    assert.deepEqual(
+      events.map((event) => `${event.type}:${event.instance.service}`),
+      ["up:math", "down:math"],
+    );
     assert.deepEqual(watcher.instances(), []);
   });
 
