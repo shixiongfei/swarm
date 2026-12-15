@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { WebSocket as WsWebSocket, WebSocketServer } from "ws";
@@ -99,9 +100,10 @@ describe("LinkWS", () => {
     const client = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
-    const remote = new LinkWs(peer as unknown as WebSocket, "peer-node", true);
+    const remote = new LinkWs(peer as unknown as WebSocket, "peer-node", createEpoch(), true);
     const received: Envelope[] = [];
 
     remote.events.on("envelope", (message) => received.push(message));
@@ -125,6 +127,7 @@ describe("LinkWS", () => {
     const client = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
     let closes = 0;
@@ -160,7 +163,7 @@ describe("LinkWS", () => {
       close() {},
     } as unknown as WebSocket;
 
-    const link = new LinkWs(socket, "client-node", false);
+    const link = new LinkWs(socket, "client-node", createEpoch(), false);
 
     assert.throws(
       () => link.send(frame(pubsEnvelope(1))),
@@ -171,11 +174,30 @@ describe("LinkWS", () => {
     assert.equal(sent.length, 0);
   });
 
+  test("ignores a send once an ancestor epoch ends", (t) => {
+    const socket = fakeSocket();
+    const root = createEpoch();
+    const link = new LinkWs(
+      socket as unknown as WebSocket,
+      "client-node",
+      root.child(),
+      true,
+    );
+
+    t.after(() => link.close());
+
+    root.abort();
+    link.send(frame(pubsEnvelope(1)));
+
+    assert.deepEqual(socket.sent, []);
+  });
+
   test("ignores a send after close", async (t) => {
     const { server, socket, peer } = await createPair();
     const client = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
 
@@ -196,6 +218,7 @@ describe("LinkWS", () => {
     const link = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
     const received: Envelope[] = [];
@@ -213,6 +236,7 @@ describe("LinkWS", () => {
     const link = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
     const received: Envelope[] = [];
@@ -237,6 +261,7 @@ describe("LinkWS", () => {
     const link = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
     const received: Envelope[] = [];
@@ -254,6 +279,7 @@ describe("LinkWS", () => {
     const link = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
     let closes = 0;
@@ -277,6 +303,7 @@ describe("LinkWS", () => {
     const link = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
+      createEpoch(),
       true,
     );
 

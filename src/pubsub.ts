@@ -14,7 +14,6 @@ import { chunk } from "./chunk.ts";
 import { maxEnvelopeSize } from "./codec.ts";
 import { SwarmError } from "./errors.ts";
 import { pubsFrame } from "./frame.ts";
-import { createEpoch } from "./epoch.ts";
 import type { PubEnvelope } from "./envelope.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { Epoch } from "./epoch.ts";
@@ -27,7 +26,7 @@ export type PubSubOptions = {
   links: () => NodeLink[];
   local: (topic: string, data: unknown, origin: string) => void;
   drop: (error: SwarmError) => void;
-  epoch?: Epoch;
+  epoch: Epoch;
 };
 
 type QueuedPub = { skip: string | undefined; item: PubEnvelope };
@@ -49,7 +48,7 @@ export class PubSub {
     this.links = options.links;
     this.local = options.local;
     this.drop = options.drop;
-    this.epoch = options.epoch !== undefined ? options.epoch : createEpoch();
+    this.epoch = options.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {
       once: true,

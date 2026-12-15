@@ -19,6 +19,7 @@ import { Server } from "./server.ts";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { ServerOptions as HttpsServerOptions } from "node:https";
 import type { Duplex } from "node:stream";
+import type { Epoch } from "./epoch.ts";
 
 export type WsServerOptions = {
   backlog?: number;
@@ -57,8 +58,13 @@ export class WsServer extends Server<WebSocket> {
     );
   };
 
-  constructor(host: string, port: number, options?: WsServerOptions) {
-    super();
+  constructor(
+    host: string,
+    port: number,
+    epoch: Epoch,
+    options?: WsServerOptions,
+  ) {
+    super(epoch);
 
     const attach = options !== undefined ? options.server : undefined;
     const tls = options !== undefined ? options.tls : undefined;

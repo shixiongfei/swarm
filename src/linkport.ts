@@ -14,6 +14,7 @@ import { SwarmError } from "./errors.ts";
 import { parseEnvelope } from "./envelope.ts";
 import { isObject } from "./object.ts";
 import type { Frame } from "./frame.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type PortLike = {
   postMessage(message: unknown): void;
@@ -39,14 +40,17 @@ export class LinkPort extends Link {
   private readonly port: PortLike;
 
   private readonly dispose: () => void;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   constructor(
     port: PortLike,
     nodeId: string,
+    epoch: Epoch,
     onError?: (error: unknown) => void,
   ) {
     super(nodeId, onError);
+
+    this.epoch = epoch;
 
     if (linked.has(port)) {
       throw new SwarmError("rejected", "REJECTED", "port is already linked");
@@ -57,7 +61,7 @@ export class LinkPort extends Link {
     this.port = port;
 
     const onClose = () => {
-      const closed = this.closed;
+      const closed = this.epoch.ended;
 
       this.close();
 
@@ -97,7 +101,7 @@ export class LinkPort extends Link {
   }
 
   send(frame: Frame) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -118,11 +122,11 @@ export class LinkPort extends Link {
   }
 
   close() {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
 
-    this.closed = true;
+    this.epoch.abort();
     this.dispose();
     this.port.postMessage({ t: "close" });
     this.port.close();

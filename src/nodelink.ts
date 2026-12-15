@@ -30,6 +30,7 @@ import type {
   UpEnvelope,
 } from "./envelope.ts";
 import type { Instance, Observable, WatchHandler } from "./registry.ts";
+import type { Epoch } from "./epoch.ts";
 
 type NodeLinkEvents = {
   open: (peerId: string) => void;
@@ -77,6 +78,7 @@ export type NodeLinkConfig = {
   maxInflight?: number;
   maxInbound?: number;
   maxInboundTimeout?: number;
+  epoch: Epoch;
   onError?: (error: unknown) => void;
 };
 
@@ -91,7 +93,8 @@ export class NodeLink implements Observable {
 
   private readonly onError: (error: unknown) => void;
 
-  private readonly registry = new Registry();
+  private readonly epoch: Epoch;
+  private readonly registry: Registry;
   private readonly pending = new PendingCalls();
   private readonly inbound = new Map<string, AbortController>();
   private readonly provider: Provider;
@@ -108,7 +111,6 @@ export class NodeLink implements Observable {
   peerStartup?: number;
   peerCluster?: string;
   peerPassive: PassiveMode | undefined;
-  private closed = false;
   private opened = false;
   private reason: LinkCloseReason = "close";
   private reasonCode: ErrorCode = "CLOSED";
@@ -121,6 +123,10 @@ export class NodeLink implements Observable {
   private failures = 0;
 
   private readonly onEnvelope = (message: Envelope) => {
+    if (!this.epoch.live) {
+      return;
+    }
+
     this.lastSeen = Date.now();
 
     switch (message.t) {
@@ -381,6 +387,8 @@ export class NodeLink implements Observable {
   constructor(link: Link, config: NodeLinkConfig) {
     this.onError =
       config.onError !== undefined ? config.onError : rethrowAsync;
+    this.epoch = config.epoch;
+    this.registry = new Registry(this.epoch.child());
     this.link = link;
     this.provider = config.provider;
     this.startup = config.startup;
@@ -431,7 +439,7 @@ export class NodeLink implements Observable {
       return Promise.resolve();
     }
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       return Promise.reject(this.closeError());
     }
 
@@ -509,7 +517,7 @@ export class NodeLink implements Observable {
   }
 
   forget(instance: Instance) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -556,7 +564,7 @@ export class NodeLink implements Observable {
     target?: string,
     signal?: AbortSignal,
   ) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return Promise.reject(
         new SwarmError("failed", "CLOSED", "link is closed", true),
       );
@@ -629,7 +637,7 @@ export class NodeLink implements Observable {
   }
 
   bye() {
-    if (this.closed || this.peer === undefined) {
+    if (!this.epoch.live || this.peer === undefined) {
       return;
     }
 
@@ -648,7 +656,7 @@ export class NodeLink implements Observable {
   }
 
   private open(from: string, reply: boolean) {
-    if (this.closed || !this.connect(from)) {
+    if (!this.epoch.live || !this.connect(from)) {
       return;
     }
 
@@ -679,7 +687,7 @@ export class NodeLink implements Observable {
       return;
     }
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -741,7 +749,7 @@ export class NodeLink implements Observable {
   }
 
   private authenticate(from: string, token: string, reply: boolean) {
-    if (this.closed || this.reject(from, token)) {
+    if (!this.epoch.live || this.reject(from, token)) {
       return;
     }
 
@@ -866,7 +874,7 @@ export class NodeLink implements Observable {
   }
 
   private sync(update: () => void, durable = false) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -951,11 +959,11 @@ export class NodeLink implements Observable {
     reason: LinkCloseReason = "close",
     code: ErrorCode = "CLOSED",
   ) {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
 
-    this.closed = true;
+    this.epoch.abort();
     this.reason = reason;
     this.reasonCode = code;
     this.reasonMessage = message;

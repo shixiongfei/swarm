@@ -14,14 +14,15 @@ import { SwarmError } from "./errors.ts";
 import { isObject } from "./object.ts";
 import { Server } from "./server.ts";
 import type { Socket } from "node:net";
+import type { Epoch } from "./epoch.ts";
 
 export class TcpServer extends Server<Socket> {
   private readonly binding: { host: string; port: number };
   private readonly backlog: number | undefined;
   private readonly server = createServer((socket) => this.onSocket(socket));
 
-  constructor(host: string, port: number, backlog?: number) {
-    super();
+  constructor(host: string, port: number, epoch: Epoch, backlog?: number) {
+    super(epoch);
 
     this.binding = { host, port };
     this.backlog = backlog;

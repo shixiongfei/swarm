@@ -20,6 +20,7 @@ import type { Server } from "./server.ts";
 import type { Link } from "./link.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { WsServerOptions } from "./wsserver.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type WsListenOptions = Omit<WsServerOptions, "backlog">;
 
@@ -39,6 +40,7 @@ export type TransportOptions = {
     auto?: boolean,
   ) => NodeLink | void;
   onError: (error: unknown) => void;
+  epoch: Epoch;
 };
 
 export class Transport {
@@ -46,6 +48,7 @@ export class Transport {
   private readonly join: TransportOptions["join"];
   private readonly attach: TransportOptions["attach"];
   private readonly onError: TransportOptions["onError"];
+  private readonly epoch: Epoch;
   private readonly servers: Server[] = [];
   private readonly clients: Client[] = [];
   private readonly outbound = new Map<string, Client>();
@@ -54,17 +57,26 @@ export class Transport {
     string,
     Promise<NodeLink | undefined>
   >();
-  private disposed = false;
 
   constructor(options: TransportOptions) {
     this.nodeId = options.nodeId;
     this.join = options.join;
     this.attach = options.attach;
     this.onError = options.onError;
+    this.epoch = options.epoch;
   }
 
   async open(url: string | URL, options: ListenOptions = {}) {
+    if (!this.epoch.live) {
+      throw new SwarmError("rejected", "CLOSED", "node is closed", false);
+    }
+
     const server = await this.createServer(url, options);
+
+    if (!this.epoch.live) {
+      server.close();
+      throw new SwarmError("rejected", "CLOSED", "node is closed", false);
+    }
 
     this.servers.push(server);
 
@@ -114,13 +126,19 @@ export class Transport {
 
     if (protocol === "tcp:") {
       const { TcpClient } = await import("./tcpclient.ts");
-      const client = new TcpClient(host, port, options);
+      const client = new TcpClient(host, port, this.epoch.child(), options);
 
       client.events.on("online", (socket) => {
         this.remember(
           client,
           this.attach(
-            new LinkStream(socket, this.nodeId, undefined, this.onError),
+            new LinkStream(
+              socket,
+              this.nodeId,
+              this.epoch.child(),
+              undefined,
+              this.onError,
+            ),
             expected,
             String(url),
           ),
@@ -131,13 +149,19 @@ export class Transport {
     }
 
     const { WsClient } = await import("./wsclient.ts");
-    const client = new WsClient(url, options);
+    const client = new WsClient(url, this.epoch.child(), options);
 
     client.events.on("online", (socket) => {
       this.remember(
         client,
         this.attach(
-          new LinkWs(socket, this.nodeId, isLoopback(host), this.onError),
+          new LinkWs(
+            socket,
+            this.nodeId,
+            this.epoch.child(),
+            isLoopback(host),
+            this.onError,
+          ),
           expected,
           String(url),
         ),
@@ -180,7 +204,7 @@ export class Transport {
   }
 
   dispose() {
-    this.disposed = true;
+    this.epoch.abort();
 
     for (const client of this.clients) {
       client.close();
@@ -219,7 +243,7 @@ export class Transport {
 
     const client = await this.createClient(url, options);
 
-    if (this.disposed) {
+    if (!this.epoch.live) {
       client.close();
       throw new SwarmError("rejected", "CLOSED", "node is closed", false);
     }
@@ -292,10 +316,23 @@ export class Transport {
       }
 
       const { TcpServer } = await import("./tcpserver.ts");
-      const tcpServer = new TcpServer(host, port, backlog);
+      const tcpServer = new TcpServer(
+        host,
+        port,
+        this.epoch.child(),
+        backlog,
+      );
 
       tcpServer.events.on("online", (socket) => {
-        this.join(new LinkStream(socket, this.nodeId, undefined, this.onError));
+        this.join(
+          new LinkStream(
+            socket,
+            this.nodeId,
+            this.epoch.child(),
+            undefined,
+            this.onError,
+          ),
+        );
       });
       tcpServer.events.on("error", (error) => this.onError(error));
 
@@ -303,18 +340,24 @@ export class Transport {
     }
 
     const { WsServer } = await import("./wsserver.ts");
-    const wsServer = new WsServer(host, port, {
-      backlog,
-      path: listenPath,
-      server,
-      tls,
-    });
+    const wsServer = new WsServer(
+      host,
+      port,
+      this.epoch.child(),
+      {
+        backlog,
+        path: listenPath,
+        server,
+        tls,
+      },
+    );
 
     wsServer.events.on("online", (socket, remoteAddress) => {
       this.join(
         new LinkWs(
           socket as unknown as WebSocket,
           this.nodeId,
+          this.epoch.child(),
           isLoopback(remoteAddress),
           this.onError,
         ),

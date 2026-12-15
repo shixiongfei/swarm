@@ -15,13 +15,15 @@ import { describe, test } from "node:test";
 import { Client } from "./client.ts";
 import { SwarmError } from "./errors.ts";
 import { waitFor } from "./testutil.ts";
+import { createEpoch } from "./epoch.ts";
 import type { ClientOptions } from "./client.ts";
+import type { Epoch } from "./epoch.ts";
 
 class StubClient extends Client<number> {
   private failures: number;
 
-  constructor(failures: number, options: ClientOptions = {}) {
-    super({ retryDelay: 10, maxRetryDelay: 10, ...options });
+  constructor(failures: number, epoch: Epoch, options: ClientOptions = {}) {
+    super(epoch, { retryDelay: 10, maxRetryDelay: 10, ...options });
     this.failures = failures;
   }
 
@@ -41,7 +43,7 @@ describe("Client", () => {
   test("rejects invalid connection delays", () => {
     for (const connectTimeout of [0, -1, NaN, Infinity]) {
       assert.throws(
-        () => new StubClient(0, { connectTimeout }),
+        () => new StubClient(0, createEpoch(), { connectTimeout }),
         (err: SwarmError) =>
           err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
       );
@@ -55,7 +57,7 @@ describe("Client", () => {
       [1000, NaN],
     ]) {
       assert.throws(
-        () => new StubClient(0, { retryDelay, maxRetryDelay }),
+        () => new StubClient(0, createEpoch(), { retryDelay, maxRetryDelay }),
         (err: SwarmError) =>
           err.kind === "rejected" && err.code === "INVALID_TIMEOUT",
       );
@@ -66,7 +68,7 @@ describe("Client", () => {
     "retries after the initial connection fails",
     { timeout: 1000 },
     async () => {
-      const client = new StubClient(2);
+      const client = new StubClient(2, createEpoch());
       const online = new Promise<number>((resolve) => {
         client.events.once("online", resolve);
       });
@@ -95,7 +97,7 @@ describe("Client", () => {
       protected destroy() {}
     }
 
-    const client = new FlapClient({ retryDelay: 20, maxRetryDelay: 80 });
+    const client = new FlapClient(createEpoch(), { retryDelay: 20, maxRetryDelay: 80 });
 
     await client.connect();
 
@@ -110,7 +112,7 @@ describe("Client", () => {
   });
 
   test("spreads reconnects with jitter", () => {
-    const client = new StubClient(0, { retryDelay: 1000, maxRetryDelay: 1000 });
+    const client = new StubClient(0, createEpoch(), { retryDelay: 1000, maxRetryDelay: 1000 });
     const backoff = (client as unknown as { backoff(): number }).backoff;
     const delays = Array.from({ length: 40 }, () => backoff.call(client));
 
@@ -142,7 +144,7 @@ describe("Client", () => {
       (globalThis as unknown as { setTimeout: unknown }).setTimeout = schedule;
     });
 
-    const client = new StubClient(0, {
+    const client = new StubClient(0, createEpoch(), {
       retryDelay: 1000,
       maxRetryDelay: 30000,
     }) as unknown as {
@@ -173,7 +175,7 @@ describe("Client", () => {
       protected destroy() {}
     }
 
-    const client = new AlwaysFailingClient({
+    const client = new AlwaysFailingClient(createEpoch(), {
       retryDelay: 10,
       maxRetryDelay: 10,
     });
@@ -192,6 +194,7 @@ describe("Client", () => {
   test("a throwing event handler crashes the process", () => {
     const script = `
 import { Client } from "./client.ts";
+import { createEpoch } from "./epoch.ts";
 
 class StubClient extends Client {
   open() {
@@ -202,7 +205,7 @@ class StubClient extends Client {
   destroy() {}
 }
 
-const client = new StubClient();
+const client = new StubClient(createEpoch());
 
 client.events.on("online", () => {
   throw new Error("boom-client");
@@ -243,7 +246,7 @@ setTimeout(() => console.log("survived"), 100);
   }
 
   test("times out when the connection is not established", async () => {
-    const client = new HangingClient({ connectTimeout: 50, reconnect: false });
+    const client = new HangingClient(createEpoch(), { connectTimeout: 50, reconnect: false });
 
     await assert.rejects(client.connect(), /connect timed out/);
 
@@ -259,8 +262,8 @@ setTimeout(() => console.log("survived"), 100);
     destroyed: number[] = [];
     delay = 100;
 
-    constructor(options: ClientOptions = {}) {
-      super(options);
+    constructor(epoch: Epoch, options: ClientOptions = {}) {
+      super(epoch, options);
     }
 
     async connect() {
@@ -285,7 +288,7 @@ setTimeout(() => console.log("survived"), 100);
   }
 
   test("discards a socket that settles after the timeout", async () => {
-    const client = new SlowClient({ connectTimeout: 10, reconnect: false });
+    const client = new SlowClient(createEpoch(), { connectTimeout: 10, reconnect: false });
     let online = 0;
 
     client.events.on("online", () => {
@@ -307,7 +310,7 @@ setTimeout(() => console.log("survived"), 100);
     "reconnects only after the abandoned attempt settles",
     { timeout: 3000 },
     async () => {
-      const client = new SlowClient({
+      const client = new SlowClient(createEpoch(), {
         connectTimeout: 10,
         retryDelay: 30,
         maxRetryDelay: 30,
@@ -337,7 +340,7 @@ setTimeout(() => console.log("survived"), 100);
     "does not retry while the timed-out attempt is still settling",
     { timeout: 1000 },
     async () => {
-      const client = new SlowClient({
+      const client = new SlowClient(createEpoch(), {
         connectTimeout: 10,
         retryDelay: 20,
         maxRetryDelay: 20,

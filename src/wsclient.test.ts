@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { describe, test } from "node:test";
@@ -24,11 +25,11 @@ const host = "127.0.0.1";
 
 describe("WsClient", () => {
   test("connect emits online and close emits offline", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
 
     await server.listen();
 
-    const client = new WsClient(`ws://${host}:${server.port}`, {
+    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       reconnect: false,
     });
     const online = new Promise<WebSocket>((resolve) => {
@@ -55,14 +56,14 @@ describe("WsClient", () => {
   });
 
   test("reconnects after an unexpected disconnect", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
     const accepted: ServerSocket[] = [];
 
     server.events.on("online", (socket) => accepted.push(socket));
 
     await server.listen();
 
-    const client = new WsClient(`ws://${host}:${server.port}`, {
+    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       retryDelay: 10,
       maxRetryDelay: 20,
     });
@@ -95,14 +96,14 @@ describe("WsClient", () => {
   });
 
   test("close stops reconnect", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
     const accepted: ServerSocket[] = [];
 
     server.events.on("online", (socket) => accepted.push(socket));
 
     await server.listen();
 
-    const client = new WsClient(`ws://${host}:${server.port}`, {
+    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       retryDelay: 10,
     });
 
@@ -127,11 +128,11 @@ describe("WsClient", () => {
   });
 
   test("close during the tls connect rejects with CLOSED and never emits online", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
 
     await server.listen();
 
-    const client = new WsClient(`ws://${host}:${server.port}`, {
+    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       tls: {},
       reconnect: false,
     });
@@ -157,11 +158,11 @@ describe("WsClient", () => {
   });
 
   test("caps the tls payload at the envelope size", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
 
     await server.listen();
 
-    const client = new WsClient(`ws://${host}:${server.port}`, {
+    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       tls: {},
       reconnect: false,
     });
@@ -186,7 +187,7 @@ describe("WsClient", () => {
   });
 
   test("connect rejects when the server is unavailable", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
 
     await server.listen();
 
@@ -194,7 +195,7 @@ describe("WsClient", () => {
 
     server.close();
 
-    const client = new WsClient(`ws://${host}:${port}`, { reconnect: false });
+    const client = new WsClient(`ws://${host}:${port}`, createEpoch(), { reconnect: false });
 
     await assert.rejects(
       () => client.connect(),
@@ -215,7 +216,7 @@ describe("WsClient", () => {
     });
 
     try {
-      assert.throws(() => new WsClient(`ws://${host}:1`), {
+      assert.throws(() => new WsClient(`ws://${host}:1`, createEpoch()), {
         code: "FAILED",
         message: "websocket is unavailable",
       });
@@ -236,7 +237,7 @@ describe("WsClient", () => {
 
     const address = server.address() as AddressInfo;
     const controller = new AbortController();
-    const client = new WsClient(`ws://${host}:${address.port}`, {
+    const client = new WsClient(`ws://${host}:${address.port}`, createEpoch(), {
       reconnect: false,
       signal: controller.signal,
     });
@@ -269,7 +270,7 @@ describe("WsClient", () => {
   test("abort stops reconnect after a failed connect", async (t) => {
     const port = await freePort();
     const controller = new AbortController();
-    const client = new WsClient(`ws://${host}:${port}`, {
+    const client = new WsClient(`ws://${host}:${port}`, createEpoch(), {
       retryDelay: 10,
       maxRetryDelay: 10,
       signal: controller.signal,
@@ -283,7 +284,7 @@ describe("WsClient", () => {
 
     controller.abort();
 
-    const server = new WsServer(host, port);
+    const server = new WsServer(host, port, createEpoch());
 
     t.after(() => {
       client.close();
@@ -299,7 +300,7 @@ describe("WsClient", () => {
 
   test("connect rejects immediately when the signal is already aborted", async () => {
     const controller = new AbortController();
-    const client = new WsClient(`ws://${host}:1`, {
+    const client = new WsClient(`ws://${host}:1`, createEpoch(), {
       reconnect: false,
       signal: controller.signal,
     });
@@ -316,12 +317,12 @@ describe("WsClient", () => {
   });
 
   test("abort closes an established connection", async (t) => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
 
     await server.listen();
 
     const controller = new AbortController();
-    const client = new WsClient(`ws://${host}:${server.port}`, {
+    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       reconnect: false,
       signal: controller.signal,
     });

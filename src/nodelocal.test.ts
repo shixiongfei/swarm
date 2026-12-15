@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { NodeLocal } from "./nodelocal.ts";
@@ -18,7 +19,7 @@ import { instanceMeta, register } from "./testutil.ts";
 
 describe("NodeLocal", () => {
   test("register returns an instance owned by the node", () => {
-    const local = new NodeLocal("node-a");
+    const local = new NodeLocal("node-a", createEpoch());
     const instance = register(local, "math", { add: () => 1 }, instanceMeta);
 
     assert.deepEqual(instance, {
@@ -30,7 +31,7 @@ describe("NodeLocal", () => {
   });
 
   test("unregister returns the removed instance", () => {
-    const local = new NodeLocal("node-a");
+    const local = new NodeLocal("node-a", createEpoch());
     const instance = register(local, "math", { add: () => 1 });
 
     assert.deepEqual(local.unregister("math"), instance);
@@ -39,7 +40,7 @@ describe("NodeLocal", () => {
   });
 
   test("registrations returns the instances of the node", () => {
-    const local = new NodeLocal("node-a");
+    const local = new NodeLocal("node-a", createEpoch());
 
     register(local, "math", { add: () => 1 });
     register(local, "echo", { ping: () => "pong" });
@@ -51,7 +52,7 @@ describe("NodeLocal", () => {
   });
 
   test("global watch replays registrations and receives updates", () => {
-    const local = new NodeLocal("node-a");
+    const local = new NodeLocal("node-a", createEpoch());
     const math = register(local, "math", { add: () => 1 });
     const events: WatchEvent[] = [];
 
@@ -69,7 +70,7 @@ describe("NodeLocal", () => {
   });
 
   test("close emits down and rejects operations", () => {
-    const local = new NodeLocal("node-a");
+    const local = new NodeLocal("node-a", createEpoch());
     const instance = register(local, "math", { add: () => 1 });
     const events: WatchEvent[] = [];
 

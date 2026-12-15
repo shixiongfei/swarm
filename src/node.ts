@@ -176,14 +176,14 @@ export class Node implements Provider {
 
   private readonly nodeLocal = new NodeLocal(
     this.nodeId,
-    (error) => reportError(this.events, error),
     this.epoch.child(),
+    (error) => reportError(this.events, error),
   );
   private readonly nodeLinks: NodeLink[] = [];
   private readonly nodeHub: NodeHub;
   private readonly watcher = new Watcher(
-    (error) => reportError(this.events, error),
     this.epoch.child(),
+    (error) => reportError(this.events, error),
   );
   private readonly transport: Transport;
   private readonly membership: Membership;
@@ -213,7 +213,6 @@ export class Node implements Provider {
   private readonly pendingDowns = new Set<string>();
   private gossip: ReturnType<typeof setTimeout> | undefined;
   private draining = false;
-  private closed = false;
 
   constructor(config: NodeConfig) {
     this.cluster = config.cluster;
@@ -331,6 +330,7 @@ export class Node implements Provider {
     }
 
     this.transport = new Transport({
+      epoch: this.epoch.child(),
       nodeId: this.nodeId,
       join: (nodeLink) => this.nodeHub.join(nodeLink),
       attach: (nodeLink, expected, addr, auto) =>
@@ -343,7 +343,7 @@ export class Node implements Provider {
       create: (addr, id) => this.transport.createClient(addr, undefined, id),
       track: (client, addr) => this.transport.track(client, addr),
       untrack: (client) => this.transport.untrack(client),
-      isClosed: () => this.closed,
+      isClosed: () => !this.epoch.live,
     });
 
     this.membership = new Membership({
@@ -473,11 +473,11 @@ export class Node implements Provider {
   }
 
   get isClosed() {
-    return this.closed;
+    return !this.epoch.live;
   }
 
   get isOpen() {
-    return !this.closed && !this.draining;
+    return this.epoch.live && !this.draining;
   }
 
   registrations() {
@@ -560,8 +560,11 @@ export class Node implements Provider {
   attach(port: PortLike) {
     this.checkOpen();
     this.attachLink(
-      new LinkPort(port, this.nodeId, (error) =>
-        reportError(this.events, error),
+      new LinkPort(
+        port,
+        this.nodeId,
+        this.epoch.child(),
+        (error) => reportError(this.events, error),
       ),
     );
 
@@ -571,8 +574,11 @@ export class Node implements Provider {
   join(port: PortLike) {
     this.checkOpen();
     this.nodeHub.join(
-      new LinkPort(port, this.nodeId, (error) =>
-        reportError(this.events, error),
+      new LinkPort(
+        port,
+        this.nodeId,
+        this.epoch.child(),
+        (error) => reportError(this.events, error),
       ),
     );
 
@@ -605,7 +611,7 @@ export class Node implements Provider {
       throw new SwarmError(
         "rejected",
         "CLOSED",
-        this.closed ? "node is closed" : "node is draining",
+        this.isClosed ? "node is closed" : "node is draining",
         false,
       );
     }
@@ -654,7 +660,7 @@ export class Node implements Provider {
     }
 
     if (!this.isOpen) {
-      const reason = this.closed ? "node is closed" : "node is draining";
+      const reason = this.isClosed ? "node is closed" : "node is draining";
 
       nodeLink?.close("close", reason);
       throw new SwarmError("rejected", "CLOSED", reason, false);
@@ -874,19 +880,14 @@ export class Node implements Provider {
   }
 
   private shutdown() {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
-
-    this.closed = true;
 
     if (this.gossip !== undefined) {
       clearTimeout(this.gossip);
       this.gossip = undefined;
     }
-
-    this.events.emit("close");
-    this.epoch.abort();
 
     const links = [...this.nodeLinks, ...this.nodeHub.links];
 
@@ -894,6 +895,8 @@ export class Node implements Provider {
       nodeLink.bye();
     }
 
+    this.epoch.abort();
+    this.events.emit("close");
     this.nodeHub.close();
 
     for (const nodeLink of links) {
@@ -944,7 +947,7 @@ export class Node implements Provider {
   private flushRelay() {
     this.relayScheduled = false;
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       this.relayQueue.length = 0;
       return;
     }
@@ -1008,7 +1011,7 @@ export class Node implements Provider {
   }
 
   private checkNotClosed() {
-    if (this.closed) {
+    if (!this.epoch.live) {
       throw new SwarmError("rejected", "CLOSED", "node is closed", false);
     }
   }
@@ -1039,6 +1042,7 @@ export class Node implements Provider {
     auto?: boolean,
   ) {
     const nodeLink = new NodeLink(link, {
+      epoch: this.epoch.child(),
       provider: this,
       startup: this.startup,
       secret: this.secret,
@@ -1071,7 +1075,7 @@ export class Node implements Provider {
         return;
       }
 
-      if (this.closed) {
+      if (!this.epoch.live) {
         nodeLink.close();
         return;
       }
@@ -1342,7 +1346,7 @@ export class Node implements Provider {
       this.pendingDowns.add(id);
     }
 
-    if (this.gossip !== undefined || this.closed) {
+    if (this.gossip !== undefined || !this.epoch.live) {
       return;
     }
 

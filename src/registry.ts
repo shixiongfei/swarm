@@ -12,7 +12,6 @@
 import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
 import { isObject } from "./object.ts";
-import { createEpoch } from "./epoch.ts";
 import type { Epoch } from "./epoch.ts";
 
 export type InstancePhase = "candidate" | "owner";
@@ -59,8 +58,8 @@ export class Registry implements Observable {
   private draining = false;
   private readonly epoch: Epoch;
 
-  constructor(epoch?: Epoch) {
-    this.epoch = epoch !== undefined ? epoch : createEpoch();
+  constructor(epoch: Epoch) {
+    this.epoch = epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {
       once: true,

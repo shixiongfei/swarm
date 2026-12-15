@@ -28,8 +28,8 @@ describe("Multicast", () => {
       secret: "",
     };
 
-    const a = new Multicast({ cluster: "multicast", nodeId: "a", ...options });
-    const b = new Multicast({ cluster: "multicast", nodeId: "b", ...options });
+    const a = new Multicast({ epoch: createEpoch(), cluster: "multicast", nodeId: "a", ...options });
+    const b = new Multicast({ epoch: createEpoch(), cluster: "multicast", nodeId: "b", ...options });
 
     t.after(() => {
       a.close();
@@ -67,6 +67,7 @@ describe("Multicast", () => {
   test("ignores foreign and malformed announcements", async (t) => {
     const port = await freeUdpPort();
     const multicast = new Multicast({
+      epoch: createEpoch(),
       cluster: "multicast",
       nodeId: "a",
       secret: "",
@@ -226,6 +227,7 @@ describe("Multicast", () => {
   test("enforces the cluster secret", async (t) => {
     const port = await freeUdpPort();
     const multicast = new Multicast({
+      epoch: createEpoch(),
       cluster: "multicast",
       nodeId: "a",
       secret: "s3cret",
@@ -321,8 +323,8 @@ describe("Multicast", () => {
       secret: "",
     };
 
-    const a = new Multicast({ cluster: "multicast", nodeId: "a", ...options });
-    const b = new Multicast({ cluster: "multicast", nodeId: "b", ...options });
+    const a = new Multicast({ epoch: createEpoch(), cluster: "multicast", nodeId: "a", ...options });
+    const b = new Multicast({ epoch: createEpoch(), cluster: "multicast", nodeId: "b", ...options });
 
     t.after(() => {
       a.close();
@@ -358,6 +360,7 @@ describe("Multicast", () => {
   test("close is idempotent", async (t) => {
     const port = await freeUdpPort();
     const multicast = new Multicast({
+      epoch: createEpoch(),
       cluster: "multicast",
       nodeId: "a",
       secret: "",
@@ -383,6 +386,7 @@ describe("Multicast", () => {
   test("settles an open that is closed before the socket binds", async (t) => {
     const port = await freeUdpPort();
     const multicast = new Multicast({
+      epoch: createEpoch(),
       cluster: "multicast",
       nodeId: "a",
       secret: "",
@@ -411,6 +415,7 @@ describe("Multicast", () => {
   test("recovers after a socket error", async (t) => {
     const port = await freeUdpPort();
     const multicast = new Multicast({
+      epoch: createEpoch(),
       cluster: "multicast-recover",
       nodeId: "a",
       secret: "",
@@ -470,6 +475,7 @@ describe("Multicast", () => {
   test("a throwing peers listener reaches the configured onError", () => {
     const errors: unknown[] = [];
     const multicast = new Multicast({
+      epoch: createEpoch(),
       cluster: "multicast",
       nodeId: "a",
       secret: "",

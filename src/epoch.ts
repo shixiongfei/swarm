@@ -13,9 +13,10 @@ export interface Epoch {
   readonly id: number;
   readonly signal: AbortSignal;
   readonly live: boolean;
+  readonly ended: boolean;
   readonly parent?: Epoch;
+  children(): readonly Epoch[];
   child(): Epoch;
-  complete(): void;
   abort(): void;
 }
 
@@ -27,20 +28,25 @@ class EpochImpl implements Epoch {
   readonly parent?: EpochImpl;
 
   private readonly controller = new AbortController();
-  private readonly children = new Set<EpochImpl>();
+  private readonly childSet = new Set<EpochImpl>();
   private finished = false;
+  private self = false;
 
   constructor(parent?: EpochImpl, signal?: AbortSignal) {
     this.id = nextId++;
     this.parent = parent;
     this.signal = this.controller.signal;
-    parent?.children.add(this);
+    if (parent !== undefined) {
+      parent.childSet.add(this);
+    }
 
-    if (signal !== undefined) {
+    if (parent !== undefined && !parent.live) {
+      this.finish(false);
+    } else if (signal !== undefined) {
       if (signal.aborted) {
-        this.finish(true);
+        this.finish(false);
       } else {
-        signal.addEventListener("abort", () => this.finish(true), {
+        signal.addEventListener("abort", () => this.finish(false), {
           once: true,
         });
       }
@@ -51,37 +57,42 @@ class EpochImpl implements Epoch {
     return !this.finished && (this.parent?.live ?? true);
   }
 
-  child(): Epoch {
-    return new EpochImpl(this);
+  get ended(): boolean {
+    return this.self;
   }
 
-  complete(): void {
-    this.finish(false);
+  children(): readonly Epoch[] {
+    return [...this.childSet];
+  }
+
+  child(): Epoch {
+    return new EpochImpl(this);
   }
 
   abort(): void {
     this.finish(true);
   }
 
-  private finish(abort: boolean): void {
+  private finish(self: boolean): void {
+    if (self) {
+      this.self = true;
+    }
+
     if (this.finished) {
       return;
     }
 
     this.finished = true;
+    this.controller.abort();
 
-    if (abort) {
-      this.controller.abort();
-
-      for (const child of this.children) {
-        child.finish(true);
-      }
+    for (const child of this.childSet) {
+      child.finish(false);
     }
 
-    this.children.clear();
+    this.childSet.clear();
 
     if (this.parent instanceof EpochImpl) {
-      this.parent.children.delete(this);
+      this.parent.childSet.delete(this);
     }
   }
 }

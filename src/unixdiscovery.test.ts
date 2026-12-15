@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
@@ -55,6 +56,7 @@ describe("UnixDiscovery", () => {
   test("links a pair of nodes exactly once", async (t) => {
     const dir = await tempDir();
     const a = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "pair",
       secret: "",
@@ -62,6 +64,7 @@ describe("UnixDiscovery", () => {
       interval: 20,
     });
     const b = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "1".repeat(16),
       cluster: "pair",
       secret: "",
@@ -109,6 +112,7 @@ describe("UnixDiscovery", () => {
     const root = await tempDir();
     const dir = join(root, "cluster");
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "close",
       secret: "",
@@ -146,6 +150,7 @@ describe("UnixDiscovery", () => {
     const fresh = join(dir, `${"e".repeat(16)}.sock`);
     const recent = join(dir, `${"f".repeat(16)}.sock`);
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "fresh",
       secret: "",
@@ -175,6 +180,7 @@ describe("UnixDiscovery", () => {
     const dir = await tempDir();
     const peer = join(dir, `${"f".repeat(16)}.sock`);
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "single-failure",
       secret: "",
@@ -201,6 +207,7 @@ describe("UnixDiscovery", () => {
   test("refreshes its own marker so peers never reap a live node", async (t) => {
     const dir = await tempDir();
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "refresh",
       secret: "",
@@ -227,6 +234,7 @@ describe("UnixDiscovery", () => {
 
   test("scales the stale threshold with the scan interval", () => {
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "scale",
       secret: "",
@@ -241,6 +249,7 @@ describe("UnixDiscovery", () => {
     const dir = await tempDir();
     const stale = join(dir, `${"f".repeat(16)}.sock`);
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: "reap",
       secret: "",
@@ -288,6 +297,7 @@ describe("UnixDiscovery", () => {
       assert.equal(await exists(marker), true);
 
       const discovery = new UnixDiscovery({
+        epoch: createEpoch(),
         nodeId: "0".repeat(16),
         cluster: "reclaim",
         secret: "",
@@ -308,6 +318,7 @@ describe("UnixDiscovery", () => {
 
   test("derives a private directory from the cluster", async (t) => {
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "0".repeat(16),
       cluster: `dir-${Date.now()}`,
       secret: "",
@@ -337,6 +348,7 @@ describe("UnixDiscovery", () => {
     async (t) => {
       const dir = await tempDir();
       const discovery = new UnixDiscovery({
+        epoch: createEpoch(),
         nodeId: "0".repeat(16),
         cluster: "pipe",
         secret: "",
@@ -381,6 +393,7 @@ describe("UnixDiscovery", () => {
       });
 
       const discovery = new UnixDiscovery({
+        epoch: createEpoch(),
         nodeId: "0".repeat(16),
         cluster: "scan-race",
         secret: "",
@@ -409,6 +422,7 @@ describe("UnixDiscovery", () => {
     const dir = await tempDir();
     const lateDir = await tempDir();
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "f".repeat(16),
       cluster: "race",
       secret: "",
@@ -416,6 +430,7 @@ describe("UnixDiscovery", () => {
       interval: 20,
     });
     const late = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "e".repeat(16),
       cluster: "race",
       secret: "",
@@ -470,6 +485,7 @@ describe("UnixDiscovery", () => {
     const dir = await tempDir();
     const errors: unknown[] = [];
     const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
       nodeId: "node-a",
       cluster: "unix",
       secret: "",

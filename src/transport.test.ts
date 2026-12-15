@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createConnection, createServer } from "node:net";
@@ -32,6 +33,7 @@ function makeTransport() {
   const errors: Error[] = [];
 
   const transport = new Transport({
+    epoch: createEpoch(),
     nodeId: "node-1",
     join: (link) => joins.push(link),
     attach: (link, expected, addr, auto) => {

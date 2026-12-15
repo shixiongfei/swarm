@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Registry, sameMeta } from "./registry.ts";
@@ -18,7 +19,7 @@ import type { WatchEvent } from "./registry.ts";
 
 describe("Registry", () => {
   test("add stores an instance", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const instance = registry.add("math", "node-a", instanceMeta);
 
     assert.deepEqual(instance, { service: "math", nodeId: "node-a", meta: instanceMeta });
@@ -26,7 +27,7 @@ describe("Registry", () => {
   });
 
   test("add appends multiple nodes for the same service", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
 
     registry.add("math", "node-a", instanceMeta);
     registry.add("math", "node-b", instanceMeta);
@@ -38,7 +39,7 @@ describe("Registry", () => {
   });
 
   test("add updates the phase of a duplicate service", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
 
@@ -56,7 +57,7 @@ describe("Registry", () => {
   });
 
   test("a draining registry keeps phase updates and rejects new instances", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const candidate = registry.add("math", "node-a", {
       ...instanceMeta,
       phase: "candidate",
@@ -83,7 +84,7 @@ describe("Registry", () => {
     ] as const;
 
     for (const item of cases) {
-      const registry = new Registry();
+      const registry = new Registry(createEpoch());
       const a = registry.add(item.first, "node-a", instanceMeta);
       const b = registry.add(item.second, "node-b", instanceMeta);
       const events: WatchEvent[] = [];
@@ -106,7 +107,7 @@ describe("Registry", () => {
   });
 
   test("remove emits down and drops the bucket", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
     const instance = registry.add("math", "node-a", instanceMeta);
@@ -118,7 +119,7 @@ describe("Registry", () => {
   });
 
   test("remove unknown service or node does nothing", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
     registry.add("math", "node-a", instanceMeta);
@@ -132,7 +133,7 @@ describe("Registry", () => {
   });
 
   test("remove only drops the matching node", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     registry.add("math", "node-a", instanceMeta);
     registry.add("math", "node-b", instanceMeta);
 
@@ -145,7 +146,7 @@ describe("Registry", () => {
   });
 
   test("lookup returns a copy", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     registry.add("math", "node-a", instanceMeta);
 
     registry.lookup("math").pop();
@@ -154,13 +155,13 @@ describe("Registry", () => {
   });
 
   test("lookup of an unknown service is empty", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
 
     assert.deepEqual(registry.lookup("nope"), []);
   });
 
   test("has matches by service or by node", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     registry.add("math", "node-a", instanceMeta);
 
     assert.equal(registry.has("math"), true);
@@ -170,7 +171,7 @@ describe("Registry", () => {
   });
 
   test("owned counts only the instances that hold the owner phase", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
 
     registry.add("math", "node-a", { ...instanceMeta, phase: "candidate" });
 
@@ -187,7 +188,7 @@ describe("Registry", () => {
   });
 
   test("snapshot returns every instance in insertion order", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
 
     registry.add("math", "node-a", instanceMeta);
     registry.add("echo", "node-b", instanceMeta);
@@ -199,7 +200,7 @@ describe("Registry", () => {
   });
 
   test("registrations filters by nodeId", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
 
     registry.add("math", "node-a", instanceMeta);
     registry.add("echo", "node-b", instanceMeta);
@@ -213,7 +214,7 @@ describe("Registry", () => {
   });
 
   test("drop removes every instance of one node and emits down for each", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const events: WatchEvent[] = [];
 
     registry.watch("math", (event) => events.push(event));
@@ -240,7 +241,7 @@ describe("Registry", () => {
 
   test("unsubscribe stops delivery and is idempotent", () => {
     for (const service of ["math", undefined] as const) {
-      const registry = new Registry();
+      const registry = new Registry(createEpoch());
       const events: WatchEvent[] = [];
       const handler = (event: WatchEvent) => events.push(event);
       const unsubscribe =
@@ -260,7 +261,7 @@ describe("Registry", () => {
   });
 
   test("unsubscribe only removes its own registration", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const first: WatchEvent[] = [];
     const second: WatchEvent[] = [];
     const unsubscribeFirst = registry.watch("math", (event) =>
@@ -277,7 +278,7 @@ describe("Registry", () => {
 
   test("a throwing watcher does not break add or other watchers", () => {
     for (const service of ["math", undefined] as const) {
-      const registry = new Registry();
+      const registry = new Registry(createEpoch());
       const events: WatchEvent[] = [];
       const boom = () => {
         throw new Error("boom");
@@ -300,7 +301,7 @@ describe("Registry", () => {
 
   test("a throwing watcher does not break the snapshot", () => {
     for (const service of ["math", undefined] as const) {
-      const registry = new Registry();
+      const registry = new Registry(createEpoch());
       const boom = () => {
         throw new Error("boom");
       };
@@ -318,7 +319,7 @@ describe("Registry", () => {
   });
 
   test("global watch receives down events", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const events: WatchEvent[] = [];
     const instance = registry.add("math", "node-a", instanceMeta);
 
@@ -332,7 +333,7 @@ describe("Registry", () => {
   });
 
   test("global and service watchers both receive events", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const globalEvents: WatchEvent[] = [];
     const serviceEvents: WatchEvent[] = [];
 
@@ -354,7 +355,7 @@ describe("Registry", () => {
 
   test("close emits down for every instance", () => {
     for (const service of ["math", undefined] as const) {
-      const registry = new Registry();
+      const registry = new Registry(createEpoch());
       const events: WatchEvent[] = [];
       const handler = (event: WatchEvent) => events.push(event);
 
@@ -387,7 +388,7 @@ describe("Registry", () => {
   });
 
   test("close clears the table and removes listeners", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
 
@@ -416,7 +417,7 @@ describe("Registry", () => {
   });
 
   test("close rejects re-entry from a down watcher", () => {
-    const registry = new Registry();
+    const registry = new Registry(createEpoch());
     let error: SwarmError | undefined;
 
     registry.watch("math", (event) => {

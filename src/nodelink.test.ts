@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
 import { Node } from "./node.ts";
@@ -102,6 +103,7 @@ function attachStub(
 ) {
   const link = new StubLink();
   const nodeLink = new NodeLink(link, {
+    epoch: createEpoch(),
     provider,
     cluster: "default",
     passive: options.passive === undefined ? false : options.passive,
@@ -128,7 +130,8 @@ describe("handshake helpers", () => {
   test("a throwing link listener goes to the configured onError", () => {
     const reported: unknown[] = [];
     const nodeLink = new NodeLink(new StubLink(), {
-      provider: new LocalProvider(new NodeLocal("local-node")),
+      epoch: createEpoch(),
+      provider: new LocalProvider(new NodeLocal("local-node", createEpoch())),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -151,9 +154,10 @@ describe("handshake helpers", () => {
   });
 
   test("rejects a peer from another cluster", () => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "local-cluster",
       passive: false,
@@ -178,9 +182,10 @@ describe("handshake helpers", () => {
   });
 
   test("carries the passive flag through the handshake", () => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: "ghost",
@@ -209,9 +214,10 @@ describe("handshake helpers", () => {
   });
 
   test("disposes the link when the handshake reply fails", () => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -241,9 +247,10 @@ describe("handshake helpers", () => {
   });
 
   test("disposes the link when the handshake announcement fails", () => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -281,7 +288,7 @@ describe("handshake helpers", () => {
   });
 
   test("announces a large registration set in several frames", () => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
 
     for (let i = 0; i < 9; i += 1) {
       register(local, `${i}${"x".repeat(3 * 1024 * 1024)}`, {});
@@ -307,7 +314,7 @@ describe("handshake helpers", () => {
   });
 
   test("does not leak an unhandled rejection when a failure reply is congested", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     const unhandled: unknown[] = [];
     const onUnhandled = (error: unknown) => unhandled.push(error);
@@ -344,7 +351,7 @@ describe("handshake helpers", () => {
   });
 
   test("reports a reply that cannot be encoded", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
 
     register(local, "echo", { run: () => 1 });
@@ -383,7 +390,7 @@ describe("handshake helpers", () => {
   });
 
   test("clamps the inbound timeout to the link configuration", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local, { maxInboundTimeout: 20 });
 
     register(local, "slow", {
@@ -417,7 +424,7 @@ describe("handshake helpers", () => {
   });
 
   test("applies the inbound timeout when a call carries no deadline", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local, { maxInboundTimeout: 20 });
 
     register(local, "slow", {
@@ -450,7 +457,7 @@ describe("handshake helpers", () => {
   });
 
   test("closes the link when a state change cannot be delivered", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     let closes = 0;
     const dropped: SwarmError[] = [];
@@ -489,7 +496,7 @@ describe("handshake helpers", () => {
   });
 
   test("keeps the link when a pub frame is congested", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     const dropped: SwarmError[] = [];
 
@@ -528,7 +535,7 @@ describe("handshake helpers", () => {
   });
 
   test("drops a state update that cannot be encoded", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     const dropped: SwarmError[] = [];
 
@@ -558,7 +565,7 @@ describe("handshake helpers", () => {
   });
 
   test("closes the link after repeated send failures", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     const congested = new SwarmError(
       "failed",
@@ -625,9 +632,10 @@ describe("handshake helpers", () => {
 });
 describe("NodeLink", () => {
   test("answers a heartbeat and measures the round trip", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -670,10 +678,11 @@ describe("NodeLink", () => {
   });
 
   test("emits bye and closes when the peer leaves", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { port1, port2 } = new MessageChannel();
     const events: string[] = [];
-    const link = new NodeLink(new LinkPort(port1, "local-node"), {
+    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -716,11 +725,12 @@ describe("NodeLink", () => {
   });
 
   test("notifies its owner once when the link closes", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { port1, port2 } = new MessageChannel();
     let closed = 0;
 
-    const link = new NodeLink(new LinkPort(port1, "local-node"), {
+    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -747,9 +757,10 @@ describe("NodeLink", () => {
   });
 
   test("rejects a call after the link closes", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node"), {
+    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1127,7 +1138,7 @@ describe("NodeLink", () => {
   });
 
   test("applies every item of a changes frame", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     const downs: string[] = [];
 
@@ -1152,7 +1163,7 @@ describe("NodeLink", () => {
   });
 
   test("a passive node keeps no registry of the peer's changes", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local, { passive: "leaf" });
     const events: WatchEvent[] = [];
 
@@ -1173,9 +1184,10 @@ describe("NodeLink", () => {
   });
 
   test("ignores a changes frame from an unauthenticated link", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1346,9 +1358,10 @@ describe("NodeLink", () => {
     assert.equal(calls, 1);
   });
   test("exposes the peer id and follows service changes", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node"), {
+    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1430,9 +1443,10 @@ describe("NodeLink", () => {
   });
 
   test("rejects a call whose arguments cannot be cloned", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node"), {
+    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1456,7 +1470,7 @@ describe("NodeLink", () => {
   });
 
   test("sends a cancel frame when the caller aborts", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
     const controller = new AbortController();
 
@@ -1491,7 +1505,7 @@ describe("NodeLink", () => {
   });
 
   test("sends a cancel frame when the call times out", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { link, nodeLink } = attachStub(local);
 
     t.after(() => {
@@ -1511,7 +1525,7 @@ describe("NodeLink", () => {
   });
 
   test("passes the frame's arrival time so a relayed call keeps its budget", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const provider = new LocalProvider(local);
 
     register(local, "math", { add: () => 1 });
@@ -1543,7 +1557,7 @@ describe("NodeLink", () => {
   });
 
   test("rejects a second call that reuses an in-flight id", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     let calls = 0;
     let release: (() => void) | undefined;
 
@@ -1595,7 +1609,7 @@ describe("NodeLink", () => {
   });
 
   test("aborts the handler and skips the reply when the peer cancels", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     let seen: { from: string; signal: AbortSignal } | undefined;
 
     register(local, "slow", {
@@ -1668,7 +1682,7 @@ describe("NodeLink", () => {
   });
 
   test("ignores a cancel that names another node", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     let signal: AbortSignal | undefined;
 
     register(local, "slow", {
@@ -1719,9 +1733,10 @@ describe("NodeLink", () => {
   });
 
   test("fails pending calls when the peer closes", async (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node"), {
+    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1751,9 +1766,10 @@ describe("NodeLink", () => {
   test("closes a link that never completes the handshake", (t) => {
     mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
 
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const stub = new StubLink();
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1779,9 +1795,10 @@ describe("NodeLink", () => {
     mock.timers.enable({ apis: ["setInterval", "Date"] });
     t.after(() => mock.timers.reset());
 
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const stub = new StubLink();
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1822,9 +1839,10 @@ describe("NodeLink", () => {
     mock.timers.enable({ apis: ["setInterval", "Date"] });
     t.after(() => mock.timers.reset());
 
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const stub = new StubLink();
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1860,9 +1878,10 @@ describe("NodeLink", () => {
     mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
     t.after(() => mock.timers.reset());
 
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const stub = new StubLink();
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1892,9 +1911,10 @@ describe("NodeLink", () => {
   });
 
   test("accepts a peer with the same major protocol version", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const stub = new StubLink();
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1923,9 +1943,10 @@ describe("NodeLink", () => {
   });
 
   test("closes a link from another major protocol version", (t) => {
-    const local = new NodeLocal("local-node");
+    const local = new NodeLocal("local-node", createEpoch());
     const stub = new StubLink();
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider: new LocalProvider(local),
       cluster: "default",
       passive: false,
@@ -1970,6 +1991,7 @@ describe("NodeLink", () => {
       publish: () => {},
     };
     const link = new NodeLink(stub, {
+      epoch: createEpoch(),
       provider,
       startup: 1,
       secret: "",
@@ -2033,7 +2055,8 @@ describe("ready", () => {
     return {
       link,
       nodeLink: new NodeLink(link, {
-        provider: new LocalProvider(new NodeLocal("local-node")),
+        epoch: createEpoch(),
+        provider: new LocalProvider(new NodeLocal("local-node", createEpoch())),
         cluster: "default",
         passive: false,
         startup: 1,

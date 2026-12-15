@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { NodeLocal } from "./nodelocal.ts";
@@ -78,7 +79,7 @@ function makeRouter(options: {
   maxHops?: number;
   callTimeout?: number;
 }) {
-  const local = options.local ?? new NodeLocal("self");
+  const local = options.local ?? new NodeLocal("self", createEpoch());
   const instances = options.instances ?? [];
   const handlers = new Map<string, WatchHandler[]>();
 
@@ -127,7 +128,7 @@ function makeRouter(options: {
 
 describe("Router", () => {
   test("invokes a local service when no link serves it", async () => {
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
 
     register(local, "math", { add: (_ctx, a: number, b: number) => a + b });
 
@@ -137,7 +138,7 @@ describe("Router", () => {
   });
 
   test("targets this node without touching links", async () => {
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
 
     register(local, "math", { add: () => 7 });
 
@@ -160,7 +161,7 @@ describe("Router", () => {
   });
 
   test("resolves a synchronous local handler", async () => {
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
 
     register(local, "math", { add: () => 42 });
 
@@ -183,7 +184,7 @@ describe("Router", () => {
   });
 
   test("does not forward a not-found thrown by a local handler", () => {
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
 
     register(local, "boom", {
       fail: () => {
@@ -339,7 +340,7 @@ describe("Router", () => {
   });
 
   test("callAll invokes local and remote instances and isolates failures", async () => {
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
     const failure = new Error("boom");
 
     register(local, "math", {
@@ -402,7 +403,7 @@ describe("Router", () => {
 
   test("rejects a call whose signal already aborted", async () => {
     let executed = 0;
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
 
     register(local, "math", {
       add: () => {
@@ -480,7 +481,7 @@ describe("Router", () => {
   });
 
   test("charges the hop's elapsed time to a local call", async () => {
-    const local = new NodeLocal("self");
+    const local = new NodeLocal("self", createEpoch());
 
     register(local, "math", {
       add: async () => {

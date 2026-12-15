@@ -48,38 +48,28 @@ describe("epoch", () => {
     assert.equal(grandchild.signal.aborted, true);
   });
 
-  test("completing a parent does not abort its descendants' signals", () => {
-    const parent = createEpoch();
-    const child = parent.child();
-
-    parent.complete();
-
-    assert.equal(parent.live, false);
-    assert.equal(child.live, false);
-    assert.equal(parent.signal.aborted, false);
-    assert.equal(child.signal.aborted, false);
-  });
-
-  test("finish is idempotent", () => {
+  test("aborting is idempotent", () => {
     const parent = createEpoch();
     const child = parent.child();
 
     parent.abort();
-    parent.complete();
+    parent.abort();
     child.abort();
 
     assert.equal(parent.live, false);
     assert.equal(child.live, false);
   });
 
-  test("a late abort after complete does not cascade to later children", () => {
+  test("a child born to a finished parent is born aborted", () => {
     const parent = createEpoch();
 
-    parent.complete();
-    const lateChild = parent.child();
     parent.abort();
+    const lateChild = parent.child();
 
-    assert.equal(lateChild.signal.aborted, false);
+    assert.equal(lateChild.live, false);
+    assert.equal(lateChild.ended, false);
+    assert.equal(lateChild.signal.aborted, true);
+    assert.deepEqual(parent.children(), []);
   });
 
   test("aborting a child leaves the parent live", () => {
@@ -126,5 +116,56 @@ describe("epoch", () => {
 
     assert.equal(child.live, false);
     assert.equal(parent.live, true);
+  });
+
+  test("exposes its live direct children", () => {
+    const parent = createEpoch();
+    const first = parent.child();
+    const second = parent.child();
+
+    assert.deepEqual(
+      parent.children().map((child) => child.id),
+      [first.id, second.id],
+    );
+
+    first.abort();
+
+    assert.deepEqual(
+      parent.children().map((child) => child.id),
+      [second.id],
+    );
+  });
+
+  test("aborting a parent clears its children", () => {
+    const parent = createEpoch();
+    parent.child();
+    parent.child();
+
+    parent.abort();
+
+    assert.deepEqual(parent.children(), []);
+  });
+
+  test("ended tracks only a finish issued by the epoch itself", () => {
+    const parent = createEpoch();
+    const child = parent.child();
+
+    parent.abort();
+
+    assert.equal(child.live, false);
+    assert.equal(child.ended, false);
+
+    child.abort();
+
+    assert.equal(child.ended, true);
+  });
+
+  test("aborting marks the epoch ended", () => {
+    const epoch = createEpoch();
+
+    epoch.abort();
+
+    assert.equal(epoch.ended, true);
+    assert.equal(epoch.live, false);
   });
 });

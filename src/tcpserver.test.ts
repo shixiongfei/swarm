@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { connect } from "node:net";
@@ -30,7 +31,7 @@ function openSocket(port: number) {
 
 describe("TcpServer", () => {
   test("accept emits online and tracks the connection", async () => {
-    const server = new TcpServer(host, 0);
+    const server = new TcpServer(host, 0, createEpoch());
     const online = new Promise<Socket>((resolve) => {
       server.events.once("online", resolve);
     });
@@ -59,7 +60,7 @@ describe("TcpServer", () => {
   });
 
   test("close stops listening and drops every connection", async () => {
-    const server = new TcpServer(host, 0);
+    const server = new TcpServer(host, 0, createEpoch());
     const accepted: Socket[] = [];
 
     server.events.on("online", (socket) => accepted.push(socket));
@@ -100,11 +101,11 @@ describe("TcpServer", () => {
   });
 
   test("listen rejects when the port is already in use", async () => {
-    const first = new TcpServer(host, 0);
+    const first = new TcpServer(host, 0, createEpoch());
 
     await first.listen();
 
-    const second = new TcpServer(host, first.port);
+    const second = new TcpServer(host, first.port, createEpoch());
 
     await assert.rejects(
       () => second.listen(),

@@ -174,11 +174,25 @@ export class Discovery {
       });
 
       discovery.events.on("accept", (socket) => {
-        this.join(new LinkStream(socket, this.nodeId, true, this.onError));
+        this.join(
+          new LinkStream(
+            socket,
+            this.nodeId,
+            this.epoch.child(),
+            true,
+            this.onError,
+          ),
+        );
       });
       discovery.events.on("connect", (socket) => {
         this.attach(
-          new LinkStream(socket, this.nodeId, true, this.onError),
+          new LinkStream(
+            socket,
+            this.nodeId,
+            this.epoch.child(),
+            true,
+            this.onError,
+          ),
           true,
         );
       });

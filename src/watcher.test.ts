@@ -21,9 +21,9 @@ import type { InstanceMeta, WatchEvent } from "./registry.ts";
 describe("Watcher", () => {
   test("removeSource keeps an instance another source still reports", () => {
     for (const service of ["math", undefined] as const) {
-      const watcher = new Watcher();
-      const local = new Registry();
-      const peer = new Registry();
+      const watcher = new Watcher(createEpoch());
+      const local = new Registry(createEpoch());
+      const peer = new Registry(createEpoch());
       const events: WatchEvent[] = [];
       const handler = (event: WatchEvent) => events.push(event);
 
@@ -58,8 +58,8 @@ describe("Watcher", () => {
 
   test("removeSource emits down once and is idempotent", () => {
     for (const service of ["math", undefined] as const) {
-      const watcher = new Watcher();
-      const source = new Registry();
+      const watcher = new Watcher(createEpoch());
+      const source = new Registry(createEpoch());
       const events: WatchEvent[] = [];
       const handler = (event: WatchEvent) => events.push(event);
 
@@ -84,8 +84,8 @@ describe("Watcher", () => {
   });
 
   test("global watch replays observed instances", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     source.add("math", "node-a", instanceMeta);
 
     watcher.addSource(source);
@@ -99,8 +99,8 @@ describe("Watcher", () => {
   });
 
   test("addSource replays the source into existing watchers", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const events: WatchEvent[] = [];
 
     watcher.watch((event) => events.push(event));
@@ -114,8 +114,8 @@ describe("Watcher", () => {
   });
 
   test("global unsubscribe stops delivery", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const events: WatchEvent[] = [];
     const unsubscribe = watcher.watch((event) => events.push(event));
 
@@ -131,8 +131,8 @@ describe("Watcher", () => {
   });
 
   test("global and service watchers are independent", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const globalEvents: WatchEvent[] = [];
     const serviceEvents: WatchEvent[] = [];
 
@@ -149,8 +149,8 @@ describe("Watcher", () => {
   });
 
   test("instances returns every observed instance, or one service bucket", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
 
     watcher.addSource(source);
     source.add("math", "node-a", instanceMeta);
@@ -167,8 +167,8 @@ describe("Watcher", () => {
   });
 
   test("owners keeps only the instances that hold the owner phase", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
 
     watcher.addSource(source);
     source.add("math", "node-a", { ...instanceMeta, phase: "candidate" });
@@ -181,8 +181,8 @@ describe("Watcher", () => {
   });
 
   test("hands out the instance as it was when the change happened", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const seen: string[] = [];
     const candidate: InstanceMeta = {
       stateful: false,
@@ -213,8 +213,8 @@ describe("Watcher", () => {
   });
 
   test("close emits down to global and service watchers", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const globalEvents: WatchEvent[] = [];
     const mathEvents: WatchEvent[] = [];
 
@@ -239,8 +239,8 @@ describe("Watcher", () => {
 
   test("a parent abort closes the watcher", () => {
     const root = createEpoch();
-    const watcher = new Watcher(undefined, root.child());
-    const source = new Registry();
+    const watcher = new Watcher(root.child());
+    const source = new Registry(createEpoch());
     const events: WatchEvent[] = [];
 
     watcher.addSource(source);
@@ -258,8 +258,8 @@ describe("Watcher", () => {
   });
 
   test("unsubscribing inside a handler does not skip the next one", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const service: string[] = [];
     const global: string[] = [];
 
@@ -286,8 +286,8 @@ describe("Watcher", () => {
   });
 
   test("addSource ignores a duplicate source", () => {
-    const watcher = new Watcher();
-    const source = new Registry();
+    const watcher = new Watcher(createEpoch());
+    const source = new Registry(createEpoch());
     const events: WatchEvent[] = [];
 
     watcher.addSource(source);
@@ -304,10 +304,11 @@ describe("Watcher", () => {
     const script = `
 import { Watcher } from "./watcher.ts";
 import { NodeLocal } from "./nodelocal.ts";
+import { createEpoch } from "./epoch.ts";
 import { register } from "./testutil.ts";
 
-const local = new NodeLocal("local-node");
-const watcher = new Watcher();
+const local = new NodeLocal("local-node", createEpoch());
+const watcher = new Watcher(createEpoch());
 
 watcher.addSource(local);
 watcher.watch("math", () => {
@@ -336,8 +337,8 @@ setTimeout(() => console.log("survived"), 100);
 
   test("a custom onError receives what a watch handler throws", () => {
     const errors: unknown[] = [];
-    const watcher = new Watcher((error) => errors.push(error));
-    const local = new Registry();
+    const watcher = new Watcher(createEpoch(), (error) => errors.push(error));
+    const local = new Registry(createEpoch());
     const global: WatchEvent["type"][] = [];
 
     watcher.addSource(local);

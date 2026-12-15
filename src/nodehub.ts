@@ -50,13 +50,17 @@ export class NodeHub implements Observable {
   private readonly maxInbound?: number;
   private readonly maxInboundTimeout?: number;
   private readonly nodeLinks: NodeLink[] = [];
-  private readonly watcher = new Watcher((error) => this.onError(error));
+  private readonly watcher: Watcher;
   private readonly epoch: Epoch;
 
   constructor(config: NodeHubConfig) {
     this.epoch = config.epoch;
     this.onError =
       config.onError !== undefined ? config.onError : rethrowAsync;
+    this.watcher = new Watcher(
+      this.epoch.child(),
+      (error) => this.onError(error),
+    );
     this.provider = config.provider;
     this.startup = config.startup;
     this.secret = config.secret;
@@ -72,6 +76,7 @@ export class NodeHub implements Observable {
 
   join(link: Link) {
     const nodeLink = new NodeLink(link, {
+      epoch: this.epoch.child(),
       provider: this.provider,
       startup: this.startup,
       secret: this.secret,

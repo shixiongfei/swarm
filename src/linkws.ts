@@ -13,6 +13,7 @@ import { Link } from "./link.ts";
 import { SwarmError } from "./errors.ts";
 import { decode, maxEnvelopeSize } from "./codec.ts";
 import type { Frame } from "./frame.ts";
+import type { Epoch } from "./epoch.ts";
 
 const maxQueueSize = maxEnvelopeSize * 2;
 
@@ -49,10 +50,10 @@ export class LinkWs extends Link {
   readonly transport = "websocket";
   readonly local: boolean;
   private readonly socket: WebSocket;
-  private closed = false;
+  private readonly epoch: Epoch;
 
   private readonly onMessage = (event: unknown) => {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -85,11 +86,13 @@ export class LinkWs extends Link {
   constructor(
     socket: WebSocket,
     nodeId: string,
+    epoch: Epoch,
     local: boolean,
     onError?: (error: unknown) => void,
   ) {
     super(nodeId, onError);
 
+    this.epoch = epoch;
     this.socket = socket;
     this.local = local;
     this.socket.binaryType = "arraybuffer";
@@ -100,7 +103,7 @@ export class LinkWs extends Link {
   }
 
   send(frame: Frame) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -125,11 +128,11 @@ export class LinkWs extends Link {
   }
 
   close() {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
 
-    this.closed = true;
+    this.epoch.abort();
 
     this.socket.removeEventListener("message", this.onMessage);
     this.socket.removeEventListener("error", this.onError);

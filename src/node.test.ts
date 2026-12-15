@@ -19,6 +19,8 @@ import { connect, createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { WebSocket } from "ws";
 import { Node } from "./node.ts";
+import { createEpoch } from "./epoch.ts";
+import type { Epoch } from "./epoch.ts";
 import { NodeLink } from "./nodelink.ts";
 import { LinkPort } from "./linkport.ts";
 import { Link } from "./link.ts";
@@ -158,7 +160,38 @@ async function attachGhost(node: Node, service: string) {
   };
 }
 
+function descendants(epoch: Epoch): Epoch[] {
+  return epoch.children().flatMap((child) => [child, ...descendants(child)]);
+}
+
 describe("Node", () => {
+  test("attaches every node component as a child epoch", (t) => {
+    const node = new Node({ cluster: "node-epoch-children" });
+    const attached = new MessageChannel();
+    const joined = new MessageChannel();
+
+    t.after(() => {
+      node.close();
+      attached.port2.close();
+      joined.port2.close();
+    });
+
+    assert.equal(node.epoch.children().length, 7);
+
+    node.attach(attached.port1);
+    node.join(joined.port1);
+
+    const subtree = [node.epoch, ...descendants(node.epoch)];
+
+    assert.equal(node.epoch.children().length, 10);
+
+    node.close();
+
+    assert.equal(node.epoch.live, false);
+    assert.ok(subtree.every((epoch) => !epoch.live));
+    assert.equal(node.epoch.children().length, 0);
+  });
+
   test("rejects a peer that announces another cluster", async (t) => {
     const node = new Node({ cluster: "local-cluster" });
     const { port1, port2 } = new MessageChannel();
@@ -2056,7 +2089,7 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    internals.attachLink(new LinkPort(port1, node.nodeId), "expected-peer");
+    internals.attachLink(new LinkPort(port1, node.nodeId, createEpoch()), "expected-peer");
 
     const link = internals.nodeLinks[0];
 
@@ -4004,7 +4037,7 @@ describe("Node transport and mesh", () => {
       t.after(() => port2.close());
 
       internals.attachLink(
-        new LinkPort(port1, node.nodeId),
+        new LinkPort(port1, node.nodeId, createEpoch()),
         undefined,
         `tcp://127.0.0.1:${10000 + index}`,
       );

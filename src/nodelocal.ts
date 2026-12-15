@@ -12,7 +12,6 @@
 import { SwarmError } from "./errors.ts";
 import { Local } from "./local.ts";
 import { Registry } from "./registry.ts";
-import { createEpoch } from "./epoch.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { CallContext, Methods, TopicHandler } from "./local.ts";
 import type { InstanceMeta, Observable, WatchHandler } from "./registry.ts";
@@ -24,9 +23,9 @@ export class NodeLocal implements Observable {
   private readonly registry: Registry;
   private readonly local: Local;
 
-  constructor(nodeId: string, onError?: (error: unknown) => void, epoch?: Epoch) {
+  constructor(nodeId: string, epoch: Epoch, onError?: (error: unknown) => void) {
     this.nodeId = nodeId;
-    this.epoch = epoch !== undefined ? epoch : createEpoch();
+    this.epoch = epoch;
     this.registry = new Registry(this.epoch.child());
     this.local = new Local({ onError, epoch: this.epoch.child() });
   }

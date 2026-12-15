@@ -11,6 +11,7 @@
 
 import { eventlite } from "eventlite.js";
 import { rethrowAsync } from "./events.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type ServerEvents<S = any> = {
   online: (socket: S, remoteAddress?: string) => void;
@@ -25,7 +26,11 @@ export abstract class Server<S = any> {
   });
 
   private readonly sockets = new Set<S>();
-  private closed = false;
+  private readonly epoch: Epoch;
+
+  constructor(epoch: Epoch) {
+    this.epoch = epoch;
+  }
 
   get size() {
     return this.sockets.size;
@@ -36,7 +41,7 @@ export abstract class Server<S = any> {
   }
 
   protected get isClosed() {
-    return this.closed;
+    return !this.epoch.live;
   }
 
   abstract get host(): string;
@@ -45,11 +50,11 @@ export abstract class Server<S = any> {
   abstract listen(): Promise<this>;
 
   close() {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
 
-    this.closed = true;
+    this.epoch.abort();
     this.stop();
 
     for (const socket of this.sockets) {
@@ -68,7 +73,7 @@ export abstract class Server<S = any> {
   }
 
   protected accept(socket: S, remoteAddress?: string) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       this.destroy(socket);
       return;
     }

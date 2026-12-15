@@ -195,7 +195,7 @@ export function createFeed<T>(
       feed.pulling = task;
 
       void task.then(() => {
-        cycle.complete();
+        cycle.abort();
 
         if (feed.pulling === task) {
           feed.pulling = undefined;

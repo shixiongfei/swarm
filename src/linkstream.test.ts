@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { connect, createServer } from "node:net";
@@ -65,8 +66,8 @@ const pubs = (data: unknown, from = "client-node") => ({
 describe("LinkStream", () => {
   test("sends envelopes over a socket", async (t) => {
     const { server, socket, peer } = await createPair();
-    const client = new LinkStream(socket, "client-node");
-    const remote = new LinkStream(peer, "peer-node");
+    const client = new LinkStream(socket, "client-node", createEpoch());
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     const received: Envelope[] = [];
 
     remote.events.on("envelope", (message) => received.push(message));
@@ -87,8 +88,8 @@ describe("LinkStream", () => {
 
   test("sends a payload that spans every header byte", async (t) => {
     const { server, socket, peer } = await createPair();
-    const client = new LinkStream(socket, "client-node");
-    const remote = new LinkStream(peer, "peer-node");
+    const client = new LinkStream(socket, "client-node", createEpoch());
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     const received: Envelope[] = [];
     const envelope = pubs("a".repeat(70000));
 
@@ -109,7 +110,7 @@ describe("LinkStream", () => {
 
   test("decodes a frame split across chunks", async (t) => {
     const { server, socket, peer } = await createPair();
-    const remote = new LinkStream(peer, "peer-node");
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     const received: Envelope[] = [];
 
     remote.events.on("envelope", (message) => received.push(message));
@@ -148,7 +149,7 @@ describe("LinkStream", () => {
 
   test("decodes a whole frame followed by a partial frame", async (t) => {
     const { server, socket, peer } = await createPair();
-    const remote = new LinkStream(peer, "peer-node");
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     const received: Envelope[] = [];
 
     remote.events.on("envelope", (message) => received.push(message));
@@ -183,7 +184,7 @@ describe("LinkStream", () => {
 
   test("closes when a frame header exceeds the envelope limit", async (t) => {
     const { server, socket, peer } = await createPair();
-    const remote = new LinkStream(peer, "peer-node");
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     let closes = 0;
 
     remote.events.on("close", () => {
@@ -206,7 +207,7 @@ describe("LinkStream", () => {
 
   test("closes when a frame header has the high bit set", async (t) => {
     const { server, socket, peer } = await createPair();
-    const remote = new LinkStream(peer, "peer-node");
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     let closes = 0;
 
     remote.events.on("close", () => {
@@ -225,8 +226,8 @@ describe("LinkStream", () => {
 
   test("rejects a payload above the envelope limit", async (t) => {
     const { server, socket, peer } = await createPair();
-    const client = new LinkStream(socket, "client-node");
-    const remote = new LinkStream(peer, "peer-node");
+    const client = new LinkStream(socket, "client-node", createEpoch());
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
 
     t.after(() => {
       client.close();
@@ -242,7 +243,7 @@ describe("LinkStream", () => {
 
   test("emits close once when the peer closes", async (t) => {
     const { server, socket, peer } = await createPair();
-    const client = new LinkStream(socket, "client-node");
+    const client = new LinkStream(socket, "client-node", createEpoch());
     let closes = 0;
 
     client.events.on("close", () => {
@@ -263,9 +264,35 @@ describe("LinkStream", () => {
     assert.equal(closes, 1);
   });
 
+  test("ignores a send once an ancestor epoch ends", (t) => {
+    const written: unknown[] = [];
+    const socket = {
+      remoteAddress: "127.0.0.1",
+      setNoDelay() {},
+      on() {},
+      once() {},
+      off() {},
+      write() {
+        written.push(1);
+        return true;
+      },
+      end() {},
+      destroy() {},
+    } as unknown as Socket;
+    const root = createEpoch();
+    const link = new LinkStream(socket, "client-node", root.child());
+
+    t.after(() => link.close());
+
+    root.abort();
+    link.send(frame({ t: "ping", from: "client-node" }));
+
+    assert.equal(written.length, 0);
+  });
+
   test("ignores a send after close", async (t) => {
     const { server, socket, peer } = await createPair();
-    const client = new LinkStream(socket, "client-node");
+    const client = new LinkStream(socket, "client-node", createEpoch());
 
     t.after(() => {
       peer.destroy();
@@ -281,7 +308,7 @@ describe("LinkStream", () => {
 
   test("decodes a small frame after a large payload", async (t) => {
     const { server, socket, peer } = await createPair();
-    const remote = new LinkStream(peer, "peer-node");
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     const received: Envelope[] = [];
 
     remote.events.on("envelope", (message) => received.push(message));
@@ -305,7 +332,7 @@ describe("LinkStream", () => {
 
   test("decodes a trailing frame after a near-maximum frame", async (t) => {
     const { server, socket, peer } = await createPair();
-    const remote = new LinkStream(peer, "peer-node");
+    const remote = new LinkStream(peer, "peer-node", createEpoch());
     const received: string[] = [];
     let closes = 0;
 
@@ -387,7 +414,7 @@ describe("LinkStream", () => {
       },
     } as unknown as Socket;
 
-    const link = new LinkStream(socket, "client-node");
+    const link = new LinkStream(socket, "client-node", createEpoch());
 
     t.after(() => link.close());
 
@@ -430,7 +457,7 @@ describe("LinkStream", () => {
       destroy() {},
     } as unknown as Socket;
 
-    const link = new LinkStream(socket, "client-node");
+    const link = new LinkStream(socket, "client-node", createEpoch());
 
     t.after(() => link.close());
 
@@ -479,7 +506,7 @@ describe("LinkStream", () => {
       destroy() {},
     } as unknown as Socket;
 
-    const link = new LinkStream(socket, "client-node");
+    const link = new LinkStream(socket, "client-node", createEpoch());
 
     t.after(() => link.close());
 
@@ -530,7 +557,7 @@ describe("LinkStream", () => {
       destroyed: false,
     } as unknown as Socket;
 
-    const link = new LinkStream(socket, "client-node");
+    const link = new LinkStream(socket, "client-node", createEpoch());
     t.after(() => link.close());
 
     link.send(frame({ t: "ping", from: "client-node" }));
@@ -572,7 +599,7 @@ describe("LinkStream", () => {
       destroy() {},
     } as unknown as Socket;
 
-    const link = new LinkStream(socket, "client-node");
+    const link = new LinkStream(socket, "client-node", createEpoch());
 
     t.after(() => link.close());
 

@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
 import { Local } from "./local.ts";
+import { createEpoch } from "./epoch.ts";
 import type { CallContext } from "./local.ts";
 import type { SwarmError } from "./errors.ts";
 
@@ -22,7 +23,7 @@ const ctx: CallContext = {
 };
 
 function makeLocal() {
-  return new Local();
+  return new Local({ epoch: createEpoch() });
 }
 
 describe("Local", () => {
@@ -229,8 +230,9 @@ describe("Local", () => {
   test("a throwing subscriber crashes the process after delivery", () => {
     const script = `
 import { Local } from "./local.ts";
+import { createEpoch } from "./epoch.ts";
 
-const local = new Local();
+const local = new Local({ epoch: createEpoch() });
 
 local.subscribe("news", () => {
   throw new Error("boom-local");

@@ -213,7 +213,7 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   stop() {
-    if (!this.lifetime.live) {
+    if (this.lifetime.ended) {
       return;
     }
 

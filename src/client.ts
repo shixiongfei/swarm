@@ -13,6 +13,7 @@ import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { assertTimeout } from "./timeout.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type ClientEvents<S = any> = {
   online: (socket: S) => void;
@@ -42,17 +43,18 @@ export abstract class Client<S = any> {
   private readonly maxRetryDelay: number;
   private readonly connectTimeout: number;
   private readonly signal: AbortSignal | undefined;
+  private readonly epoch: Epoch;
   private readonly onAbort = () => this.close();
 
   private timer: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
   private onlineAt = 0;
   private connecting = false;
-  private closed = false;
   private abandoned = false;
   private inflight: Promise<void> | undefined;
 
-  constructor(options: ClientOptions = {}) {
+  constructor(epoch: Epoch, options: ClientOptions = {}) {
+    this.epoch = epoch;
     this.reconnectEnabled =
       options.reconnect !== undefined ? options.reconnect : true;
     this.retryDelay =
@@ -86,7 +88,7 @@ export abstract class Client<S = any> {
   }
 
   protected get isClosed() {
-    return this.closed;
+    return !this.epoch.live;
   }
 
   async connect(): Promise<this> {
@@ -96,7 +98,7 @@ export abstract class Client<S = any> {
       throw connectCancelled();
     }
 
-    if (this.closed) {
+    if (!this.epoch.live) {
       throw new SwarmError("rejected", "CLOSED", "client is closed", false);
     }
 
@@ -181,11 +183,11 @@ export abstract class Client<S = any> {
   }
 
   close() {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
 
-    this.closed = true;
+    this.epoch.abort();
     this.clearTimer();
 
     if (this.signal !== undefined) {
@@ -198,7 +200,7 @@ export abstract class Client<S = any> {
   }
 
   protected markOnline(socket: S) {
-    if (this.closed || this.abandoned) {
+    if (!this.epoch.live || this.abandoned) {
       this.destroy(socket);
 
       if (this.socket === socket) {
@@ -232,7 +234,7 @@ export abstract class Client<S = any> {
   protected abstract destroy(socket: S): void;
 
   private scheduleReconnect() {
-    if (this.closed || !this.reconnectEnabled || this.timer !== undefined) {
+    if (!this.epoch.live || !this.reconnectEnabled || this.timer !== undefined) {
       return;
     }
 

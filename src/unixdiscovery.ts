@@ -25,7 +25,6 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { eventlite } from "eventlite.js";
 import { rethrowAsync } from "./events.ts";
-import { createEpoch } from "./epoch.ts";
 import type { Socket } from "node:net";
 import type { Epoch } from "./epoch.ts";
 
@@ -35,7 +34,7 @@ export type UnixDiscoveryConfig = {
   secret: string;
   dir?: string;
   interval?: number;
-  epoch?: Epoch;
+  epoch: Epoch;
   onError?: (error: unknown) => void;
 };
 
@@ -88,7 +87,7 @@ export class UnixDiscovery {
       config.interval !== undefined ? config.interval : defaultInterval;
     this.staleAfter = Math.max(this.interval * staleTicks, minStaleAfter);
     this.onError = config.onError ?? rethrowAsync;
-    this.epoch = config.epoch !== undefined ? config.epoch : createEpoch();
+    this.epoch = config.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {
       once: true,

@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
@@ -32,7 +33,7 @@ function openSocket(port: number, path = "/") {
 
 describe("WsServer", () => {
   test("accept emits online and tracks the connection", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
     const online = new Promise<WebSocket>((resolve) => {
       server.events.once("online", resolve);
     });
@@ -65,7 +66,7 @@ describe("WsServer", () => {
     const port = await new Promise<number>((resolve) => {
       http.listen(0, host, () => resolve((http.address() as AddressInfo).port));
     });
-    const server = new WsServer(host, 0, { server: http, path: "/swarm" });
+    const server = new WsServer(host, 0, createEpoch(), { server: http, path: "/swarm" });
     const online = new Promise<WebSocket>((resolve) => {
       server.events.once("online", resolve);
     });
@@ -99,8 +100,8 @@ describe("WsServer", () => {
     const port = await new Promise<number>((resolve) => {
       http.listen(0, host, () => resolve((http.address() as AddressInfo).port));
     });
-    const alpha = new WsServer(host, 0, { server: http, path: "/alpha" });
-    const beta = new WsServer(host, 0, { server: http, path: "/beta" });
+    const alpha = new WsServer(host, 0, createEpoch(), { server: http, path: "/alpha" });
+    const beta = new WsServer(host, 0, createEpoch(), { server: http, path: "/beta" });
 
     t.after(() => {
       alpha.close();
@@ -134,7 +135,7 @@ describe("WsServer", () => {
 
   test("listen rejects when the attached http server is not listening", async () => {
     const http = createHttpServer();
-    const server = new WsServer(host, 0, { server: http });
+    const server = new WsServer(host, 0, createEpoch(), { server: http });
 
     await assert.rejects(
       () => server.listen(),
@@ -146,7 +147,7 @@ describe("WsServer", () => {
   });
 
   test("close stops listening and drops every connection", async () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
     const accepted: WebSocket[] = [];
 
     server.events.on("online", (socket) => accepted.push(socket));
@@ -187,7 +188,7 @@ describe("WsServer", () => {
   });
 
   test("destroy terminates a socket that is already closing", () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
     let terminated = false;
 
     (server as unknown as { destroy(socket: unknown): void }).destroy({
@@ -201,7 +202,7 @@ describe("WsServer", () => {
   });
 
   test("close leaves a socket that is already closing to the peer", () => {
-    const server = new WsServer(host, 0);
+    const server = new WsServer(host, 0, createEpoch());
     const socket = {
       readyState: WebSocket.CLOSING,
       terminate: () => assert.fail("terminated a closing socket"),
@@ -218,11 +219,11 @@ describe("WsServer", () => {
   });
 
   test("listen rejects when the port is already in use", async () => {
-    const first = new WsServer(host, 0);
+    const first = new WsServer(host, 0, createEpoch());
 
     await first.listen();
 
-    const second = new WsServer(host, first.port);
+    const second = new WsServer(host, first.port, createEpoch());
 
     await assert.rejects(
       () => second.listen(),
@@ -238,8 +239,9 @@ describe("WsServer", () => {
     const script = `
 import { WsServer } from "./wsserver.ts";
 import { WsClient } from "./wsclient.ts";
+import { createEpoch } from "./epoch.ts";
 
-const server = new WsServer("127.0.0.1", 0);
+const server = new WsServer("127.0.0.1", 0, createEpoch());
 
 server.events.on("online", () => {
   throw new Error("boom-server");
@@ -247,7 +249,9 @@ server.events.on("online", () => {
 
 await server.listen();
 
-const client = new WsClient(\`ws://127.0.0.1:\${server.port}\`, { reconnect: false });
+const client = new WsClient(\`ws://127.0.0.1:\${server.port}\`, createEpoch(), {
+  reconnect: false,
+});
 
 await client.connect();
 

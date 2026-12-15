@@ -15,6 +15,7 @@ import { isLoopback } from "./address.ts";
 import { decode, maxEnvelopeSize } from "./codec.ts";
 import type { Socket } from "node:net";
 import type { Frame } from "./frame.ts";
+import type { Epoch } from "./epoch.ts";
 
 const bulkTypes = new Set(["changes", "pubs", "peers", "bye"]);
 
@@ -32,7 +33,7 @@ export class LinkStream extends Link {
   private buffer: Uint8Array = new Uint8Array(0);
   private head = 0;
   private tail = 0;
-  private closed = false;
+  private readonly epoch: Epoch;
   private writable = true;
   private queued = 0;
   private readonly queue: Uint8Array[] = [];
@@ -41,7 +42,7 @@ export class LinkStream extends Link {
   private controlHead = 0;
 
   private readonly onData = (chunk: Uint8Array) => {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -67,7 +68,7 @@ export class LinkStream extends Link {
       if (offset < chunk.byteLength) {
         this.drain();
 
-        if (this.closed) {
+        if (!this.epoch.live) {
           return;
         }
       }
@@ -85,7 +86,7 @@ export class LinkStream extends Link {
   };
 
   private readonly onDrain = () => {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -104,10 +105,13 @@ export class LinkStream extends Link {
   constructor(
     socket: Socket,
     nodeId: string,
+    epoch: Epoch,
     local?: boolean,
     onError?: (error: unknown) => void,
   ) {
     super(nodeId, onError);
+
+    this.epoch = epoch;
 
     this.socket = socket;
     this.local = local !== undefined ? local : isLoopback(socket.remoteAddress);
@@ -120,7 +124,7 @@ export class LinkStream extends Link {
   }
 
   send(frame: Frame) {
-    if (this.closed) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -160,11 +164,11 @@ export class LinkStream extends Link {
   }
 
   close() {
-    if (this.closed) {
+    if (this.epoch.ended) {
       return;
     }
 
-    this.closed = true;
+    this.epoch.abort();
     this.buffer = new Uint8Array(0);
     this.head = 0;
     this.tail = 0;

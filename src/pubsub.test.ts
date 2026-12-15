@@ -58,7 +58,7 @@ function makePubSub(links: NodeLink[], maxHops = 3, epoch?: Epoch) {
   const dropped: SwarmError[] = [];
 
   const pubsub = new PubSub({
-    epoch,
+    epoch: epoch !== undefined ? epoch : createEpoch(),
     nodeId: "self",
     maxHops,
     links: () => links,
@@ -335,6 +335,7 @@ describe("PubSub", () => {
       },
     } as unknown as NodeLink;
     const pubsub = new PubSub({
+      epoch: createEpoch(),
       nodeId: "self",
       maxHops: 3,
       links: () => [link],

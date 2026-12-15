@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { SwarmError } from "./errors.ts";
@@ -21,11 +22,11 @@ const host = "127.0.0.1";
 
 describe("TcpClient", () => {
   test("connect emits online and close emits offline", async () => {
-    const server = new TcpServer(host, 0);
+    const server = new TcpServer(host, 0, createEpoch());
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, { reconnect: false });
+    const client = new TcpClient(host, server.port, createEpoch(), { reconnect: false });
     const online = new Promise<Socket>((resolve) => {
       client.events.once("online", resolve);
     });
@@ -50,14 +51,14 @@ describe("TcpClient", () => {
   });
 
   test("reconnects after an unexpected disconnect", async () => {
-    const server = new TcpServer(host, 0);
+    const server = new TcpServer(host, 0, createEpoch());
     const accepted: Socket[] = [];
 
     server.events.on("online", (socket) => accepted.push(socket));
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, {
+    const client = new TcpClient(host, server.port, createEpoch(), {
       retryDelay: 10,
       maxRetryDelay: 20,
     });
@@ -90,14 +91,14 @@ describe("TcpClient", () => {
   });
 
   test("close stops reconnect", async () => {
-    const server = new TcpServer(host, 0);
+    const server = new TcpServer(host, 0, createEpoch());
     const accepted: Socket[] = [];
 
     server.events.on("online", (socket) => accepted.push(socket));
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, { retryDelay: 10 });
+    const client = new TcpClient(host, server.port, createEpoch(), { retryDelay: 10 });
 
     await client.connect();
     await waitFor(() => accepted.length === 1);
@@ -120,7 +121,7 @@ describe("TcpClient", () => {
   });
 
   test("connect rejects when the server is unavailable", async () => {
-    const server = new TcpServer(host, 0);
+    const server = new TcpServer(host, 0, createEpoch());
 
     await server.listen();
 
@@ -128,7 +129,7 @@ describe("TcpClient", () => {
 
     server.close();
 
-    const client = new TcpClient(host, port, { reconnect: false });
+    const client = new TcpClient(host, port, createEpoch(), { reconnect: false });
 
     await assert.rejects(
       () => client.connect(),

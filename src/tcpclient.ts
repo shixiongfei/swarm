@@ -13,13 +13,19 @@ import { connect as netConnect } from "node:net";
 import { SwarmError } from "./errors.ts";
 import { Client } from "./client.ts";
 import type { ClientOptions } from "./client.ts";
+import type { Epoch } from "./epoch.ts";
 import type { Socket } from "node:net";
 
 export class TcpClient extends Client<Socket> {
   private readonly binding: { host: string; port: number };
 
-  constructor(host: string, port: number, options: ClientOptions = {}) {
-    super(options);
+  constructor(
+    host: string,
+    port: number,
+    epoch: Epoch,
+    options: ClientOptions = {},
+  ) {
+    super(epoch, options);
 
     this.binding = { host, port };
   }

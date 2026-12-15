@@ -14,7 +14,6 @@ import { SwarmError, toSwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
 import { rethrowAsync } from "./events.ts";
 import { hasOwn, isThenable } from "./object.ts";
-import { createEpoch } from "./epoch.ts";
 import type { EventLite } from "eventlite.js";
 import type { Epoch } from "./epoch.ts";
 
@@ -32,8 +31,8 @@ export type Methods<M = Record<string, any>> = Record<
 export type TopicHandler = (data: unknown, origin: string) => void;
 
 export type LocalOptions = {
+  epoch: Epoch;
   onError?: (error: unknown) => void;
-  epoch?: Epoch;
 };
 
 export class Local {
@@ -42,18 +41,14 @@ export class Local {
   private readonly onError: (error: unknown) => void;
   private readonly epoch: Epoch;
 
-  constructor(options: LocalOptions = {}) {
+  constructor(options: LocalOptions) {
     this.onError =
       options.onError !== undefined ? options.onError : rethrowAsync;
     this.topics = eventlite<string>({
       allowDuplicate: true,
       isolate: { onError: this.onError },
     });
-    this.epoch = options.epoch !== undefined ? options.epoch : createEpoch();
-
-    this.epoch.signal.addEventListener("abort", () => this.teardown(), {
-      once: true,
-    });
+    this.epoch = options.epoch;
   }
 
   register(service: string, methods: Methods) {
@@ -169,11 +164,6 @@ export class Local {
 
   close() {
     this.epoch.abort();
-  }
-
-  private teardown() {
-    this.services.clear();
-    this.topics.removeAllListeners();
   }
 
   private checkOpen() {

@@ -15,7 +15,6 @@ import { rethrowAsync } from "./events.ts";
 import { sign, verify } from "./jwt.ts";
 import { isLoopback, parseUrl } from "./address.ts";
 import { isPassiveMode } from "./envelope.ts";
-import { createEpoch } from "./epoch.ts";
 import type { RemoteInfo, Socket } from "node:dgram";
 import type { PeerEntry } from "./envelope.ts";
 import type { Epoch } from "./epoch.ts";
@@ -35,7 +34,7 @@ export type MulticastConfig = MulticastOptions & {
   cluster: string;
   nodeId: string;
   secret: string;
-  epoch?: Epoch;
+  epoch: Epoch;
   onError?: (error: unknown) => void;
 };
 
@@ -85,7 +84,7 @@ export class Multicast {
     this.iface = config.interface;
     this.ttl = config.ttl !== undefined ? config.ttl : 1;
     this.onError = config.onError ?? rethrowAsync;
-    this.epoch = config.epoch !== undefined ? config.epoch : createEpoch();
+    this.epoch = config.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {
       once: true,

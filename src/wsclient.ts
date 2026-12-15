@@ -12,6 +12,7 @@
 import { SwarmError } from "./errors.ts";
 import { Client } from "./client.ts";
 import type { ClientOptions } from "./client.ts";
+import type { Epoch } from "./epoch.ts";
 
 export type WsTlsOptions = {
   ca?: string | Buffer | Array<string | Buffer>;
@@ -28,8 +29,12 @@ export class WsClient extends Client<WebSocket> {
   private readonly url: string | URL;
   private readonly tls: WsTlsOptions | undefined;
 
-  constructor(url: string | URL, options: WsClientOptions = {}) {
-    super(options);
+  constructor(
+    url: string | URL,
+    epoch: Epoch,
+    options: WsClientOptions = {},
+  ) {
+    super(epoch, options);
 
     if (options.tls === undefined && typeof WebSocket === "undefined") {
       throw new SwarmError("failed", "FAILED", "websocket is unavailable");

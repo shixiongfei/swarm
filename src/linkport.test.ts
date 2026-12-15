@@ -9,6 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { LinkPort } from "./linkport.ts";
@@ -26,7 +27,7 @@ const pub = (data: unknown, topic = "news", from = "node-a") => ({
 describe("LinkPort", () => {
   test("ignores data that is not an envelope", async (t) => {
     const { port1, port2 } = new MessageChannel();
-    const link = new LinkPort(port1, "node-a");
+    const link = new LinkPort(port1, "node-a", createEpoch());
     let count = 0;
 
     t.after(() => {
@@ -57,7 +58,7 @@ describe("LinkPort", () => {
 
   test("close closes the port and is idempotent", async (t) => {
     const { port1, port2 } = new MessageChannel();
-    const link = new LinkPort(port1, "node-a");
+    const link = new LinkPort(port1, "node-a", createEpoch());
 
     t.after(() => {
       port2.close();
@@ -80,7 +81,7 @@ describe("LinkPort", () => {
 
   test("emits close once when the peer closes the port", async (t) => {
     const { port1, port2 } = new MessageChannel();
-    const link = new LinkPort(port1, "node-a");
+    const link = new LinkPort(port1, "node-a", createEpoch());
     let count = 0;
 
     t.after(() => {
@@ -105,7 +106,7 @@ describe("LinkPort", () => {
 
   test("rejects a port that is already linked", async (t) => {
     const { port1, port2 } = new MessageChannel();
-    const link = new LinkPort(port1, "node-a");
+    const link = new LinkPort(port1, "node-a", createEpoch());
 
     t.after(() => {
       link.close();
@@ -113,7 +114,7 @@ describe("LinkPort", () => {
     });
 
     assert.throws(
-      () => new LinkPort(port1, "node-a"),
+      () => new LinkPort(port1, "node-a", createEpoch()),
       (err: SwarmError) =>
         err.kind === "rejected" && err.message === "port is already linked",
     );
@@ -131,8 +132,8 @@ describe("LinkPort", () => {
   test("links different ports independently", async (t) => {
     const first = new MessageChannel();
     const second = new MessageChannel();
-    const a = new LinkPort(first.port1, "node-a");
-    const b = new LinkPort(second.port1, "node-b");
+    const a = new LinkPort(first.port1, "node-a", createEpoch());
+    const b = new LinkPort(second.port1, "node-b", createEpoch());
     const received: Envelope[] = [];
 
     t.after(() => {
@@ -173,7 +174,7 @@ describe("LinkPort", () => {
   });
   test("propagates data clone errors", (t) => {
     const { port1, port2 } = new MessageChannel();
-    const link = new LinkPort(port1, "node-a");
+    const link = new LinkPort(port1, "node-a", createEpoch());
 
     t.after(() => {
       link.close();
@@ -186,9 +187,29 @@ describe("LinkPort", () => {
     );
   });
 
+  test("ignores a send once an ancestor epoch ends", () => {
+    const posted: unknown[] = [];
+    const port = {
+      postMessage(message: unknown) {
+        posted.push(message);
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      start() {},
+      close() {},
+    };
+    const root = createEpoch();
+    const link = new LinkPort(port, "node-a", root.child());
+
+    root.abort();
+    link.send(frame(pub(1)));
+
+    assert.equal(posted.length, 0);
+  });
+
   test("ignores a send after the port is closed", (t) => {
     const { port1, port2 } = new MessageChannel();
-    const link = new LinkPort(port1, "node-a");
+    const link = new LinkPort(port1, "node-a", createEpoch());
 
     t.after(() => {
       link.close();
@@ -206,7 +227,7 @@ describe("LinkPort", () => {
     { timeout: 3000 },
     async (t) => {
       const { port1, port2 } = new MessageChannel();
-      const link = new LinkPort(port1, "node-a");
+      const link = new LinkPort(port1, "node-a", createEpoch());
       let count = 0;
 
       t.after(() => {
@@ -233,7 +254,7 @@ describe("LinkPort", () => {
   test("a throwing drop listener reaches the configured onError", (t) => {
     const { port1, port2 } = new MessageChannel();
     const errors: unknown[] = [];
-    const link = new LinkPort(port1, "node-a", (error) => errors.push(error));
+    const link = new LinkPort(port1, "node-a", createEpoch(), (error) => errors.push(error));
 
     t.after(() => {
       link.close();
