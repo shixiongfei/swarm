@@ -60,18 +60,6 @@ describe("epoch", () => {
     assert.equal(child.live, false);
   });
 
-  test("a child born to a finished parent is born aborted", () => {
-    const parent = createEpoch();
-
-    parent.abort();
-    const lateChild = parent.child();
-
-    assert.equal(lateChild.live, false);
-    assert.equal(lateChild.ended, false);
-    assert.equal(lateChild.signal.aborted, true);
-    assert.deepEqual(parent.children(), []);
-  });
-
   test("aborting a child leaves the parent live", () => {
     const parent = createEpoch();
     const child = parent.child();
@@ -136,13 +124,20 @@ describe("epoch", () => {
     );
   });
 
-  test("aborting a parent clears its children", () => {
+  test("aborting a parent clears its children and new children are born aborted", () => {
     const parent = createEpoch();
     parent.child();
     parent.child();
 
     parent.abort();
 
+    assert.deepEqual(parent.children(), []);
+
+    const lateChild = parent.child();
+
+    assert.equal(lateChild.live, false);
+    assert.equal(lateChild.ended, false);
+    assert.equal(lateChild.signal.aborted, true);
     assert.deepEqual(parent.children(), []);
   });
 
@@ -152,20 +147,13 @@ describe("epoch", () => {
 
     parent.abort();
 
+    assert.equal(parent.ended, true);
+    assert.equal(parent.live, false);
     assert.equal(child.live, false);
     assert.equal(child.ended, false);
 
     child.abort();
 
     assert.equal(child.ended, true);
-  });
-
-  test("aborting marks the epoch ended", () => {
-    const epoch = createEpoch();
-
-    epoch.abort();
-
-    assert.equal(epoch.ended, true);
-    assert.equal(epoch.live, false);
   });
 });

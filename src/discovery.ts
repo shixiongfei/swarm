@@ -44,6 +44,7 @@ export class Discovery {
   private readonly secret: string;
   private readonly multicastConfig: MulticastOptions | undefined;
   private readonly config: DiscoveryOptions | undefined;
+  private readonly epoch: Epoch;
   private readonly learn: DiscoveryHostOptions["learn"];
   private readonly self: DiscoveryHostOptions["self"];
   private readonly join: DiscoveryHostOptions["join"];
@@ -52,7 +53,6 @@ export class Discovery {
   private readonly onReady: DiscoveryHostOptions["onReady"];
   private multicast: Multicast | undefined;
   private unixDiscovery: UnixDiscovery | undefined;
-  private readonly epoch: Epoch;
 
   constructor(options: DiscoveryHostOptions) {
     this.epoch = options.epoch;
