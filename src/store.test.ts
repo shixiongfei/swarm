@@ -122,34 +122,38 @@ describe("store helpers", () => {
     const store = createStore<{ hp: number; tags: string[] }>();
     const current = { hp: 90, tags: [] };
     const cached = { hp: 100, tags: [] };
+    const base = () =>
+      store.raw === undefined
+        ? undefined
+        : { version: store.version, value: store.raw };
 
-    assert.deepEqual(snapshotReply(store, 5, current, null), {
+    assert.deepEqual(snapshotReply(base(), { version: 5, value: current }, null), {
       version: 5,
       value: current,
     });
 
     store.apply({ version: 5, value: cached });
 
-    assert.equal(snapshotReply(store, 5, current, 5), null);
+    assert.equal(snapshotReply(base(), { version: 5, value: current }, 5), null);
 
-    assert.deepEqual(snapshotReply(store, 6, current, 5), {
+    assert.deepEqual(snapshotReply(base(), { version: 6, value: current }, 5), {
       version: 6,
       since: 5,
       ops: [["set", ["hp"], 90]],
     });
 
-    assert.deepEqual(snapshotReply(store, 6, cached, 5), {
+    assert.deepEqual(snapshotReply(base(), { version: 6, value: cached }, 5), {
       version: 6,
       since: 5,
       ops: [],
     });
 
-    assert.deepEqual(snapshotReply(store, 6, current, 4), {
+    assert.deepEqual(snapshotReply(base(), { version: 6, value: current }, 4), {
       version: 6,
       value: current,
     });
 
-    const reply = snapshotReply(store, 6, cached, 5);
+    const reply = snapshotReply(base(), { version: 6, value: cached }, 5);
 
     assert.equal(store.apply(reply), "applied");
     assert.equal(store.raw, cached);

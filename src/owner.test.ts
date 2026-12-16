@@ -22,13 +22,25 @@ type Call = { service: string; method: string; args: unknown[] };
 function fakeNode(nodeId: string) {
   const calls: Call[] = [];
   const frames: unknown[] = [];
+  const instances = new Map<string, Map<string, Instance>>();
   const watchers = new Set<(event: WatchEvent) => void>();
   const subscribers = new Set<(input: unknown) => void>();
+
+  const allInstances = (service?: string): Instance[] => {
+    if (service !== undefined) {
+      return [...(instances.get(service)?.values() ?? [])];
+    }
+
+    return [...instances.values()].flatMap((bucket) => [...bucket.values()]);
+  };
 
   const node = {
     nodeId,
     isOpen: true,
     isClosed: false,
+    instances: {
+      instances: allInstances,
+    },
     events: {
       listenerCount: () => 1,
       emit: () => {},
@@ -51,7 +63,7 @@ function fakeNode(nodeId: string) {
 
       return Promise.resolve({ version: 4, value: 1 });
     },
-    registrations: () => [] as Instance[],
+    registrations: () => allInstances(),
   };
 
   const instance = (id: string, phase: InstancePhase): Instance => ({
@@ -65,6 +77,19 @@ function fakeNode(nodeId: string) {
     calls,
     frames,
     track: (event: WatchEvent) => {
+      let bucket = instances.get(event.instance.service);
+
+      if (bucket === undefined) {
+        bucket = new Map();
+        instances.set(event.instance.service, bucket);
+      }
+
+      if (event.type === "up") {
+        bucket.set(event.instance.nodeId, event.instance);
+      } else {
+        bucket.delete(event.instance.nodeId);
+      }
+
       for (const watcher of watchers) {
         watcher(event);
       }

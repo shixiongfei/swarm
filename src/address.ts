@@ -20,7 +20,7 @@ export type ParsedUrl = {
   path: string;
 };
 
-export function parseUrl(url: string | URL): ParsedUrl {
+function resolveUrl(url: string | URL) {
   let parsed: URL;
 
   try {
@@ -71,6 +71,16 @@ export function parseUrl(url: string | URL): ParsedUrl {
       "url does not support a fragment",
     );
   }
+
+  return { parsed, port, portOmitted, path };
+}
+
+export function parseUrlObject(url: string | URL): URL {
+  return resolveUrl(url).parsed;
+}
+
+export function parseUrl(url: string | URL): ParsedUrl {
+  const { parsed, port, portOmitted, path } = resolveUrl(url);
 
   return {
     host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),

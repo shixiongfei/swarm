@@ -10,92 +10,52 @@
  */
 
 import type { Node } from "./node.ts";
-import type { WatchEvent } from "./registry.ts";
+import type { Instance, WatchEvent } from "./registry.ts";
 
-type Provider = {
-  live: Set<string>;
-  established: boolean;
-  stateful: boolean;
-};
-
-function forget(provider: Provider) {
-  provider.established = false;
-  provider.stateful = false;
-}
-
-function available(provider: Provider) {
-  if (provider.live.size === 0) {
-    return false;
-  }
-
-  return !provider.stateful || provider.established;
+function stateful(instances: Instance[]) {
+  return instances.some((instance) => instance.meta.stateful);
 }
 
 export class Requires {
-  private readonly providers = new Map<string, Provider>();
+  private readonly node: Node;
+  private readonly dependencies: string[];
+  private readonly established = new Set<string>();
 
-  constructor(dependencies: string[]) {
-    for (const dependency of dependencies) {
-      this.providers.set(dependency, {
-        live: new Set<string>(),
-        established: false,
-        stateful: false,
-      });
-    }
+  constructor(node: Node, dependencies: string[]) {
+    this.node = node;
+    this.dependencies = dependencies;
   }
 
-  watch(node: Node, onChange: () => void) {
-    const unsubscribes: Array<() => void> = [];
-
-    for (const dependency of this.providers.keys()) {
-      unsubscribes.push(
-        node.watch(dependency, (event) =>
-          this.observe(dependency, event, onChange),
-        ),
-      );
-    }
-
-    return unsubscribes;
+  watch(onChange: () => void) {
+    return this.dependencies.map((dependency) =>
+      this.node.watch(dependency, (event) => {
+        this.observe(dependency, event);
+        onChange();
+      }),
+    );
   }
 
   usable() {
-    for (const provider of this.providers.values()) {
-      if (!available(provider)) {
-        return false;
-      }
-    }
+    return this.dependencies.every((dependency) => {
+      const instances = this.node.instances.instances(dependency);
 
-    return true;
+      return (
+        instances.length > 0 &&
+        (!stateful(instances) || this.established.has(dependency))
+      );
+    });
   }
 
-  private observe(
-    dependency: string,
-    event: WatchEvent,
-    onChange: () => void,
-  ) {
-    const provider = this.providers.get(dependency);
-
-    if (provider === undefined) {
+  private observe(dependency: string, event: WatchEvent) {
+    if (event.type === "up") {
+      if (event.instance.meta.phase === "owner") {
+        this.established.add(dependency);
+      }
       return;
     }
 
-    const { nodeId, meta } = event.instance;
-
-    if (event.type === "down") {
-      provider.live.delete(nodeId);
-    } else {
-      provider.live.add(nodeId);
-      provider.stateful = meta.stateful;
-
-      if (meta.phase === "owner") {
-        provider.established = true;
-      }
+    if (this.node.instances.instances(dependency).length === 0) {
+      this.established.delete(dependency);
     }
-
-    if (provider.live.size === 0) {
-      forget(provider);
-    }
-
-    onChange();
   }
 }

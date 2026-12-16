@@ -68,7 +68,7 @@ describe("Membership", () => {
 
     t.after(() => membership.close());
 
-    membership.members.set("self", {
+    membership.upsertSelf({
       id: "self",
       addr: "tcp://127.0.0.1:9",
       startup: 1,
@@ -82,11 +82,11 @@ describe("Membership", () => {
       false,
     );
 
-    assert.deepEqual([...membership.members.keys()], ["self"]);
+    assert.deepEqual(membership.snapshot().map((member) => member.id), ["self"]);
 
     membership.learn([remote], false);
 
-    assert.deepEqual([...membership.members.keys()], ["self", "peer"]);
+    assert.deepEqual(membership.snapshot().map((member) => member.id), ["self", "peer"]);
   });
 
   test("learn dials a member that never dials back", (t) => {
@@ -470,7 +470,7 @@ describe("Membership", () => {
 
     t.after(() => membership.close());
 
-    membership.members.set("self", {
+    membership.upsertSelf({
       id: "self",
       addr: "tcp://10.0.0.1:1",
       startup: 1,

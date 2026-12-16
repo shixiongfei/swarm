@@ -14,29 +14,40 @@ import { Local } from "./local.ts";
 import { Registry } from "./registry.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { CallContext, Methods, TopicHandler } from "./local.ts";
-import type { InstanceMeta, Observable, WatchHandler } from "./registry.ts";
+import type {
+  InstanceMeta,
+  Observable,
+  Source,
+  WatchHandler,
+} from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
 
 export class NodeLocal implements Observable {
   private readonly nodeId: string;
   private readonly epoch: Epoch;
   private readonly registry: Registry;
+  private readonly source: Source = {};
   private readonly local: Local;
 
-  constructor(nodeId: string, epoch: Epoch, onError?: (error: unknown) => void) {
+  constructor(
+    nodeId: string,
+    epoch: Epoch,
+    registry: Registry,
+    onError?: (error: unknown) => void,
+  ) {
     this.nodeId = nodeId;
     this.epoch = epoch;
-    this.registry = new Registry(this.epoch.child());
+    this.registry = registry;
     this.local = new Local({ onError, epoch: this.epoch.child() });
   }
 
   drain() {
-    this.registry.drain();
+    this.registry.drain(this.source);
   }
 
   register(service: string, methods: Methods, meta: InstanceMeta) {
     this.local.register(service, methods);
-    return this.registry.add(service, this.nodeId, meta);
+    return this.registry.assert(this.source, service, this.nodeId, meta);
   }
 
   unregister(service: string, methods?: Methods) {
@@ -44,7 +55,7 @@ export class NodeLocal implements Observable {
       return undefined;
     }
 
-    return this.registry.remove(service, this.nodeId);
+    return this.registry.retract(this.source, service, this.nodeId);
   }
 
   has(service: string) {
@@ -80,21 +91,21 @@ export class NodeLocal implements Observable {
   }
 
   registrations() {
-    return this.registry.registrations(this.nodeId);
+    return this.registry.from(this.source);
   }
 
   watch(handler: WatchHandler): () => void;
   watch(service: string, handler: WatchHandler): () => void;
   watch(service: string | WatchHandler, handler?: WatchHandler) {
     if (typeof service === "function") {
-      return this.registry.watch(service);
+      return this.registry.watchSource(this.source, service);
     }
 
     if (handler === undefined) {
       throw new SwarmError("rejected", "REJECTED", "watch handler is required");
     }
 
-    return this.registry.watch(service, handler);
+    return this.registry.watchSource(this.source, service, handler);
   }
 
   subscribe(topic: string, handler: TopicHandler) {
@@ -102,6 +113,7 @@ export class NodeLocal implements Observable {
   }
 
   close() {
+    this.registry.forget(this.source);
     this.epoch.abort();
   }
 }

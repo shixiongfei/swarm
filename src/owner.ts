@@ -16,10 +16,10 @@ import { reportError } from "./events.ts";
 import { sharedTopic } from "./feed.ts";
 import { createStore, snapshotMethod, snapshotReply } from "./store.ts";
 import type { Delta, StateOp } from "./delta.ts";
-import type { Snapshot } from "./store.ts";
+import type { Revision, Snapshot } from "./store.ts";
 import type { CallContext, Methods } from "./local.ts";
 import type { Node } from "./node.ts";
-import type { InstancePhase, WatchEvent } from "./registry.ts";
+import type { WatchEvent } from "./registry.ts";
 import type { ServiceOptions } from "./service.ts";
 
 export type StateApi<T> = {
@@ -57,27 +57,26 @@ export function createOwnerService<T, M extends Methods>(
   resetState = false,
 ): ServiceOptions<M> & { state: () => StateApi<T> } {
   const topic = sharedTopic(name);
-  const instances = new Map<
-    string,
-    { startup: number; phase: InstancePhase }
-  >();
   const store = createStore<T>();
 
   let host: Node | undefined;
+  let wasSole = false;
   let publish: ((snapshot?: boolean) => void) | undefined;
   let active: StateApi<T> | undefined;
   let frame: ((since: number | null) => Snapshot<T> | Delta | null) | undefined;
 
-  const best = () => {
+  const best = (node: Node) => {
     let winner: { nodeId: string; startup: number } | undefined;
 
-    for (const [nodeId, entry] of instances) {
+    for (const instance of node.instances.instances(name)) {
+      const { nodeId, meta } = instance;
+
       if (
         winner === undefined ||
-        entry.startup < winner.startup ||
-        (entry.startup === winner.startup && nodeId < winner.nodeId)
+        meta.startup < winner.startup ||
+        (meta.startup === winner.startup && nodeId < winner.nodeId)
       ) {
-        winner = { nodeId, startup: entry.startup };
+        winner = { nodeId, startup: meta.startup };
       }
     }
 
@@ -127,11 +126,8 @@ export function createOwnerService<T, M extends Methods>(
     }
 
     const owner = node
-      .registrations()
-      .some(
-        (instance) =>
-          instance.service === name && instance.meta.phase === "owner",
-      );
+      .instances.instances(name)
+      .some((instance) => instance.meta.phase === "owner");
 
     if (!owner) {
       return;
@@ -145,58 +141,61 @@ export function createOwnerService<T, M extends Methods>(
   };
 
   const teardown = () => {
+    wasSole = false;
     publish = undefined;
     active = undefined;
     frame = undefined;
   };
 
   const sole = () => {
-    const owners = [...instances].filter(
-      ([, entry]) => entry.phase === "owner",
-    );
+    const node = host;
 
-    return owners.length === 1 && owners[0][0] === host?.nodeId;
+    if (node === undefined) {
+      return false;
+    }
+
+    const owners = node.instances
+      .instances(name)
+      .filter((instance) => instance.meta.phase === "owner");
+
+    return owners.length === 1 && owners[0].nodeId === node.nodeId;
   };
 
   const track = (event: WatchEvent) => {
-    const before = sole();
-    const { nodeId, meta } = event.instance;
+    const before = wasSole;
 
-    if (event.type === "up") {
-      instances.set(nodeId, { startup: meta.startup, phase: meta.phase });
-
-      if (
-        nodeId !== host?.nodeId &&
-        meta.phase === "owner" &&
-        store.raw === undefined
-      ) {
-        refresh();
-      }
-    } else {
-      instances.delete(nodeId);
+    if (
+      event.type === "up" &&
+      event.instance.nodeId !== host?.nodeId &&
+      event.instance.meta.phase === "owner" &&
+      store.raw === undefined
+    ) {
+      refresh();
     }
 
-    if (!before && sole() && publish !== undefined) {
-      publish(true);
+    wasSole = sole();
+
+    if (!before && wasSole) {
+      publish?.(true);
     }
   };
 
   const setup = async ({ node }: { node: Node }) => {
     let current!: T;
-    let published = 0;
+    let published: Revision<T>;
+    let force = true;
     let dirty = false;
     let scheduled = false;
-    let sent = false;
-    let baseline: T | undefined;
-    let prepared: { from: T; to: T; ops: StateOp[] } | undefined;
 
     if (store.raw !== undefined && !resetState) {
       current = store.raw;
-      published = store.version;
+      published = { version: store.version, value: current };
     } else {
       current = await initial();
-      published =
-        store.raw === undefined ? stamp(0) : stamp(store.version);
+      published = {
+        version: store.raw === undefined ? stamp(0) : stamp(store.version),
+        value: current,
+      };
     }
 
     assertEncodable(current);
@@ -214,37 +213,26 @@ export function createOwnerService<T, M extends Methods>(
         return;
       }
 
-      if (!sent) {
-        sent = true;
-        baseline = current;
-        prepared = undefined;
-        published = stamp(published);
+      if (force) {
+        force = false;
+        published = { version: stamp(published.version), value: current };
         node.publish(topic, {
-          version: published,
-          value: current,
+          version: published.version,
+          value: published.value,
         } satisfies Snapshot<T>);
         return;
       }
 
-      const ops =
-        prepared !== undefined &&
-        prepared.from === baseline &&
-        prepared.to === current
-          ? prepared.ops
-          : diffState(baseline, current);
-
-      prepared = undefined;
+      const ops = diffState(published.value, current);
 
       if (ops.length === 0) {
         return;
       }
 
-      const since = published;
-
-      published = stamp(published);
-      baseline = current;
+      const since = published.version;
+      published = { version: stamp(since), value: current };
       node.publish(topic, {
-        version: published,
+        version: published.version,
         since,
         ops,
       } satisfies Delta);
@@ -252,7 +240,7 @@ export function createOwnerService<T, M extends Methods>(
 
     const emit = (snapshot = false) => {
       if (snapshot) {
-        sent = false;
+        force = true;
       }
 
       dirty = true;
@@ -291,11 +279,7 @@ export function createOwnerService<T, M extends Methods>(
           return;
         }
 
-        prepared = undefined;
-
-        const ops = assertChange(current, next);
-
-        prepared = { from: current, to: next, ops };
+        assertChange(current, next);
         current = next;
         publish?.();
       },
@@ -307,9 +291,10 @@ export function createOwnerService<T, M extends Methods>(
     active = state;
     frame = (since) =>
       snapshotReply(
-        store,
+        store.raw === undefined
+          ? undefined
+          : { version: store.version, value: store.raw },
         published,
-        baseline === undefined ? current : baseline,
         since,
       );
 
@@ -337,22 +322,24 @@ export function createOwnerService<T, M extends Methods>(
     gate: () => {
       const node = host;
 
-      if (node === undefined || instances.size === 0) {
+      if (node === undefined) {
         teardown();
         return false;
       }
 
-      const others = [...instances].filter(
-        ([nodeId, entry]) =>
-          entry.phase === "owner" && nodeId !== node.nodeId,
+      const instances = node.instances.instances(name);
+      const others = instances.filter(
+        (instance) =>
+          instance.meta.phase === "owner" &&
+          instance.nodeId !== node.nodeId,
       );
 
-      if (others.length > 0) {
+      if (instances.length === 0 || others.length > 0) {
         teardown();
         return false;
       }
 
-      if (best()?.nodeId === node.nodeId) {
+      if (best(node)?.nodeId === node.nodeId) {
         return true;
       }
 
@@ -373,7 +360,7 @@ export function createOwnerService<T, M extends Methods>(
     },
     start: (node, recheck) => {
       host = node;
-      instances.clear();
+      wasSole = false;
       publish = undefined;
       active = undefined;
 
@@ -396,7 +383,7 @@ export function createOwnerService<T, M extends Methods>(
         unsubscribe();
 
         host = undefined;
-        instances.clear();
+        wasSole = false;
         publish = undefined;
         active = undefined;
         store.reset();

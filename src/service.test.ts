@@ -28,6 +28,7 @@ import {
 import { isRetriable, SwarmError } from "./errors.ts";
 import type { CallContext } from "./local.ts";
 import type { PassiveMode } from "./envelope.ts";
+import type { Registry } from "./registry.ts";
 
 describe("Service", () => {
   test("registers when it has no dependency", async (t) => {
@@ -383,6 +384,87 @@ describe("Service", () => {
     );
 
     assert.equal(owns(node, "broken"), false);
+  });
+
+  test("a throwing start disposer does not abort the shutdown", async (t) => {
+    const node = new Node({ cluster: "service-start-disposer" });
+    const errors: Error[] = [];
+    let disposed = 0;
+
+    t.after(() => node.close());
+
+    node.events.on("error", (error) => errors.push(error));
+
+    const service = await createService(node, {
+      name: "db",
+      start: () => () => {
+        throw new Error("stop boom");
+      },
+      setup: () => ({
+        ping: () => "pong",
+        [Symbol.dispose]: () => {
+          disposed += 1;
+        },
+      }),
+    });
+
+    service.stop();
+
+    assert.equal(service.status, "stopped");
+    assert.equal(disposed, 1);
+    assert.equal(node.events.listenerCount("close"), 0);
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["stop boom"],
+    );
+  });
+
+  test("stops a service whose prime or start hook fails", async (t) => {
+    const node = new Node({ cluster: "service-hook-failure" });
+
+    t.after(() => node.close());
+
+    const cases = [
+      {
+        name: "prime-fails",
+        message: "prime boom",
+        hooks: {
+          prime: async () => {
+            throw new Error("prime boom");
+          },
+        },
+      },
+      {
+        name: "start-fails",
+        message: "start boom",
+        hooks: {
+          start: () => {
+            throw new Error("start boom");
+          },
+        },
+      },
+    ];
+
+    for (const item of cases) {
+      await assert.rejects(
+        createService(node, {
+          name: item.name,
+          ...item.hooks,
+          setup: () => ({ ping: () => "pong" }),
+        }),
+        (err: SwarmError) => {
+          return err.code === "SETUP_FAILED" && err.message === item.message;
+        },
+      );
+
+      assert.equal(
+        node
+          .registrations()
+          .some((instance) => instance.service === item.name),
+        false,
+      );
+      assert.equal(node.events.listenerCount("close"), 0);
+    }
   });
 
   test("keeps the retriable flag written by the setup", async (t) => {
@@ -2194,7 +2276,7 @@ describe("defineService", () => {
     services.push(await defs[1].serve(ranked[1]));
     services.push(await defs[2].serve(ranked[2]));
 
-    await waitFor(() => ranked[0].has("counter"));
+    await waitFor(() => ranked[0].hasLocal("counter"));
     assert.equal(errors.length, 0);
 
     services[0].stop();
@@ -2723,6 +2805,29 @@ describe("defineService", () => {
     assert.equal(inits, 1);
   });
 
+  test("rechecks when ownership changes while an evaluation is in flight", async (t) => {
+    const node = new Node({ cluster: "service-recheck" });
+    const counter = counterService();
+
+    t.after(() => node.close());
+
+    await counter.serve(node);
+    assert.equal(owns(node, "counter"), true);
+
+    const registry = (node as unknown as { registry: Registry }).registry;
+    const remote = {};
+    const rival = {
+      stateful: true,
+      startup: Number.MAX_SAFE_INTEGER,
+      phase: "owner" as const,
+    };
+
+    registry.assert(remote, "counter", "rival-node", rival);
+    registry.retract(remote, "counter", "rival-node");
+
+    await waitFor(() => owns(node, "counter"));
+  });
+
   test("republishes the winner's state once it is left alone", async (t) => {
     const { a, b } = await pair("shared-assert");
 
@@ -2732,14 +2837,16 @@ describe("defineService", () => {
     });
 
     const counter = counterService();
+    const servedA = await counter.serve(a);
+    const servedB = await counter.serve(b);
 
-    await counter.serve(a);
-    await counter.serve(b);
     await waitFor(() => owns(a, "counter") !== owns(b, "counter"));
 
     const owner = owns(a, "counter") ? a : b;
     const standby = owner === a ? b : a;
     let publishes = 0;
+
+    (owner === a ? servedB : servedA).stop();
 
     owner.subscribe(sharedTopic("counter"), () => {
       publishes++;
@@ -2754,17 +2861,13 @@ describe("defineService", () => {
         phase: "owner",
       },
     );
-    await waitFor(
-      () =>
-        owner
-          .registrations()
-          .filter((instance) => instance.service === "counter").length === 2,
-    );
+    await waitFor(() => !owns(owner, "counter"));
 
     assert.equal(publishes, 0);
 
     unregister(standby, "counter");
-    await waitFor(() => publishes > 0, 3000);
+    await waitFor(() => owns(owner, "counter"));
+    await waitFor(() => publishes > 0);
 
     assert.ok(publishes >= 1);
   });

@@ -13,13 +13,12 @@ import { eventlite } from "eventlite.js";
 import { SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { NodeLink } from "./nodelink.ts";
-import { Watcher } from "./watcher.ts";
 import type { Link } from "./link.ts";
 import type { NodeLinkConfig } from "./nodelink.ts";
 import type { Provider } from "./provider.ts";
 import type { PeerEntry } from "./envelope.ts";
 import type { Epoch } from "./epoch.ts";
-import type { Observable, WatchHandler } from "./registry.ts";
+import type { Registry } from "./registry.ts";
 
 export type NodeHubEvents = {
   open: (nodeLink: NodeLink) => void;
@@ -31,7 +30,7 @@ export type NodeHubEvents = {
 
 export type NodeHubConfig = NodeLinkConfig & { epoch: Epoch };
 
-export class NodeHub implements Observable {
+export class NodeHub {
   readonly events = eventlite<NodeHubEvents>({
     allowDuplicate: true,
     isolate: { onError: (error) => this.onError(error) },
@@ -50,17 +49,14 @@ export class NodeHub implements Observable {
   private readonly maxInbound?: number;
   private readonly maxInboundTimeout?: number;
   private readonly nodeLinks: NodeLink[] = [];
-  private readonly watcher: Watcher;
   private readonly epoch: Epoch;
+  private readonly registry: Registry;
 
   constructor(config: NodeHubConfig) {
     this.epoch = config.epoch;
+    this.registry = config.registry;
     this.onError =
       config.onError !== undefined ? config.onError : rethrowAsync;
-    this.watcher = new Watcher(
-      this.epoch.child(),
-      (error) => this.onError(error),
-    );
     this.provider = config.provider;
     this.startup = config.startup;
     this.secret = config.secret;
@@ -77,6 +73,7 @@ export class NodeHub implements Observable {
   join(link: Link) {
     const nodeLink = new NodeLink(link, {
       epoch: this.epoch.child(),
+      registry: this.registry,
       provider: this.provider,
       startup: this.startup,
       secret: this.secret,
@@ -92,7 +89,6 @@ export class NodeHub implements Observable {
     });
 
     this.nodeLinks.push(nodeLink);
-    this.watcher.addSource(nodeLink);
 
     nodeLink.events.on("open", () => this.events.emit("open", nodeLink));
     nodeLink.events.on("peers", (members) =>
@@ -110,27 +106,12 @@ export class NodeHub implements Observable {
     return this.nodeLinks;
   }
 
-  watch(handler: WatchHandler): () => void;
-  watch(service: string, handler: WatchHandler): () => void;
-  watch(service: string | WatchHandler, handler?: WatchHandler) {
-    if (typeof service === "function") {
-      return this.watcher.watch(service);
-    }
-
-    if (handler === undefined) {
-      throw new SwarmError("rejected", "REJECTED", "watch handler is required");
-    }
-
-    return this.watcher.watch(service, handler);
-  }
-
   close() {
     this.epoch.abort();
 
     const links = [...this.nodeLinks];
 
     this.nodeLinks.length = 0;
-    this.watcher.close();
 
     for (const link of links) {
       link.close();
@@ -145,6 +126,5 @@ export class NodeHub implements Observable {
     }
 
     this.nodeLinks.splice(index, 1);
-    this.watcher.removeSource(link);
   }
 }

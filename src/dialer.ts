@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { parseUrl } from "./address.ts";
+import { parseUrlObject } from "./address.ts";
 import type { Client } from "./client.ts";
 
 export type DialerOptions = {
@@ -20,8 +20,24 @@ export type DialerOptions = {
   isClosed: () => boolean;
 };
 
+type Seed = {
+  key: string;
+  label: string;
+};
+
+function readSeed(seed: string | URL): Seed {
+  const url = parseUrlObject(seed);
+  const key = String(seed);
+
+  if (url.username === "" && url.password === "") {
+    return { key, label: key };
+  }
+
+  return { key, label: `${url.protocol}//${url.host}${url.pathname}` };
+}
+
 export class Dialer {
-  private readonly seeds: Array<string | URL>;
+  private readonly seeds: Seed[];
   private readonly dials = new Map<string, { client?: Client }>();
   private readonly create: DialerOptions["create"];
   private readonly track: DialerOptions["track"];
@@ -29,11 +45,7 @@ export class Dialer {
   private readonly isClosed: DialerOptions["isClosed"];
 
   constructor(options: DialerOptions) {
-    for (const seed of options.seeds) {
-      parseUrl(seed);
-    }
-
-    this.seeds = [...options.seeds];
+    this.seeds = options.seeds.map(readSeed);
     this.create = options.create;
     this.track = options.track;
     this.untrack = options.untrack;
@@ -41,22 +53,18 @@ export class Dialer {
   }
 
   add(seed: string | URL) {
-    parseUrl(seed);
+    const parsed = readSeed(seed);
 
-    const target = String(seed);
-
-    if (!this.seeds.some((existing) => String(existing) === target)) {
-      this.seeds.push(seed);
+    if (!this.seeds.some((existing) => existing.key === parsed.key)) {
+      this.seeds.push(parsed);
     }
 
-    void this.dial(target);
+    void this.dial(parsed.key);
   }
 
   remove(seed: string | URL) {
     const target = String(seed);
-    const index = this.seeds.findIndex(
-      (existing) => String(existing) === target,
-    );
+    const index = this.seeds.findIndex((existing) => existing.key === target);
 
     if (index >= 0) {
       this.seeds.splice(index, 1);
@@ -65,21 +73,7 @@ export class Dialer {
   }
 
   list() {
-    return this.seeds.map((seed) => {
-      let url: URL;
-
-      try {
-        url = new URL(seed);
-      } catch {
-        return String(seed);
-      }
-
-      if (url.username === "" && url.password === "") {
-        return String(seed);
-      }
-
-      return `${url.protocol}//${url.host}${url.pathname}`;
-    });
+    return this.seeds.map((seed) => seed.label);
   }
 
   has(addr: string) {
@@ -88,7 +82,7 @@ export class Dialer {
 
   discover() {
     for (const seed of this.seeds) {
-      void this.dial(String(seed));
+      void this.dial(seed.key);
     }
   }
 

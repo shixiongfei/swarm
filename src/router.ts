@@ -29,7 +29,6 @@ export type RouterOptions = {
   maxHops: number;
   callTimeout: number;
   links: () => readonly NodeLink[];
-  hubLinks: () => readonly NodeLink[];
   instances: (service: string) => Instance[];
   watch: (service: string, handler: WatchHandler) => () => void;
 };
@@ -41,7 +40,6 @@ export class Router {
   private readonly maxHops: number;
   private readonly callTimeout: number;
   private readonly links: RouterOptions["links"];
-  private readonly hubLinks: RouterOptions["hubLinks"];
   private readonly instances: RouterOptions["instances"];
   private readonly watch: RouterOptions["watch"];
 
@@ -51,7 +49,6 @@ export class Router {
     this.maxHops = options.maxHops;
     this.callTimeout = options.callTimeout;
     this.links = options.links;
-    this.hubLinks = options.hubLinks;
     this.instances = options.instances;
     this.watch = options.watch;
   }
@@ -163,34 +160,19 @@ export class Router {
     target: string | undefined,
     signal: AbortSignal | undefined,
   ) {
-    const outbound = this.links();
-    const inbound = this.hubLinks();
-    const links =
-      source === undefined
-        ? outbound
-        : outbound.filter((link) => link !== source);
-    const hubLinks =
-      source === undefined
-        ? inbound
-        : inbound.filter((link) => link !== source);
-
+    const all = this.links();
+    const links = source === undefined ? all : all.filter((link) => link !== source);
     const routed =
       target === undefined
-        ? [links, hubLinks]
-        : [
-            links.filter((link) => link.owned(service, target)),
-            hubLinks.filter((link) => link.owned(service, target)),
-          ];
+        ? links
+        : links.filter((link) => link.owned(service, target));
 
     if (
       target !== undefined &&
       source === undefined &&
-      routed[0].length === 0 &&
-      routed[1].length === 0
+      routed.length === 0
     ) {
-      const direct = [...links, ...hubLinks].find(
-        (link) => link.peerId === target,
-      );
+      const direct = links.find((link) => link.peerId === target);
 
       if (direct !== undefined) {
         return direct.call(
@@ -214,7 +196,7 @@ export class Router {
       remaining - 1,
       target,
       signal,
-      ...routed,
+      routed,
     );
   }
 

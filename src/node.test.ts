@@ -32,7 +32,11 @@ import { maxEnvelopeSize } from "./codec.ts";
 import type { Frame } from "./frame.ts";
 import type { LinkTransport } from "./link.ts";
 import type { NodeLinkDown } from "./node.ts";
-import type { InstanceMeta, WatchEvent } from "./registry.ts";
+import type {
+  InstanceMeta,
+  WatchEvent,
+  WatchHandler,
+} from "./registry.ts";
 
 const tlsKey = `-----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCbnk+vu+HrTf2i
@@ -176,14 +180,14 @@ describe("Node", () => {
       joined.port2.close();
     });
 
-    assert.equal(node.epoch.children().length, 7);
+    assert.equal(node.epoch.children().length, 8);
 
     node.attach(attached.port1);
     node.join(joined.port1);
 
     const subtree = [node.epoch, ...descendants(node.epoch)];
 
-    assert.equal(node.epoch.children().length, 10);
+    assert.equal(node.epoch.children().length, 11);
 
     node.close();
 
@@ -787,6 +791,29 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(delivered, 1);
   });
 
+  test("a throwing watcher reports through the error event and keeps delivering", (t) => {
+    const node = makeNode();
+    const errors: Error[] = [];
+    const events: WatchEvent[] = [];
+
+    t.after(() => node.close());
+
+    node.events.on("error", (error) => errors.push(error));
+    node.watch("math", () => {
+      throw new Error("boom-watch");
+    });
+    node.watch("math", (event) => events.push(event));
+
+    serve(node, "math", { add: () => 0 });
+
+    assert.deepEqual(
+      errors.map((error) => error.message),
+      ["boom-watch"],
+    );
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, "up");
+  });
+
   test("a throwing topic subscriber crashes the process when nobody listens", () => {
     const script = `
 import { Node } from "./node.ts";
@@ -1325,10 +1352,16 @@ setTimeout(() => console.log("survived"), 500);
       startup: 1,
     }));
     const internals2 = node as unknown as {
-      membership: { members: Map<string, unknown> };
+      membership: {
+        peers: Map<string, { member: unknown; seen: number; host?: string }>;
+      };
     };
     for (const member of members) {
-      internals2.membership.members.set(member.id, member);
+      internals2.membership.peers.set(member.id, {
+        member,
+        seen: Date.now(),
+        host: undefined,
+      });
     }
     portLink.frames.length = 0;
     socketLink.frames.length = 0;
@@ -1542,6 +1575,90 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(await a.call("math", "add"), 1);
   });
 
+  test("a direct down clears every path while closing one path only forgets its own", (t) => {
+    for (const release of ["down", "close"] as const) {
+      const cluster = `forget-${release}`;
+      const node = new Node({ cluster });
+      const internals = node as unknown as {
+        attachLink: (link: Link) => NodeLink;
+      };
+      const events: WatchEvent[] = [];
+
+      t.after(() => node.close());
+
+      const directLink = new FrameLink(node.nodeId);
+      const relayLink = new FrameLink(node.nodeId);
+      const direct = internals.attachLink(directLink);
+      const relay = internals.attachLink(relayLink);
+
+      for (const [link, peerId] of [
+        [directLink, "origin"],
+        [relayLink, "relay"],
+      ] as const) {
+        link.events.emit("envelope", {
+          t: "hello",
+          cluster,
+          from: peerId,
+          version: protocolVersion,
+          startup: 1,
+          token: signToken("", peerId),
+        });
+      }
+
+      for (const link of [directLink, relayLink]) {
+        link.events.emit("envelope", {
+          t: "changes",
+          items: [
+            { t: "up", from: "origin", service: "math", meta: instanceMeta },
+          ],
+        });
+      }
+
+      node.watch("math", (event) => events.push(event));
+
+      assert.equal(
+        node.registrations().filter((instance) => instance.service === "math")
+          .length,
+        1,
+      );
+
+      if (release === "down") {
+        directLink.events.emit("envelope", {
+          t: "changes",
+          items: [
+            { t: "down", from: "origin", service: "math", meta: instanceMeta },
+          ],
+        });
+
+        assert.equal(
+          node.registrations().some((instance) => instance.service === "math"),
+          false,
+        );
+        assert.deepEqual(relay.lookup("math"), []);
+        assert.equal(direct.instances().length, 0);
+      } else {
+        direct.close();
+
+        assert.equal(
+          node.registrations().some((instance) => instance.service === "math"),
+          true,
+        );
+        assert.deepEqual(relay.lookup("math"), [
+          { service: "math", nodeId: "origin", meta: instanceMeta },
+        ]);
+        assert.equal(events.filter((event) => event.type === "down").length, 0);
+
+        relay.close();
+
+        assert.equal(
+          node.registrations().some((instance) => instance.service === "math"),
+          false,
+        );
+        assert.equal(events.filter((event) => event.type === "down").length, 1);
+      }
+    }
+  });
+
   test("unregister propagates across duplicate links to the same peer", async (t) => {
     const a = new Node({ cluster: "echo-dup-a" });
     const b = new Node({ cluster: "echo-dup-a" });
@@ -1627,9 +1744,22 @@ setTimeout(() => console.log("survived"), 500);
 
   test("waitFor resolves on up and settles on timeout, cancel and close", async () => {
     const node = makeNode();
-    const watches = (
-      node as unknown as { watcher: { watches: Map<string, unknown[]> } }
-    ).watcher.watches;
+    const watch = node.watch.bind(node);
+    let activeWatches = 0;
+
+    node.watch = ((service: string | WatchHandler, handler?: WatchHandler) => {
+      const off =
+        typeof service === "function"
+          ? watch(service)
+          : watch(service, handler as WatchHandler);
+
+      activeWatches += 1;
+
+      return () => {
+        activeWatches -= 1;
+        off();
+      };
+    }) as typeof node.watch;
 
     serve(node, "math", { add: () => 0 });
 
@@ -1637,21 +1767,21 @@ setTimeout(() => console.log("survived"), 500);
 
     assert.equal(present.service, "math");
     assert.equal(present.nodeId, node.nodeId);
-    assert.equal(watches.has("math"), false);
+    assert.equal(activeWatches, 0);
 
     const late = node.waitFor("late", { timeout: 1000 });
 
     setTimeout(() => serve(node, "late", { noop: () => 0 }), 5);
 
     assert.equal((await late).nodeId, node.nodeId);
-    assert.equal(watches.has("late"), false);
+    assert.equal(activeWatches, 0);
 
     await assert.rejects(
       node.waitFor("never", { timeout: 20 }),
       (err: SwarmError) => err.kind === "timeout" && err.code === "TIMEOUT",
     );
 
-    assert.equal(watches.has("never"), false);
+    assert.equal(activeWatches, 0);
 
     const controller = new AbortController();
     const cancelled = node.waitFor("never", { signal: controller.signal });
@@ -1663,13 +1793,14 @@ setTimeout(() => console.log("survived"), 500);
       (err: SwarmError) => err.code === "CANCELLED",
     );
 
-    assert.equal(watches.has("never"), false);
+    assert.equal(activeWatches, 0);
 
     const closed = node.waitFor("gone");
 
     node.close();
 
     await assert.rejects(closed, (err: SwarmError) => err.code === "CLOSED");
+    assert.equal(activeWatches, 0);
   });
 
   test("close rejects pending calls", async (t) => {
@@ -1729,7 +1860,7 @@ setTimeout(() => console.log("survived"), 500);
 
     unregister(hub, "slow");
 
-    assert.equal(hub.has("slow"), false);
+    assert.equal(hub.hasLocal("slow"), false);
 
     await closing;
 
@@ -4446,9 +4577,7 @@ describe("Node transport and mesh", () => {
       ws: { server: http },
     });
 
-    const advertised = [
-      ...(provider as unknown as NodeInternals).membership.members.values(),
-    ][0];
+    const advertised = provider.snapshot().members[0];
 
     assert.equal(listening.port, port);
     assert.equal(advertised.addr, `ws://127.0.0.1:${port}/swarm`);
@@ -4715,9 +4844,7 @@ describe("Node transport and mesh", () => {
       ws: { server: http },
     });
 
-    const advertised = [
-      ...(provider as unknown as NodeInternals).membership.members.values(),
-    ][0];
+    const advertised = provider.snapshot().members[0];
 
     assert.equal(advertised.addr, `tcp://127.0.0.1:${port}`);
   });
@@ -5429,8 +5556,7 @@ describe("Node transport and mesh", () => {
       a as unknown as { transport: { servers: Array<{ close(): void }> } }
     ).transport.servers[0].close();
 
-    internals.membership.members.clear();
-    internals.membership.seen.clear();
+    internals.membership.peers.clear();
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -5439,7 +5565,7 @@ describe("Node transport and mesh", () => {
     const restored = await within(
       new Promise<boolean>((resolve) => {
         const tick = () => {
-          if (internals.membership.members.has(a.nodeId)) {
+          if (internals.membership.peers.has(a.nodeId)) {
             resolve(true);
             return;
           }
@@ -5494,8 +5620,7 @@ describe("Node transport and mesh", () => {
   });
 
   type MembershipInternals = {
-    members: Map<string, { id: string; addr: string }>;
-    seen: Map<string, number>;
+    peers: Map<string, unknown>;
     learn(entries: Array<{ id: string; addr: string }>, local: boolean): void;
   };
 

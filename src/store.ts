@@ -30,17 +30,29 @@ export function isSnapshot(value: unknown): value is Snapshot<unknown> {
 
 export type StoreResult = "applied" | "stale" | "gap";
 
-export type Store<T> = {
+export type Revision<T> = {
   version: number;
-  raw: T | undefined;
+  value: T;
+};
+
+export type Store<T> = {
+  readonly version: number;
+  readonly raw: T | undefined;
   apply(input: unknown): StoreResult;
   reset(): void;
 };
 
 export function createStore<T>(): Store<T> {
+  let revision: Revision<T> | undefined;
+  const empty = Number.NEGATIVE_INFINITY;
+
   const store: Store<T> = {
-    version: Number.NEGATIVE_INFINITY,
-    raw: undefined,
+    get version() {
+      return revision === undefined ? empty : revision.version;
+    },
+    get raw() {
+      return revision?.value;
+    },
 
     apply(input) {
       if (isSnapshot(input)) {
@@ -48,8 +60,7 @@ export function createStore<T>(): Store<T> {
           return "stale";
         }
 
-        store.version = input.version;
-        store.raw = input.value as T;
+        revision = { version: input.version, value: input.value as T };
 
         return "applied";
       }
@@ -62,31 +73,25 @@ export function createStore<T>(): Store<T> {
         return "stale";
       }
 
-      if (store.raw === undefined || input.since !== store.version) {
-        store.version = Number.NEGATIVE_INFINITY;
-        store.raw = undefined;
-
+      if (revision === undefined || input.since !== revision.version) {
+        revision = undefined;
         return "gap";
       }
 
-      const next = applyDelta(store.raw, input);
+      const next = applyDelta(revision.value, input);
 
       if (next === undefined) {
-        store.version = Number.NEGATIVE_INFINITY;
-        store.raw = undefined;
-
+        revision = undefined;
         return "gap";
       }
 
-      store.version = input.version;
-      store.raw = next;
+      revision = { version: input.version, value: next };
 
       return "applied";
     },
 
     reset() {
-      store.version = Number.NEGATIVE_INFINITY;
-      store.raw = undefined;
+      revision = undefined;
     },
   };
 
@@ -94,22 +99,21 @@ export function createStore<T>(): Store<T> {
 }
 
 export function snapshotReply<T>(
-  store: Store<T>,
-  version: number,
-  published: T,
+  base: Revision<T> | undefined,
+  published: Revision<T>,
   since: number | null,
 ): Snapshot<T> | Delta | null {
-  if (since === version) {
+  if (since === published.version) {
     return null;
   }
 
-  if (
-    typeof since === "number" &&
-    since === store.version &&
-    store.raw !== undefined
-  ) {
-    return { version, since, ops: diffState(store.raw, published) };
+  if (base !== undefined && since === base.version) {
+    return {
+      version: published.version,
+      since,
+      ops: diffState(base.value, published.value),
+    };
   }
 
-  return { version, value: published };
+  return { version: published.version, value: published.value };
 }

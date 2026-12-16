@@ -25,7 +25,6 @@ import { Membership } from "./membership.ts";
 import { PubSub } from "./pubsub.ts";
 import { Router, maxHopsLimit } from "./router.ts";
 import { Transport } from "./transport.ts";
-import { Watcher } from "./watcher.ts";
 import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
 import { maxEnvelopeSize } from "./codec.ts";
@@ -37,7 +36,7 @@ import {
   upChange,
 } from "./frame.ts";
 import { chunk } from "./chunk.ts";
-import { isInstanceMeta } from "./registry.ts";
+import { Registry, isInstanceMeta } from "./registry.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { WaitOptions } from "./timeout.ts";
 import type { LinkCloseReason } from "./nodelink.ts";
@@ -55,6 +54,7 @@ import type { Change } from "./envelope.ts";
 import type {
   Instance,
   InstanceMeta,
+  InstanceView,
   WatchEvent,
   WatchHandler,
 } from "./registry.ts";
@@ -174,17 +174,18 @@ export class Node implements Provider {
     isolate: { onError: rethrowAsync },
   });
 
+  private readonly registry = new Registry(this.epoch.child(), (error) =>
+    reportError(this.events, error),
+  );
+  readonly instances: InstanceView = this.registry;
   private readonly nodeLocal = new NodeLocal(
     this.nodeId,
     this.epoch.child(),
+    this.registry,
     (error) => reportError(this.events, error),
   );
   private readonly nodeLinks: NodeLink[] = [];
   private readonly nodeHub: NodeHub;
-  private readonly watcher = new Watcher(
-    this.epoch.child(),
-    (error) => reportError(this.events, error),
-  );
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly dialer: Dialer;
@@ -212,7 +213,8 @@ export class Node implements Provider {
   private readonly pendingUps = new Map<string, NodeMember>();
   private readonly pendingDowns = new Set<string>();
   private gossip: ReturnType<typeof setTimeout> | undefined;
-  private draining = false;
+
+  private readonly accepting = this.epoch.child();
 
   constructor(config: NodeConfig) {
     this.cluster = config.cluster;
@@ -229,8 +231,6 @@ export class Node implements Provider {
     }
 
     this.passive = passive;
-
-    this.watcher.addSource(this.nodeLocal);
 
     this.callTimeout =
       config.callTimeout !== undefined ? config.callTimeout : 5000;
@@ -381,10 +381,9 @@ export class Node implements Provider {
       local: this.nodeLocal,
       maxHops: this.maxHops,
       callTimeout: this.callTimeout,
-      links: () => this.nodeLinks,
-      hubLinks: () => this.nodeHub.links,
-      instances: (service) => this.watcher.instances(service),
-      watch: (service, handler) => this.watcher.watch(service, handler),
+      links: () => [...this.nodeLinks, ...this.nodeHub.links],
+      instances: (service) => this.instances.instances(service),
+      watch: (service, handler) => this.instances.watch(service, handler),
     });
 
     const multicast =
@@ -411,6 +410,7 @@ export class Node implements Provider {
 
     this.nodeHub = new NodeHub({
       epoch: this.epoch.child(),
+      registry: this.registry,
       secret: this.secret,
       provider: this,
       startup: this.startup,
@@ -458,8 +458,7 @@ export class Node implements Provider {
     );
     this.nodeHub.events.on("drop", (error) => this.reportDrop(error));
 
-    this.watcher.addSource(this.nodeHub);
-    this.watcher.watch((event) => this.relay(event));
+    this.instances.watch((event) => this.relay(event));
 
     if (config.discovery) {
       void this.discovery.startUnix();
@@ -477,14 +476,14 @@ export class Node implements Provider {
   }
 
   get isOpen() {
-    return this.epoch.live && !this.draining;
+    return this.accepting.live;
   }
 
   registrations() {
-    return this.watcher.instances();
+    return this.instances.instances();
   }
 
-  has(service: string) {
+  hasLocal(service: string) {
     return this.nodeLocal.has(service);
   }
 
@@ -514,7 +513,7 @@ export class Node implements Provider {
       nodeId: this.nodeId,
       startup: this.startup,
       cluster: this.cluster,
-      services: this.watcher.instances(),
+      services: this.instances.instances(),
       members: this.membership.snapshot(),
       links: [...this.nodeLinks, ...this.nodeHub.links].map((nodeLink) =>
         this.linkInfo(nodeLink),
@@ -794,8 +793,8 @@ export class Node implements Provider {
     this.checkOpen();
 
     return typeof service === "function"
-      ? this.watcher.watch(service)
-      : this.watcher.watch(service, handler as WatchHandler);
+      ? this.instances.watch(service)
+      : this.instances.watch(service, handler as WatchHandler);
   }
 
   waitFor(service: string, options: WaitOptions = {}) {
@@ -868,7 +867,7 @@ export class Node implements Provider {
 
     assertTimeout(options.drain);
 
-    this.draining = true;
+    this.accepting.abort();
 
     this.nodeLocal.drain();
 
@@ -1005,7 +1004,7 @@ export class Node implements Provider {
   private checkOpen() {
     this.checkNotClosed();
 
-    if (this.draining) {
+    if (!this.accepting.live) {
       throw new SwarmError("rejected", "CLOSED", "node is draining", false);
     }
   }
@@ -1043,6 +1042,7 @@ export class Node implements Provider {
   ) {
     const nodeLink = new NodeLink(link, {
       epoch: this.epoch.child(),
+      registry: this.registry,
       provider: this,
       startup: this.startup,
       secret: this.secret,
@@ -1062,7 +1062,6 @@ export class Node implements Provider {
     }
 
     this.nodeLinks.push(nodeLink);
-    this.watcher.addSource(nodeLink);
 
     nodeLink.events.on("open", (peer) => {
       if (expected !== undefined && peer !== expected) {
@@ -1244,7 +1243,6 @@ export class Node implements Provider {
       }
     }
 
-    this.watcher.removeSource(nodeLink);
     this.membership.linkDown(nodeLink.peerId);
   }
 

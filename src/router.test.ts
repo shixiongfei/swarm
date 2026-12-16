@@ -13,6 +13,7 @@ import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { NodeLocal } from "./nodelocal.ts";
+import { Registry } from "./registry.ts";
 import { Router } from "./router.ts";
 import { SwarmError } from "./errors.ts";
 import type { NodeLink } from "./nodelink.ts";
@@ -74,12 +75,11 @@ function fakeLink(
 function makeRouter(options: {
   local?: NodeLocal;
   links?: NodeLink[];
-  hubLinks?: NodeLink[];
   instances?: Instance[];
   maxHops?: number;
   callTimeout?: number;
 }) {
-  const local = options.local ?? new NodeLocal("self", createEpoch());
+  const local = options.local ?? new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
   const instances = options.instances ?? [];
   const handlers = new Map<string, WatchHandler[]>();
 
@@ -89,7 +89,6 @@ function makeRouter(options: {
     maxHops: options.maxHops !== undefined ? options.maxHops : 8,
     callTimeout: options.callTimeout !== undefined ? options.callTimeout : 1000,
     links: () => options.links ?? [],
-    hubLinks: () => options.hubLinks ?? [],
     instances: (service) =>
       instances.filter((instance) => instance.service === service),
     watch: (service, handler) => {
@@ -128,7 +127,7 @@ function makeRouter(options: {
 
 describe("Router", () => {
   test("invokes a local service when no link serves it", async () => {
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
 
     register(local, "math", { add: (_ctx, a: number, b: number) => a + b });
 
@@ -138,7 +137,7 @@ describe("Router", () => {
   });
 
   test("targets this node without touching links", async () => {
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
 
     register(local, "math", { add: () => 7 });
 
@@ -161,7 +160,7 @@ describe("Router", () => {
   });
 
   test("resolves a synchronous local handler", async () => {
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
 
     register(local, "math", { add: () => 42 });
 
@@ -184,7 +183,7 @@ describe("Router", () => {
   });
 
   test("does not forward a not-found thrown by a local handler", () => {
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
 
     register(local, "boom", {
       fail: () => {
@@ -261,6 +260,53 @@ describe("Router", () => {
     assert.equal(a.calls.length, 0);
     assert.equal(b.calls.length, 1);
     assert.equal(b.calls[0].target, "b");
+  });
+
+  test("reaches a direct peer when no link claims ownership of the target", async () => {
+    const a = fakeLink("a", () => false);
+    const target = fakeLink("b", () => false);
+    const { router } = makeRouter({ links: [a, target] });
+
+    await router.invoke("math", "add", [], undefined, undefined, undefined, "b");
+
+    assert.equal(a.calls.length, 0);
+    assert.equal(target.calls.length, 1);
+    assert.equal(target.calls[0].peer, "b");
+    assert.equal(target.calls[0].target, "b");
+  });
+
+  test("never bounces a relayed call back to the source peer", async () => {
+    const source = fakeLink("a", ["math"]);
+    const other = fakeLink("b", ["math"]);
+    const { router } = makeRouter({ links: [source, other] });
+
+    assert.throws(
+      () => router.invoke("math", "add", [], undefined, undefined, source, "a"),
+      (error: SwarmError) => error.code === "NOT_FOUND",
+    );
+
+    assert.equal(source.calls.length, 0);
+    assert.equal(other.calls.length, 0);
+  });
+
+  test("a call from one link still reaches links that own the target", async () => {
+    const source = fakeLink("a", ["math"]);
+    const owner = fakeLink("b", ["math"]);
+    const { router } = makeRouter({ links: [source, owner] });
+
+    await router.invoke(
+      "math",
+      "add",
+      [],
+      undefined,
+      undefined,
+      source,
+      "b",
+    );
+
+    assert.equal(source.calls.length, 0);
+    assert.equal(owner.calls.length, 1);
+    assert.equal(owner.calls[0].target, "b");
   });
 
   test("waits for the owner that takes over the service", async () => {
@@ -340,7 +386,7 @@ describe("Router", () => {
   });
 
   test("callAll invokes local and remote instances and isolates failures", async () => {
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
     const failure = new Error("boom");
 
     register(local, "math", {
@@ -403,7 +449,7 @@ describe("Router", () => {
 
   test("rejects a call whose signal already aborted", async () => {
     let executed = 0;
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
 
     register(local, "math", {
       add: () => {
@@ -481,7 +527,7 @@ describe("Router", () => {
   });
 
   test("charges the hop's elapsed time to a local call", async () => {
-    const local = new NodeLocal("self", createEpoch());
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
 
     register(local, "math", {
       add: async () => {

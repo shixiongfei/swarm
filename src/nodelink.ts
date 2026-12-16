@@ -14,7 +14,7 @@ import { isRetriable, SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
-import { Registry } from "./registry.ts";
+import type { Registry } from "./registry.ts";
 import { signToken, verifyToken } from "./token.ts";
 import { changesFrame, frame, upChange } from "./frame.ts";
 import { chunk } from "./chunk.ts";
@@ -79,6 +79,7 @@ export type NodeLinkConfig = {
   maxInbound?: number;
   maxInboundTimeout?: number;
   epoch: Epoch;
+  registry: Registry;
   onError?: (error: unknown) => void;
 };
 
@@ -173,11 +174,11 @@ export class NodeLink implements Observable {
           }
 
           if (change.t === "up") {
-            this.registry.add(change.service, change.from, change.meta);
+            this.registry.assert(this, change.service, change.from, change.meta);
             continue;
           }
 
-          const instance = this.registry.remove(change.service, change.from);
+          const instance = this.registry.retract(this, change.service, change.from);
 
           if (instance !== undefined) {
             this.events.emit("down", instance, this.peer === change.from);
@@ -388,7 +389,7 @@ export class NodeLink implements Observable {
     this.onError =
       config.onError !== undefined ? config.onError : rethrowAsync;
     this.epoch = config.epoch;
-    this.registry = new Registry(this.epoch.child());
+    this.registry = config.registry;
     this.link = link;
     this.provider = config.provider;
     this.startup = config.startup;
@@ -521,37 +522,45 @@ export class NodeLink implements Observable {
       return;
     }
 
-    this.registry.remove(instance.service, instance.nodeId);
+    this.registry.retract(this, instance.service, instance.nodeId);
   }
 
   lookup(service: string) {
-    return this.registry.lookup(service);
+    return this.registry.from(this, service);
   }
 
   instances() {
-    return this.registry.snapshot();
+    return this.registry.from(this);
   }
 
   has(service: string, nodeId?: string) {
-    return this.registry.has(service, nodeId);
+    return this.registry.from(this, service).some((item) =>
+      nodeId === undefined ? true : item.nodeId === nodeId,
+    );
   }
 
   owned(service: string, nodeId?: string) {
-    return this.registry.owned(service, nodeId);
+    return this.registry
+      .from(this, service)
+      .some(
+        (item) =>
+          item.meta.phase === "owner" &&
+          (nodeId === undefined || item.nodeId === nodeId),
+      );
   }
 
   watch(handler: WatchHandler): () => void;
   watch(service: string, handler: WatchHandler): () => void;
   watch(service: string | WatchHandler, handler?: WatchHandler) {
     if (typeof service === "function") {
-      return this.registry.watch(service);
+      return this.registry.watchSource(this, service);
     }
 
     if (handler === undefined) {
       throw new SwarmError("rejected", "REJECTED", "watch handler is required");
     }
 
-    return this.registry.watch(service, handler);
+    return this.registry.watchSource(this, service, handler);
   }
 
   call(
@@ -991,7 +1000,7 @@ export class NodeLink implements Observable {
     }
 
     this.events.emit("close");
-    this.registry.close();
+    this.registry.forget(this);
   }
 
   private closeError() {
