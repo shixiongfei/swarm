@@ -468,6 +468,41 @@ describe("Service", () => {
     }
   });
 
+  test("runs the start disposer when stopped while priming", async (t) => {
+    const node = new Node({ cluster: "service-prime-stop" });
+
+    t.after(() => node.close());
+
+    let dispose = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const primed = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+
+    const starting = createService(node, {
+      name: "db",
+      prime: async () => {
+        started();
+        await gate;
+      },
+      start: () => () => {
+        dispose += 1;
+      },
+      setup: () => ({ ping: () => "pong" }),
+    });
+
+    await primed;
+    node.close();
+    release();
+    await starting;
+
+    assert.equal(dispose, 1);
+  });
+
   test("keeps the retriable flag written by the setup", async (t) => {
     const node = new Node({ cluster: "service" });
 

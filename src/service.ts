@@ -176,6 +176,9 @@ class ServiceImpl<M extends Methods> implements Service {
 
       this.unsubscribes.push(node.events.on("close", () => this.stop()));
 
+      this.stopStart = this.options.start?.(node, () => this.recheck());
+      this.requested = false;
+
       if (this.options.prime !== undefined) {
         await this.options.prime(node);
 
@@ -183,9 +186,6 @@ class ServiceImpl<M extends Methods> implements Service {
           return this;
         }
       }
-
-      this.stopStart = this.options.start?.(node, () => this.recheck());
-      this.requested = false;
 
       const failure = await this.runEvaluate();
 

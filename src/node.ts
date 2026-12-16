@@ -1032,7 +1032,9 @@ export class Node implements Provider {
         if (this.nodeId > peer) {
           for (const outbound of this.nodeLinks.filter(
             (existing) =>
-              existing.link !== nodeLink && existing.link.peerId === peer,
+              existing.link !== nodeLink &&
+              existing.link.peerId === peer &&
+              existing.addr !== undefined,
           )) {
             this.dropDialed(outbound.link);
           }
