@@ -14,15 +14,6 @@ import { describe, test } from "node:test";
 import { createEpoch } from "./epoch.ts";
 
 describe("epoch", () => {
-  test("assigns a strictly increasing id to every epoch", () => {
-    const first = createEpoch();
-    const second = createEpoch();
-    const child = first.child();
-
-    assert.ok(second.id > first.id);
-    assert.ok(child.id > second.id);
-  });
-
   test("a child stays live while its parent is live", () => {
     const parent = createEpoch();
     const child = parent.child();
@@ -111,17 +102,11 @@ describe("epoch", () => {
     const first = parent.child();
     const second = parent.child();
 
-    assert.deepEqual(
-      parent.children().map((child) => child.id),
-      [first.id, second.id],
-    );
+    assert.deepEqual(parent.children(), [first, second]);
 
     first.abort();
 
-    assert.deepEqual(
-      parent.children().map((child) => child.id),
-      [second.id],
-    );
+    assert.deepEqual(parent.children(), [second]);
   });
 
   test("aborting a parent clears its children and new children are born aborted", () => {

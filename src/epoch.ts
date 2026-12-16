@@ -10,7 +10,6 @@
  */
 
 export interface Epoch {
-  readonly id: number;
   readonly signal: AbortSignal;
   readonly live: boolean;
   readonly ended: boolean;
@@ -20,10 +19,7 @@ export interface Epoch {
   abort(): void;
 }
 
-let nextId = 1;
-
 class EpochImpl implements Epoch {
-  readonly id: number;
   readonly signal: AbortSignal;
   readonly parent?: EpochImpl;
 
@@ -33,7 +29,6 @@ class EpochImpl implements Epoch {
   private self = false;
 
   constructor(parent?: EpochImpl, signal?: AbortSignal) {
-    this.id = nextId++;
     this.parent = parent;
     this.signal = this.controller.signal;
     if (parent !== undefined) {
