@@ -11,12 +11,12 @@
 
 import { assertEncodable } from "./codec.ts";
 import { diffState } from "./delta.ts";
-import { SwarmError, isRetriable } from "./errors.ts";
-import { reportError } from "./events.ts";
-import { sharedTopic } from "./feed.ts";
-import { createStore, snapshotMethod, snapshotReply } from "./store.ts";
+import { SwarmError } from "./errors.ts";
+import { createReplica } from "./replica.ts";
+import { sharedTopic, snapshotReply } from "./store.ts";
 import type { Delta, StateOp } from "./delta.ts";
 import type { Revision, Snapshot } from "./store.ts";
+import type { Replica } from "./replica.ts";
 import type { CallContext, Methods } from "./nodelocal.ts";
 import type { Node } from "./node.ts";
 import type { WatchEvent } from "./registry.ts";
@@ -57,13 +57,21 @@ export function createOwnerService<T, M extends Methods>(
   resetState = false,
 ): ServiceOptions<M> & { state: () => StateApi<T> } {
   const topic = sharedTopic(name);
-  const store = createStore<T>();
 
+  let replica: Replica<T> | undefined;
   let host: Node | undefined;
   let wasSole = false;
   let publish: ((snapshot?: boolean) => void) | undefined;
   let active: StateApi<T> | undefined;
   let frame: ((since: number | null) => Snapshot<T> | Delta | null) | undefined;
+
+  const ensureReplica = (node: Node) => {
+    if (replica === undefined) {
+      replica = createReplica<T>(node, name);
+    }
+
+    return replica;
+  };
 
   const best = (node: Node) => {
     let winner: { nodeId: string; startup: number } | undefined;
@@ -83,45 +91,10 @@ export function createOwnerService<T, M extends Methods>(
     return winner;
   };
 
-  const report = (node: Node, failure: unknown) => {
-    if (isRetriable(failure)) {
-      return;
-    }
-
-    reportError(
-      node.events,
-      failure instanceof Error ? failure : new Error(String(failure)),
-    );
-  };
-
-  const refresh = () => {
-    const node = host;
-
-    if (node === undefined || !node.isOpen) {
-      return;
-    }
-
-    const settle = (failure: unknown) => {
-      if (host !== node || !node.isOpen) {
-        return;
-      }
-
-      report(node, failure);
-    };
-
-    try {
-      node.call(name, snapshotMethod).then((snapshot) => {
-        if (host === node) {
-          store.apply(snapshot);
-        }
-      }, settle);
-    } catch (error) {
-      settle(error);
-    }
-  };
-
   const prime = async (node: Node) => {
-    if (store.raw !== undefined) {
+    const current = ensureReplica(node);
+
+    if (current.revision !== undefined) {
       return;
     }
 
@@ -133,11 +106,7 @@ export function createOwnerService<T, M extends Methods>(
       return;
     }
 
-    try {
-      store.apply(await node.call(name, snapshotMethod));
-    } catch (failure) {
-      report(node, failure);
-    }
+    await current.sync();
   };
 
   const teardown = () => {
@@ -167,10 +136,13 @@ export function createOwnerService<T, M extends Methods>(
     if (
       event.type === "up" &&
       event.instance.nodeId !== host?.nodeId &&
-      event.instance.meta.phase === "owner" &&
-      store.raw === undefined
+      event.instance.meta.phase === "owner"
     ) {
-      refresh();
+      const current = replica;
+
+      if (current !== undefined && current.revision === undefined) {
+        void current.sync();
+      }
     }
 
     wasSole = sole();
@@ -181,19 +153,25 @@ export function createOwnerService<T, M extends Methods>(
   };
 
   const setup = async ({ node }: { node: Node }) => {
+    const currentReplica = ensureReplica(node);
     let current!: T;
     let published: Revision<T>;
     let force = true;
     let dirty = false;
     let scheduled = false;
 
-    if (store.raw !== undefined && !resetState) {
-      current = store.raw;
-      published = { version: store.version, value: current };
+    const base = currentReplica.revision;
+
+    if (base !== undefined && !resetState) {
+      current = base.value;
+      published = { version: base.version, value: current };
     } else {
       current = await initial();
+
+      const latest = currentReplica.revision;
+
       published = {
-        version: store.raw === undefined ? stamp(0) : stamp(store.version),
+        version: latest === undefined ? stamp(0) : stamp(latest.version),
         value: current,
       };
     }
@@ -289,14 +267,7 @@ export function createOwnerService<T, M extends Methods>(
     };
 
     active = state;
-    frame = (since) =>
-      snapshotReply(
-        store.raw === undefined
-          ? undefined
-          : { version: store.version, value: store.raw },
-        published,
-        since,
-      );
+    frame = (since) => snapshotReply(currentReplica.revision, published, since);
 
     return (await buildMethods(node, state)) as M;
   };
@@ -359,6 +330,8 @@ export function createOwnerService<T, M extends Methods>(
       return active;
     },
     start: (node, recheck) => {
+      const currentReplica = ensureReplica(node);
+
       host = node;
       wasSole = false;
       publish = undefined;
@@ -373,20 +346,20 @@ export function createOwnerService<T, M extends Methods>(
           return;
         }
 
-        if (store.apply(input) === "gap") {
-          refresh();
-        }
+        currentReplica.receive(input);
       });
 
       return () => {
         unwatch();
         unsubscribe();
 
+        currentReplica.close();
+        replica = undefined;
+
         host = undefined;
         wasSole = false;
         publish = undefined;
         active = undefined;
-        store.reset();
       };
     },
   };

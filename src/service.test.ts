@@ -15,7 +15,8 @@ import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { createEpoch } from "./epoch.ts";
 import { createService, defineService } from "./service.ts";
-import { createFeed, sharedTopic } from "./feed.ts";
+import { createFeed } from "./feed.ts";
+import { sharedTopic } from "./store.ts";
 import { isSnapshot, snapshotMethod } from "./store.ts";
 import type { CallResult } from "./router.ts";
 import {

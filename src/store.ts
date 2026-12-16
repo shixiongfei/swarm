@@ -15,6 +15,8 @@ import type { Delta } from "./delta.ts";
 
 export const snapshotMethod = "$snapshot";
 
+export const sharedTopic = (name: string) => `$swarm:${name}`;
+
 export type Snapshot<T> = {
   version: number;
   value: T;

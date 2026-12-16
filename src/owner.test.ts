@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createOwnerService } from "./owner.ts";
+import { createEpoch } from "./epoch.ts";
 import { snapshotMethod } from "./store.ts";
 import { waitFor } from "./testutil.ts";
 import type { Node } from "./node.ts";
@@ -36,6 +37,7 @@ function fakeNode(nodeId: string) {
 
   const node = {
     nodeId,
+    epoch: createEpoch(),
     isOpen: true,
     isClosed: false,
     instances: {

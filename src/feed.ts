@@ -9,14 +9,11 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { isRetriable } from "./errors.ts";
 import { reportError } from "./events.ts";
 import { readonly } from "./object.ts";
-import { createStore, snapshotMethod } from "./store.ts";
-import type { Epoch } from "./epoch.ts";
+import { createReplica } from "./replica.ts";
 import type { Node } from "./node.ts";
-
-export const sharedTopic = (name: string) => `$swarm:${name}`;
+import type { Replica } from "./replica.ts";
 
 export type View<T> = {
   value: T | undefined;
@@ -29,8 +26,6 @@ export type Feed<T> = {
   hasValue: boolean;
   ready: Promise<void>;
   views: Set<View<T>>;
-  pulling?: Promise<void>;
-  resolveReady(): void;
   start(): void;
   stop(): void;
   apply(input: unknown): void;
@@ -51,32 +46,70 @@ export function createFeed<T>(
     });
 
   let ready = armReady();
+  let started = false;
+  let replica: Replica<T> | undefined;
 
   const unsubscribes: Array<() => void> = [];
-  const store = createStore<T>();
-  let repull = false;
-  let epoch: Epoch | undefined;
 
-  const feed: Feed<T> = {
+  let feed!: Feed<T>;
+
+  const openReplica = () => {
+    replica = createReplica<T>(node, name, {
+      onUpdate: (value, changed) => {
+        feed.hasValue = true;
+        settleReady();
+
+        if (!changed) {
+          return;
+        }
+
+        const current = readonly(value as T);
+
+        feed.value = current;
+
+        for (const view of feed.views) {
+          view.value = current;
+
+          for (const handler of view.handlers) {
+            try {
+              handler(current);
+            } catch (error) {
+              reportError(node.events, error);
+            }
+          }
+        }
+      },
+      onError: (error) => {
+        for (const view of feed.views) {
+          try {
+            view.onError?.(error);
+          } catch (thrown) {
+            reportError(node.events, thrown);
+          }
+        }
+      },
+    });
+  };
+
+  feed = {
     value: undefined,
     hasValue: false,
     ready,
     views: new Set(),
 
-    resolveReady: () => settleReady(),
-
     start() {
-      if (epoch !== undefined) {
+      if (started) {
         return;
       }
 
-      epoch = node.epoch.child();
+      started = true;
+      openReplica();
 
       unsubscribes.push(
-        node.subscribe(topic, feed.apply),
+        node.subscribe(topic, (input) => replica?.receive(input)),
         node.watch(name, (event) => {
           if (event.type === "up" && event.instance.meta.phase === "owner") {
-            void feed.pull();
+            void replica?.sync();
           }
         }),
         node.events.on("close", feed.dispose),
@@ -84,11 +117,9 @@ export function createFeed<T>(
     },
 
     stop() {
-      epoch?.abort();
-      epoch = undefined;
-
-      feed.pulling = undefined;
-      repull = false;
+      started = false;
+      replica?.close();
+      replica = undefined;
 
       for (const unsubscribe of unsubscribes) {
         unsubscribe();
@@ -96,123 +127,20 @@ export function createFeed<T>(
 
       unsubscribes.length = 0;
 
-      store.reset();
-
       feed.hasValue = false;
       ready = armReady();
       feed.ready = ready;
     },
 
     apply(input) {
-      if (epoch === undefined) {
-        return;
-      }
-
-      const before = store.raw;
-      const result = store.apply(input);
-
-      if (result === "gap") {
-        if (feed.pulling !== undefined) {
-          repull = true;
-        }
-
-        void feed.pull();
-        return;
-      }
-
-      if (result !== "applied") {
-        return;
-      }
-
-      feed.hasValue = true;
-      feed.resolveReady();
-
-      if (store.raw === before) {
-        return;
-      }
-
-      const value = readonly(store.raw as T);
-
-      feed.value = value;
-
-      for (const view of feed.views) {
-        view.value = value;
-
-        for (const handler of view.handlers) {
-          try {
-            handler(value);
-          } catch (error) {
-            reportError(node.events, error);
-          }
-        }
-      }
+      replica?.receive(input);
     },
 
     pull() {
-      if (feed.pulling !== undefined) {
-        return feed.pulling;
-      }
-
-      if (epoch === undefined) {
-        return Promise.resolve();
-      }
-
-      const since = store.raw === undefined ? null : store.version;
-      const cycle = epoch.child();
-
-      const task = node
-        .call(name, snapshotMethod, [since], { signal: cycle.signal })
-        .then(
-          (snapshot) => {
-            if (!cycle.live) {
-              return;
-            }
-
-            feed.apply(snapshot);
-          },
-          (failure: unknown) => {
-            if (!cycle.live) {
-              return;
-            }
-
-            const error =
-              failure instanceof Error ? failure : new Error(String(failure));
-
-            if (!isRetriable(error)) {
-              reportError(node.events, error);
-            }
-
-            for (const view of feed.views) {
-              try {
-                view.onError?.(error);
-              } catch (thrown) {
-                reportError(node.events, thrown);
-              }
-            }
-          },
-        );
-
-      feed.pulling = task;
-
-      void task.then(() => {
-        cycle.abort();
-
-        if (feed.pulling === task) {
-          feed.pulling = undefined;
-
-          if (repull) {
-            repull = false;
-            void feed.pull();
-          }
-        }
-      });
-
-      return task;
+      return replica?.sync() ?? Promise.resolve();
     },
 
     dispose() {
-      repull = false;
-
       feed.stop();
 
       feed.value = undefined;

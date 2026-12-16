@@ -10,7 +10,8 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import { createFeed, sharedTopic } from "./feed.ts";
+import { createFeed } from "./feed.ts";
+import { sharedTopic } from "./store.ts";
 import { toArray } from "./object.ts";
 import { withTimeout } from "./timeout.ts";
 import type { Feed, View } from "./feed.ts";
@@ -102,7 +103,7 @@ export function createFollow<T, M extends Methods>(
     feed === undefined ? undefined : open(node, feed, options, feeds);
   const view = opened?.view;
 
-  if (feed !== undefined && !feed.hasValue && !feed.pulling) {
+  if (feed !== undefined && !feed.hasValue) {
     void feed.pull();
   }
 
@@ -228,7 +229,7 @@ export function createFollow<T, M extends Methods>(
 
       if (feed.hasValue || feed.value !== undefined) {
         deliver(feed.value as T);
-      } else if (!feed.pulling) {
+      } else {
         void feed.pull();
       }
 
