@@ -10,8 +10,13 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import { withTimeout } from "./timeout.ts";
-import { isLoopback, normalizePath, parseUrl } from "./address.ts";
+import { cancelled, withTimeout } from "./timeout.ts";
+import {
+  isLoopback,
+  normalizePath,
+  parseUrl,
+  parseUrlObject,
+} from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
 import type { Client } from "./client.ts";
@@ -41,6 +46,29 @@ export type TransportOptions = {
   ) => NodeLink | void;
   onError: (error: unknown) => void;
   epoch: Epoch;
+  seeds?: Array<string | URL>;
+};
+
+type Seed = {
+  key: string;
+  label: string;
+};
+
+function readSeed(seed: string | URL): Seed {
+  const url = parseUrlObject(seed);
+  const key = String(seed);
+
+  if (url.username === "" && url.password === "") {
+    return { key, label: key };
+  }
+
+  return { key, label: `${url.protocol}//${url.host}${url.pathname}` };
+}
+
+type Dial = {
+  addr: string;
+  client?: Client;
+  pending?: Promise<NodeLink | undefined>;
 };
 
 export class Transport {
@@ -50,13 +78,9 @@ export class Transport {
   private readonly onError: TransportOptions["onError"];
   private readonly epoch: Epoch;
   private readonly servers: Server[] = [];
-  private readonly clients: Client[] = [];
-  private readonly outbound = new Map<string, Client>();
   private readonly attached = new Map<Client, NodeLink>();
-  private readonly pendingConnects = new Map<
-    string,
-    Promise<NodeLink | undefined>
-  >();
+  private readonly dials = new Map<string, Dial>();
+  private readonly seedList: Seed[];
 
   constructor(options: TransportOptions) {
     this.nodeId = options.nodeId;
@@ -64,6 +88,43 @@ export class Transport {
     this.attach = options.attach;
     this.onError = options.onError;
     this.epoch = options.epoch;
+    this.seedList = (options.seeds ?? []).map(readSeed);
+  }
+
+  addSeed(seed: string | URL) {
+    const parsed = readSeed(seed);
+
+    if (!this.seedList.some((existing) => existing.key === parsed.key)) {
+      this.seedList.push(parsed);
+    }
+
+    void this.dial(parsed.key);
+  }
+
+  removeSeed(seed: string | URL) {
+    const target = String(seed);
+    const index = this.seedList.findIndex(
+      (existing) => existing.key === target,
+    );
+
+    if (index >= 0) {
+      this.seedList.splice(index, 1);
+      this.drop(target);
+    }
+  }
+
+  listSeeds() {
+    return this.seedList.map((seed) => seed.label);
+  }
+
+  discover() {
+    for (const seed of this.seedList) {
+      void this.dial(seed.key);
+    }
+  }
+
+  has(addr: string) {
+    return this.dials.has(addr);
   }
 
   async open(url: string | URL, options: ListenOptions = {}) {
@@ -102,19 +163,43 @@ export class Transport {
 
   async connect(url: string | URL, options: WsClientOptions = {}) {
     const addr = String(url);
-    const pending = this.pendingConnects.get(addr);
+    const existing = this.dials.get(addr);
 
-    if (pending !== undefined) {
-      return await withTimeout(pending, { signal: options.signal });
+    if (existing !== undefined) {
+      if (existing.pending !== undefined) {
+        return await withTimeout(existing.pending, {
+          signal: options.signal,
+        });
+      }
+
+      if (existing.client !== undefined) {
+        const client = existing.client;
+
+        await client.connect();
+
+        const link = this.attached.get(client);
+
+        if (link !== undefined) {
+          return link;
+        }
+
+        this.discard(existing, client);
+      } else if (this.dials.get(addr) === existing) {
+        this.dials.delete(addr);
+      }
     }
 
-    const connecting = this.connectOnce(addr, url, options).finally(() => {
-      this.pendingConnects.delete(addr);
-    });
+    return await this.begin(addr, url, options);
+  }
 
-    this.pendingConnects.set(addr, connecting);
+  async dial(addr: string, expected?: string) {
+    if (this.dials.has(addr)) {
+      return;
+    }
 
-    return await connecting;
+    try {
+      await this.begin(addr, addr, {}, expected);
+    } catch {}
   }
 
   async createClient(
@@ -171,47 +256,30 @@ export class Transport {
     return client;
   }
 
-  track(client: Client, addr: string) {
-    this.clients.push(client);
-    this.outbound.set(addr, client);
-  }
-
-  untrack(client: Client) {
-    const index = this.clients.indexOf(client);
-
-    if (index >= 0) {
-      this.clients.splice(index, 1);
-    }
-
-    this.attached.delete(client);
-
-    for (const [addr, existing] of this.outbound) {
-      if (existing === client) {
-        this.outbound.delete(addr);
-      }
-    }
-  }
-
   drop(addr: string) {
-    const client = this.outbound.get(addr);
+    const record = this.dials.get(addr);
 
-    if (client === undefined) {
+    if (record === undefined) {
       return;
     }
 
-    this.untrack(client);
-    client.close();
+    this.dials.delete(addr);
+
+    if (record.client === undefined) {
+      return;
+    }
+
+    this.attached.delete(record.client);
+    record.client.close();
   }
 
   dispose() {
     this.epoch.abort();
 
-    for (const client of this.clients) {
-      client.close();
+    for (const addr of [...this.dials.keys()]) {
+      this.drop(addr);
     }
 
-    this.clients.length = 0;
-    this.outbound.clear();
     this.attached.clear();
 
     for (const server of this.servers) {
@@ -221,55 +289,86 @@ export class Transport {
     this.servers.length = 0;
   }
 
-  private async connectOnce(
+  private begin(
     addr: string,
     url: string | URL,
     options: WsClientOptions,
-  ) {
-    const existing = this.outbound.get(addr);
+    expected?: string,
+  ): Promise<NodeLink | undefined> {
+    const record: Dial = { addr };
 
-    if (existing !== undefined) {
-      await existing.connect();
+    this.dials.set(addr, record);
 
-      const attached = this.attached.get(existing);
+    const pending = this.dialOnce(record, url, options, expected).finally(
+      () => {
+        record.pending = undefined;
+      },
+    );
 
-      if (attached !== undefined) {
-        return attached;
-      }
+    record.pending = pending;
 
-      this.untrack(existing);
-      existing.close();
+    return pending;
+  }
+
+  private async dialOnce(
+    record: Dial,
+    url: string | URL,
+    options: WsClientOptions,
+    expected?: string,
+  ): Promise<NodeLink | undefined> {
+    let client: Client;
+
+    try {
+      client = await this.createClient(url, options, expected);
+    } catch (error) {
+      this.clear(record);
+      throw error;
     }
-
-    const client = await this.createClient(url, options);
 
     if (!this.epoch.live) {
       client.close();
+      this.clear(record);
       throw new SwarmError("rejected", "CLOSED", "node is closed", false);
     }
 
-    this.track(client, addr);
+    if (this.dials.get(record.addr) !== record) {
+      client.close();
+      throw cancelled();
+    }
+
+    record.client = client;
 
     if (options.signal !== undefined) {
       options.signal.addEventListener(
         "abort",
-        () => this.untrack(client),
+        () => this.discard(record, client),
         { once: true },
       );
     }
 
     try {
       await client.connect();
-    } catch (err) {
+    } catch (error) {
       if (options.reconnect === false || options.signal?.aborted) {
-        this.untrack(client);
-        client.close();
+        this.discard(record, client);
       }
 
-      throw err;
+      throw error;
     }
 
     return this.attached.get(client);
+  }
+
+  private clear(record: Dial) {
+    if (this.dials.get(record.addr) === record) {
+      this.dials.delete(record.addr);
+    }
+  }
+
+  private discard(record: Dial, client: Client) {
+    this.attached.delete(client);
+    this.clear(record);
+    client.close();
   }
 
   private remember(client: Client, nodeLink: NodeLink | void) {
@@ -316,12 +415,7 @@ export class Transport {
       }
 
       const { TcpServer } = await import("./tcpserver.ts");
-      const tcpServer = new TcpServer(
-        host,
-        port,
-        this.epoch.child(),
-        backlog,
-      );
+      const tcpServer = new TcpServer(host, port, this.epoch.child(), backlog);
 
       tcpServer.events.on("online", (socket) => {
         this.join(
@@ -340,17 +434,12 @@ export class Transport {
     }
 
     const { WsServer } = await import("./wsserver.ts");
-    const wsServer = new WsServer(
-      host,
-      port,
-      this.epoch.child(),
-      {
-        backlog,
-        path: listenPath,
-        server,
-        tls,
-      },
-    );
+    const wsServer = new WsServer(host, port, this.epoch.child(), {
+      backlog,
+      path: listenPath,
+      server,
+      tls,
+    });
 
     wsServer.events.on("online", (socket, remoteAddress) => {
       this.join(

@@ -18,7 +18,6 @@ import { isAdvertisable, normalizePath, parseUrl } from "./address.ts";
 import { NodeLocal } from "./nodelocal.ts";
 import { LinkPort } from "./linkport.ts";
 import { NodeLink } from "./nodelink.ts";
-import { Dialer } from "./dialer.ts";
 import { Discovery } from "./discovery.ts";
 import { Membership } from "./membership.ts";
 import { PubSub } from "./pubsub.ts";
@@ -193,7 +192,6 @@ export class Node implements Provider {
   private readonly nodeLinks: NodeLinkEntry[] = [];
   private readonly transport: Transport;
   private readonly membership: Membership;
-  private readonly dialer: Dialer;
   private readonly pubsub: PubSub;
   private readonly router: Router;
   private readonly discovery: Discovery;
@@ -335,6 +333,7 @@ export class Node implements Provider {
     this.transport = new Transport({
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
+      seeds: config.seeds !== undefined ? config.seeds : [],
       join: (nodeLink) => {
         this.attachLink(nodeLink, undefined, undefined, undefined, true);
       },
@@ -343,29 +342,21 @@ export class Node implements Provider {
       onError: (error) => reportError(this.events, error),
     });
 
-    this.dialer = new Dialer({
-      seeds: config.seeds !== undefined ? config.seeds : [],
-      create: (addr, id) => this.transport.createClient(addr, undefined, id),
-      track: (client, addr) => this.transport.track(client, addr),
-      untrack: (client) => this.transport.untrack(client),
-      isClosed: () => !this.epoch.live,
-    });
-
     this.membership = new Membership({
       epoch: this.epoch.child(),
       id: this.nodeId,
       memberTtl,
       dialTtl,
       linked: () => this.linkedPeers(),
-      dialing: (addr) => this.dialer.has(addr),
+      dialing: (addr) => this.transport.has(addr),
       dial: (addr, id) => {
         if (this.passive !== false) {
           return;
         }
 
-        void this.dialer.dial(addr, id);
+        void this.transport.dial(addr, id);
       },
-      drop: (addr) => this.dialer.drop(addr),
+      drop: (addr) => this.transport.drop(addr),
       broadcast: (ups, downs) => this.broadcastPeers(ups, downs),
       onUp: (member) => this.events.emit("member-up", member),
       onDown: (member) => this.events.emit("member-down", member),
@@ -424,7 +415,7 @@ export class Node implements Provider {
       void this.discovery.startMulticast();
     }
 
-    this.dialer.discover();
+    this.transport.discover();
   }
 
   get isClosed() {
@@ -472,7 +463,7 @@ export class Node implements Provider {
       services: this.instances.instances(),
       members: this.membership.snapshot(),
       links: this.nodeLinks.map(({ link }) => this.linkInfo(link)),
-      seeds: this.dialer.list(),
+      seeds: this.transport.listSeeds(),
       multicast: this.discovery.multicastActive,
       unix: this.discovery.unixActive,
       health: {
@@ -596,7 +587,7 @@ export class Node implements Provider {
       this.discovery.announce();
     }
 
-    this.dialer.discover();
+    this.transport.discover();
 
     return { host: server.host, port: server.port };
   }
@@ -628,14 +619,14 @@ export class Node implements Provider {
 
   addSeed(seed: string | URL) {
     this.checkOpen();
-    this.dialer.add(seed);
+    this.transport.addSeed(seed);
 
     return this;
   }
 
   removeSeed(seed: string | URL) {
     this.checkOpen();
-    this.dialer.remove(seed);
+    this.transport.removeSeed(seed);
 
     return this;
   }
@@ -859,7 +850,6 @@ export class Node implements Provider {
       nodeLink.close();
     }
 
-    this.dialer.close();
     this.transport.dispose();
   }
 
@@ -1086,7 +1076,6 @@ export class Node implements Provider {
         (nodeLink.closeCode === "HANDSHAKE_REJECTED" ||
           nodeLink.closeCode === "HANDSHAKE_TIMEOUT")
       ) {
-        this.dialer.drop(addr);
         this.transport.drop(addr);
       }
 
@@ -1122,7 +1111,6 @@ export class Node implements Provider {
     }
 
     nodeLink.close("dedupe", "duplicate link");
-    this.dialer.drop(addr);
     this.transport.drop(addr);
   }
 
@@ -1132,7 +1120,6 @@ export class Node implements Provider {
     nodeLink.close("dedupe", "duplicate link");
 
     if (addr !== undefined) {
-      this.dialer.drop(addr);
       this.transport.drop(addr);
     }
   }
@@ -1192,7 +1179,6 @@ export class Node implements Provider {
       nodeLink.close("close", "peer removed");
 
       if (addr !== undefined) {
-        this.dialer.drop(addr);
         this.transport.drop(addr);
       }
     }

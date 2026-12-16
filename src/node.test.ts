@@ -3842,10 +3842,11 @@ describe("Node transport and mesh", () => {
       return err.kind === "rejected" && err.message === "node is closed";
     });
 
-    const clients = (node as unknown as { transport: { clients: unknown[] } })
-      .transport.clients;
+    const dials = (
+      node as unknown as { transport: { dials: Map<string, unknown> } }
+    ).transport.dials;
 
-    assert.equal(clients.length, 0);
+    assert.equal(dials.size, 0);
     assert.equal(peer.snapshot().links.length, 0);
   });
 
@@ -4232,10 +4233,11 @@ describe("Node transport and mesh", () => {
     assert.equal(attaches, 1);
     assert.deepEqual(node.snapshot().links, []);
 
-    const clients = (node as unknown as { transport: { clients: unknown[] } })
-      .transport.clients;
+    const dials = (
+      node as unknown as { transport: { dials: Map<string, unknown> } }
+    ).transport.dials;
 
-    assert.equal(clients.length, 0);
+    assert.equal(dials.size, 0);
   });
 
   test("dedupe closes dialed links with a duplicate link message", (t) => {
