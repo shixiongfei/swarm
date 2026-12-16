@@ -18,7 +18,6 @@ import { isAdvertisable, normalizePath, parseUrl } from "./address.ts";
 import { NodeLocal } from "./nodelocal.ts";
 import { LinkPort } from "./linkport.ts";
 import { NodeLink } from "./nodelink.ts";
-import { NodeHub } from "./nodehub.ts";
 import { Dialer } from "./dialer.ts";
 import { Discovery } from "./discovery.ts";
 import { Membership } from "./membership.ts";
@@ -162,6 +161,13 @@ function assertCall(service: unknown, method: unknown, args: unknown) {
   }
 }
 
+type NodeLinkEntry = {
+  readonly link: NodeLink;
+  readonly inbound: boolean;
+  readonly addr?: string;
+  adopted: boolean;
+};
+
 export class Node implements Provider {
   readonly nodeId = randomId();
   readonly startup = Date.now();
@@ -184,16 +190,13 @@ export class Node implements Provider {
     this.registry,
     (error) => reportError(this.events, error),
   );
-  private readonly nodeLinks: NodeLink[] = [];
-  private readonly nodeHub: NodeHub;
+  private readonly nodeLinks: NodeLinkEntry[] = [];
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly dialer: Dialer;
   private readonly pubsub: PubSub;
   private readonly router: Router;
   private readonly discovery: Discovery;
-  private readonly dialed = new Map<NodeLink, string>();
-  private readonly adopted = new Set<NodeLink>();
   private readonly relayQueue: Change[] = [];
   private readonly drops = new Map<string, number>();
   private relayScheduled = false;
@@ -332,7 +335,9 @@ export class Node implements Provider {
     this.transport = new Transport({
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
-      join: (nodeLink) => this.nodeHub.join(nodeLink),
+      join: (nodeLink) => {
+        this.attachLink(nodeLink, undefined, undefined, undefined, true);
+      },
       attach: (nodeLink, expected, addr, auto) =>
         this.attachLink(nodeLink, expected, addr, auto),
       onError: (error) => reportError(this.events, error),
@@ -370,7 +375,7 @@ export class Node implements Provider {
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
       maxHops: this.maxHops,
-      links: () => [...this.nodeLinks, ...this.nodeHub.links],
+      links: () => this.nodeLinks.map(({ link }) => link),
       local: (topic, data, origin) =>
         this.nodeLocal.publish(topic, data, origin),
       drop: (error) => this.reportDrop(error),
@@ -381,7 +386,7 @@ export class Node implements Provider {
       local: this.nodeLocal,
       maxHops: this.maxHops,
       callTimeout: this.callTimeout,
-      links: () => [...this.nodeLinks, ...this.nodeHub.links],
+      links: () => this.nodeLinks.map(({ link }) => link),
       instances: (service) => this.instances.instances(service),
       watch: (service, handler) => this.instances.watch(service, handler),
     });
@@ -402,61 +407,12 @@ export class Node implements Provider {
       discovery: config.discovery,
       learn: (entries, local) => this.membership.learn(entries, local),
       self: () => this.membership.self(),
-      join: (link) => this.nodeHub.join(link),
+      join: (link) =>
+        this.attachLink(link, undefined, undefined, undefined, true),
       attach: (link, auto) => this.attachLink(link, undefined, undefined, auto),
       onError: (error) => reportError(this.events, error),
       onReady: (directory) => this.events.emit("discovery", directory),
     });
-
-    this.nodeHub = new NodeHub({
-      epoch: this.epoch.child(),
-      registry: this.registry,
-      secret: this.secret,
-      provider: this,
-      startup: this.startup,
-      cluster: this.cluster,
-      passive: this.passive,
-      heartbeatInterval: this.heartbeatInterval,
-      heartbeatTimeout: this.heartbeatTimeout,
-      handshakeTimeout: this.handshakeTimeout,
-      maxInflight: this.maxInflight,
-      maxInbound: this.maxInbound,
-      maxInboundTimeout: this.maxInboundTimeout,
-      onError: (error) => reportError(this.events, error),
-    });
-
-    this.nodeHub.events.on("open", (nodeLink) => {
-      const peer = nodeLink.peerId;
-
-      if (peer !== undefined && this.nodeId > peer) {
-        for (const outbound of this.nodeLinks.filter(
-          (existing) => existing.peerId === peer,
-        )) {
-          this.dropDialed(outbound);
-        }
-      }
-
-      this.events.emit("link-up", this.linkInfo(nodeLink));
-      nodeLink.events.once("close", () => {
-        this.events.emit("link-down", this.linkDownInfo(nodeLink));
-      });
-      nodeLink.events.on("down", (instance, direct) => {
-        if (direct) {
-          this.forget(instance);
-        }
-      });
-      this.notifyPeers(nodeLink);
-    });
-    this.nodeHub.events.on("peers", (nodeLink, members) =>
-      this.receivePeers(members, nodeLink.local),
-    );
-    this.nodeHub.events.on("peersGone", (nodeLink, ids) =>
-      this.receivePeersGone(ids),
-    );
-    this.nodeHub.events.on("bye", (nodeLink) =>
-      this.membership.forgetByLink(nodeLink.peerId),
-    );
-    this.nodeHub.events.on("drop", (error) => this.reportDrop(error));
 
     this.instances.watch((event) => this.relay(event));
 
@@ -515,9 +471,7 @@ export class Node implements Provider {
       cluster: this.cluster,
       services: this.instances.instances(),
       members: this.membership.snapshot(),
-      links: [...this.nodeLinks, ...this.nodeHub.links].map((nodeLink) =>
-        this.linkInfo(nodeLink),
-      ),
+      links: this.nodeLinks.map(({ link }) => this.linkInfo(link)),
       seeds: this.dialer.list(),
       multicast: this.discovery.multicastActive,
       unix: this.discovery.unixActive,
@@ -572,13 +526,17 @@ export class Node implements Provider {
 
   join(port: PortLike) {
     this.checkOpen();
-    this.nodeHub.join(
+    this.attachLink(
       new LinkPort(
         port,
         this.nodeId,
         this.epoch.child(),
         (error) => reportError(this.events, error),
       ),
+      undefined,
+      undefined,
+      undefined,
+      true,
     );
 
     return this;
@@ -871,8 +829,8 @@ export class Node implements Provider {
 
     this.nodeLocal.drain();
 
-    for (const nodeLink of [...this.nodeLinks, ...this.nodeHub.links]) {
-      nodeLink.drainInbound();
+    for (const { link } of this.nodeLinks) {
+      link.drainInbound();
     }
 
     return this.idle(options.drain).then(() => this.shutdown());
@@ -888,7 +846,7 @@ export class Node implements Provider {
       this.gossip = undefined;
     }
 
-    const links = [...this.nodeLinks, ...this.nodeHub.links];
+    const links = this.nodeLinks.map(({ link }) => link);
 
     for (const nodeLink of links) {
       nodeLink.bye();
@@ -896,7 +854,6 @@ export class Node implements Provider {
 
     this.epoch.abort();
     this.events.emit("close");
-    this.nodeHub.close();
 
     for (const nodeLink of links) {
       nodeLink.close();
@@ -904,8 +861,6 @@ export class Node implements Provider {
 
     this.dialer.close();
     this.transport.dispose();
-    this.dialed.clear();
-    this.adopted.clear();
   }
 
   async callAll(
@@ -994,9 +949,9 @@ export class Node implements Provider {
   }
 
   private forget(instance: Instance) {
-    for (const nodeLink of [...this.nodeLinks, ...this.nodeHub.links]) {
-      if (nodeLink.has(instance.service, instance.nodeId)) {
-        nodeLink.forget(instance);
+    for (const { link } of this.nodeLinks) {
+      if (link.has(instance.service, instance.nodeId)) {
+        link.forget(instance);
       }
     }
   }
@@ -1039,6 +994,7 @@ export class Node implements Provider {
     expected?: string,
     addr?: string,
     auto?: boolean,
+    inbound = false,
   ) {
     const nodeLink = new NodeLink(link, {
       epoch: this.epoch.child(),
@@ -1057,11 +1013,14 @@ export class Node implements Provider {
       onError: (error) => reportError(this.events, error),
     });
 
-    if (addr !== undefined) {
-      this.dialed.set(nodeLink, addr);
-    }
+    const entry: NodeLinkEntry = {
+      link: nodeLink,
+      inbound,
+      addr,
+      adopted: false,
+    };
 
-    this.nodeLinks.push(nodeLink);
+    this.nodeLinks.push(entry);
 
     nodeLink.events.on("open", (peer) => {
       if (expected !== undefined && peer !== expected) {
@@ -1079,11 +1038,20 @@ export class Node implements Provider {
         return;
       }
 
-      if (!this.keepOutbound(nodeLink, peer, addr, auto)) {
+      if (entry.inbound) {
+        if (this.nodeId > peer) {
+          for (const outbound of this.nodeLinks.filter(
+            (existing) =>
+              existing.link !== nodeLink && existing.link.peerId === peer,
+          )) {
+            this.dropDialed(outbound.link);
+          }
+        }
+      } else if (!this.keepOutbound(nodeLink, peer, addr, auto)) {
         return;
       }
 
-      this.adopted.add(nodeLink);
+      entry.adopted = true;
       this.events.emit("link-up", this.linkInfo(nodeLink));
 
       if (
@@ -1125,12 +1093,14 @@ export class Node implements Provider {
       this.detach(nodeLink);
     });
 
-    try {
-      nodeLink.hello();
-    } catch (err) {
-      this.detach(nodeLink);
-      nodeLink.close("close", "handshake failed");
-      throw err;
+    if (!entry.inbound) {
+      try {
+        nodeLink.hello();
+      } catch (err) {
+        this.detach(nodeLink);
+        nodeLink.close("close", "handshake failed");
+        throw err;
+      }
     }
 
     return nodeLink;
@@ -1145,7 +1115,7 @@ export class Node implements Provider {
   }
 
   private dropDialed(nodeLink: NodeLink) {
-    const addr = this.dialed.get(nodeLink);
+    const addr = this.nodeLinks.find((entry) => entry.link === nodeLink)?.addr;
 
     if (addr === undefined) {
       return;
@@ -1157,7 +1127,7 @@ export class Node implements Provider {
   }
 
   private dropOutbound(nodeLink: NodeLink) {
-    const addr = this.dialed.get(nodeLink);
+    const addr = this.nodeLinks.find((entry) => entry.link === nodeLink)?.addr;
 
     nodeLink.close("dedupe", "duplicate link");
 
@@ -1178,12 +1148,15 @@ export class Node implements Provider {
     }
 
     const outbound = this.nodeLinks.find(
-      (existing) => existing !== nodeLink && existing.peerId === peer,
+      (entry) =>
+        entry.link !== nodeLink &&
+        !entry.inbound &&
+        entry.link.peerId === peer,
     );
 
     if (outbound === undefined) {
-      const inbound = this.nodeHub.links.some(
-        (existing) => existing.peerId === peer,
+      const inbound = this.nodeLinks.some(
+        (entry) => entry.inbound && entry.link.peerId === peer,
       );
 
       if (addr === undefined || this.nodeId <= peer || !inbound) {
@@ -1196,7 +1169,7 @@ export class Node implements Provider {
     }
 
     if (auto === true) {
-      this.dropDialed(outbound);
+      this.dropDialed(outbound.link);
 
       return true;
     }
@@ -1211,12 +1184,10 @@ export class Node implements Provider {
 
     this.membership.leave(nodeId);
 
-    for (const nodeLink of [...this.nodeLinks, ...this.nodeHub.links]) {
+    for (const { link: nodeLink, addr } of this.nodeLinks) {
       if (nodeLink.peerId !== nodeId) {
         continue;
       }
-
-      const addr = this.dialed.get(nodeLink);
 
       nodeLink.close("close", "peer removed");
 
@@ -1230,15 +1201,14 @@ export class Node implements Provider {
   }
 
   private detach(nodeLink: NodeLink) {
-    this.dialed.delete(nodeLink);
-
-    const adopted = this.adopted.delete(nodeLink);
-    const index = this.nodeLinks.indexOf(nodeLink);
+    const index = this.nodeLinks.findIndex(
+      (entry) => entry.link === nodeLink,
+    );
 
     if (index >= 0) {
-      this.nodeLinks.splice(index, 1);
+      const [entry] = this.nodeLinks.splice(index, 1);
 
-      if (adopted) {
+      if (entry.adopted) {
         this.events.emit("link-down", this.linkDownInfo(nodeLink));
       }
     }
@@ -1247,8 +1217,8 @@ export class Node implements Provider {
   }
 
   private eachLink(visit: (nodeLink: NodeLink) => void) {
-    for (const nodeLink of [...this.nodeLinks, ...this.nodeHub.links]) {
-      visit(nodeLink);
+    for (const { link } of this.nodeLinks) {
+      visit(link);
     }
   }
 
