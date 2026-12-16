@@ -42,7 +42,7 @@ export type { PortLike } from "./linkport.ts";
 export type { PassiveMode } from "./envelope.ts";
 export type { MulticastOptions } from "./multicast.ts";
 export type { NodeMember } from "./membership.ts";
-export type { CallContext, Methods, TopicHandler } from "./local.ts";
+export type { CallContext, Methods, TopicHandler } from "./nodelocal.ts";
 export type { WaitOptions } from "./timeout.ts";
 export type { StateApi } from "./owner.ts";
 export type { CallResult } from "./router.ts";

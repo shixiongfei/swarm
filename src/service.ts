@@ -17,7 +17,7 @@ import { createFollow } from "./view.ts";
 import { snapshotMethod } from "./store.ts";
 import type { Epoch } from "./epoch.ts";
 import type { Feed } from "./feed.ts";
-import type { CallContext, Methods } from "./local.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 import type { Node } from "./node.ts";
 import type { StateApi } from "./owner.ts";
 import type { FollowOptions, StatelessView, StatefulView } from "./view.ts";

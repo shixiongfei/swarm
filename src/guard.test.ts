@@ -15,7 +15,7 @@ import { guard } from "./guard.ts";
 import { SwarmError } from "./errors.ts";
 import { Node } from "./node.ts";
 import { freePort, serve } from "./testutil.ts";
-import type { CallContext } from "./local.ts";
+import type { CallContext } from "./nodelocal.ts";
 
 const ctx: CallContext = {
   from: "node-a",

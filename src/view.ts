@@ -14,7 +14,7 @@ import { createFeed, sharedTopic } from "./feed.ts";
 import { toArray } from "./object.ts";
 import { withTimeout } from "./timeout.ts";
 import type { Feed, View } from "./feed.ts";
-import type { CallContext, Methods } from "./local.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 import type { CallOptions, Node } from "./node.ts";
 import type { CallResult } from "./router.ts";
 import type { WaitOptions } from "./timeout.ts";

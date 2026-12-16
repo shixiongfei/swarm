@@ -44,7 +44,7 @@ import type { ListenOptions } from "./transport.ts";
 import type { WsClientOptions } from "./wsclient.ts";
 import type { Link, LinkTransport } from "./link.ts";
 import type { PortLike } from "./linkport.ts";
-import type { Methods, TopicHandler } from "./local.ts";
+import type { Methods, TopicHandler } from "./nodelocal.ts";
 import type { Provider } from "./provider.ts";
 import type { MulticastOptions } from "./multicast.ts";
 import type { DiscoveryOptions } from "./discovery.ts";

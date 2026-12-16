@@ -12,9 +12,8 @@
 import { createServer } from "node:net";
 import { createSocket } from "node:dgram";
 import type { AddressInfo } from "node:net";
-import type { Methods } from "./local.ts";
 import type { Node } from "./node.ts";
-import type { NodeLocal } from "./nodelocal.ts";
+import type { Methods, NodeLocal } from "./nodelocal.ts";
 import type { InstanceMeta } from "./registry.ts";
 
 export const instanceMeta: InstanceMeta = {

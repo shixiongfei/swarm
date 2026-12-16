@@ -15,7 +15,7 @@ import { Node } from "./node.ts";
 import { serial } from "./serial.ts";
 import { serve, within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
-import type { CallContext, Methods } from "./local.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 
 describe("serial", () => {
   test("runs the calls of one service one at a time in arrival order", async (t) => {

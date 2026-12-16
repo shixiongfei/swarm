@@ -10,7 +10,7 @@
  */
 
 import { SwarmError, toSwarmError } from "./errors.ts";
-import type { CallContext } from "./local.ts";
+import type { CallContext } from "./nodelocal.ts";
 
 export type Check<G extends readonly unknown[]> = (
   ctx: CallContext,

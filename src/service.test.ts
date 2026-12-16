@@ -26,7 +26,7 @@ import {
   waitFor,
 } from "./testutil.ts";
 import { isRetriable, SwarmError } from "./errors.ts";
-import type { CallContext } from "./local.ts";
+import type { CallContext } from "./nodelocal.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { Registry } from "./registry.ts";
 

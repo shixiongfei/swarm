@@ -10,7 +10,7 @@
  */
 
 import { SwarmError } from "./errors.ts";
-import type { CallContext, Methods } from "./local.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 
 const cancelled = () =>
   new SwarmError("cancelled", "CANCELLED", "call was cancelled");

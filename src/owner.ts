@@ -17,7 +17,7 @@ import { sharedTopic } from "./feed.ts";
 import { createStore, snapshotMethod, snapshotReply } from "./store.ts";
 import type { Delta, StateOp } from "./delta.ts";
 import type { Revision, Snapshot } from "./store.ts";
-import type { CallContext, Methods } from "./local.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 import type { Node } from "./node.ts";
 import type { WatchEvent } from "./registry.ts";
 import type { ServiceOptions } from "./service.ts";

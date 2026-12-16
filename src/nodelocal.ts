@@ -9,25 +9,42 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
-import { Local } from "./local.ts";
-import { Registry } from "./registry.ts";
+import { eventlite } from "eventlite.js";
+import { SwarmError, toSwarmError } from "./errors.ts";
+import { withTimeout } from "./timeout.ts";
+import { rethrowAsync } from "./events.ts";
+import { hasOwn, isThenable } from "./object.ts";
+import type { EventLite } from "eventlite.js";
 import type { NodeLink } from "./nodelink.ts";
-import type { CallContext, Methods, TopicHandler } from "./local.ts";
 import type {
   InstanceMeta,
   Observable,
+  Registry,
   Source,
   WatchHandler,
 } from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
+
+export type CallContext = {
+  readonly from: string;
+  readonly signal: AbortSignal;
+};
+
+export type Methods<M = Record<string, any>> = Record<
+  Exclude<keyof M, typeof Symbol.dispose>,
+  (ctx: CallContext, ...args: any[]) => any
+> &
+  Partial<Disposable>;
+
+export type TopicHandler = (data: unknown, origin: string) => void;
 
 export class NodeLocal implements Observable {
   private readonly nodeId: string;
   private readonly epoch: Epoch;
   private readonly registry: Registry;
   private readonly source: Source = {};
-  private readonly local: Local;
+  private readonly services = new Map<string, Methods>();
+  private readonly topics: EventLite<string>;
 
   constructor(
     nodeId: string,
@@ -38,7 +55,10 @@ export class NodeLocal implements Observable {
     this.nodeId = nodeId;
     this.epoch = epoch;
     this.registry = registry;
-    this.local = new Local({ onError, epoch: this.epoch.child() });
+    this.topics = eventlite<string>({
+      allowDuplicate: true,
+      isolate: { onError: onError !== undefined ? onError : rethrowAsync },
+    });
   }
 
   drain() {
@@ -46,12 +66,33 @@ export class NodeLocal implements Observable {
   }
 
   register(service: string, methods: Methods, meta: InstanceMeta) {
-    this.local.register(service, methods);
-    return this.registry.assert(this.source, service, this.nodeId, meta);
+    this.checkOpen();
+
+    const previous = this.services.get(service);
+
+    this.services.set(service, methods);
+
+    try {
+      return this.registry.assert(this.source, service, this.nodeId, meta);
+    } catch (error) {
+      if (previous === undefined) {
+        this.services.delete(service);
+      } else {
+        this.services.set(service, previous);
+      }
+
+      throw error;
+    }
   }
 
   unregister(service: string, methods?: Methods) {
-    if (!this.local.unregister(service, methods)) {
+    this.checkOpen();
+
+    if (methods !== undefined && this.services.get(service) !== methods) {
+      return undefined;
+    }
+
+    if (!this.services.delete(service)) {
       return undefined;
     }
 
@@ -59,11 +100,25 @@ export class NodeLocal implements Observable {
   }
 
   has(service: string) {
-    return this.local.has(service);
+    if (!this.epoch.live) {
+      return false;
+    }
+
+    return this.services.has(service);
   }
 
   hasMethod(service: string, method: string) {
-    return this.local.hasMethod(service, method);
+    if (!this.epoch.live) {
+      return false;
+    }
+
+    const methods = this.services.get(service);
+
+    return (
+      methods !== undefined &&
+      hasOwn(methods, method) &&
+      typeof methods[method] === "function"
+    );
   }
 
   call(
@@ -73,7 +128,60 @@ export class NodeLocal implements Observable {
     args: unknown[],
     timeout?: number,
   ) {
-    return this.local.invoke(service, method, ctx, args, timeout);
+    this.checkOpen();
+
+    const methods = this.services.get(service);
+
+    if (methods === undefined) {
+      throw new SwarmError(
+        "not-found",
+        "NOT_FOUND",
+        `service not found: ${service}`,
+        true,
+      );
+    }
+
+    const handler = hasOwn(methods, method) ? methods[method] : undefined;
+
+    if (typeof handler !== "function") {
+      throw new SwarmError(
+        "not-found",
+        "NOT_FOUND",
+        `method not found: ${service}.${method}`,
+        true,
+      );
+    }
+
+    let value;
+
+    try {
+      value = handler.call(methods, ctx, ...args);
+    } catch (error) {
+      throw toSwarmError(error, "FAILED");
+    }
+
+    const result = isThenable(value)
+      ? Promise.resolve(value).catch((error: unknown) => {
+          throw toSwarmError(error, "FAILED");
+        })
+      : value;
+
+    if (timeout === undefined) {
+      return result;
+    }
+
+    return withTimeout(
+      result,
+      { timeout },
+      {
+        timeoutError: () =>
+          new SwarmError(
+            "timeout",
+            "TIMEOUT",
+            `call timed out: ${service}.${method}`,
+          ),
+      },
+    );
   }
 
   context(source?: NodeLink, signal?: AbortSignal): CallContext {
@@ -87,7 +195,8 @@ export class NodeLocal implements Observable {
   }
 
   publish(topic: string, data: unknown, origin: string) {
-    this.local.publish(topic, data, origin);
+    this.checkOpen();
+    this.topics.emit(topic, data, origin);
   }
 
   registrations() {
@@ -109,11 +218,18 @@ export class NodeLocal implements Observable {
   }
 
   subscribe(topic: string, handler: TopicHandler) {
-    return this.local.subscribe(topic, handler);
+    this.checkOpen();
+    return this.topics.on(topic, handler);
   }
 
   close() {
     this.registry.forget(this.source);
     this.epoch.abort();
+  }
+
+  private checkOpen() {
+    if (!this.epoch.live) {
+      throw new SwarmError("rejected", "CLOSED", "local is closed", false);
+    }
   }
 }
