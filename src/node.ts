@@ -489,7 +489,7 @@ export class Node implements Provider {
       throw new SwarmError("rejected", "REJECTED", "meta is not instance meta");
     }
 
-    this.nodeLocal.register(service, methods, structuredClone(meta));
+    this.nodeLocal.register(service, methods, { ...meta });
 
     return this;
   }
@@ -504,11 +504,8 @@ export class Node implements Provider {
   attach(port: PortLike) {
     this.checkOpen();
     this.attachLink(
-      new LinkPort(
-        port,
-        this.nodeId,
-        this.epoch.child(),
-        (error) => reportError(this.events, error),
+      new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
+        reportError(this.events, error),
       ),
     );
 
@@ -518,11 +515,8 @@ export class Node implements Provider {
   join(port: PortLike) {
     this.checkOpen();
     this.attachLink(
-      new LinkPort(
-        port,
-        this.nodeId,
-        this.epoch.child(),
-        (error) => reportError(this.events, error),
+      new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
+        reportError(this.events, error),
       ),
       undefined,
       undefined,
@@ -1138,9 +1132,7 @@ export class Node implements Provider {
 
     const outbound = this.nodeLinks.find(
       (entry) =>
-        entry.link !== nodeLink &&
-        !entry.inbound &&
-        entry.link.peerId === peer,
+        entry.link !== nodeLink && !entry.inbound && entry.link.peerId === peer,
     );
 
     if (outbound === undefined) {
@@ -1189,9 +1181,7 @@ export class Node implements Provider {
   }
 
   private detach(nodeLink: NodeLink) {
-    const index = this.nodeLinks.findIndex(
-      (entry) => entry.link === nodeLink,
-    );
+    const index = this.nodeLinks.findIndex((entry) => entry.link === nodeLink);
 
     if (index >= 0) {
       const [entry] = this.nodeLinks.splice(index, 1);
