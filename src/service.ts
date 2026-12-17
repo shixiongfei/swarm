@@ -14,7 +14,7 @@ import { reportError } from "./events.ts";
 import { createOwnerService } from "./owner.ts";
 import { Requires } from "./requires.ts";
 import { createFollow } from "./view.ts";
-import { snapshotMethod } from "./store.ts";
+import { handoverMethod, snapshotMethod } from "./store.ts";
 import type { Epoch } from "./epoch.ts";
 import type { Feed } from "./feed.ts";
 import type { CallContext, Methods } from "./nodelocal.ts";
@@ -297,16 +297,7 @@ class ServiceImpl<M extends Methods> implements Service {
             this.dispose(methods);
           }
         } else {
-          const snapshot = this.options.snapshot;
-
-          if (snapshot !== undefined) {
-            Object.assign(methods, {
-              [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
-                snapshot(typeof since === "number" ? since : null),
-            });
-          }
-
-          this.methods = methods;
+          this.methods = this.withSnapshot(methods);
 
           if (this.available() && this.elected()) {
             this.node.register(this.name, methods, this.meta("owner"));
@@ -347,7 +338,11 @@ class ServiceImpl<M extends Methods> implements Service {
     }
 
     if (held) {
-      this.node.register(this.name, {}, this.meta("candidate"));
+      this.node.register(
+        this.name,
+        this.candidateMethods(),
+        this.meta("candidate"),
+      );
     }
 
     if (methods !== undefined) {
@@ -454,8 +449,39 @@ class ServiceImpl<M extends Methods> implements Service {
     return this.serve();
   }
 
+  private withSnapshot(methods: M): M {
+    const snapshot = this.options.snapshot;
+
+    if (snapshot !== undefined) {
+      Object.assign(methods, {
+        [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
+          snapshot(typeof since === "number" ? since : null),
+      });
+    }
+
+    return methods;
+  }
+
+  private candidateMethods(): M {
+    const methods = {} as M;
+    const handover = this.options.snapshot;
+
+    if (handover !== undefined) {
+      Object.assign(methods, {
+        [handoverMethod]: (_ctx: CallContext, since?: unknown) =>
+          handover(typeof since === "number" ? since : null),
+      });
+    }
+
+    return methods;
+  }
+
   private announce() {
-    this.node.register(this.name, {}, this.meta("candidate"));
+    this.node.register(
+      this.name,
+      this.candidateMethods(),
+      this.meta("candidate"),
+    );
   }
 
   private dispose(methods: M) {

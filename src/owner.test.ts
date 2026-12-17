@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createOwnerService } from "./owner.ts";
 import { createEpoch } from "./epoch.ts";
-import { snapshotMethod } from "./store.ts";
+import { handoverMethod, snapshotMethod } from "./store.ts";
 import { waitFor } from "./testutil.ts";
 import type { Node } from "./node.ts";
 import type { Instance, InstancePhase, WatchEvent } from "./registry.ts";
@@ -26,6 +26,11 @@ function fakeNode(nodeId: string) {
   const instances = new Map<string, Map<string, Instance>>();
   const watchers = new Set<(event: WatchEvent) => void>();
   const subscribers = new Set<(input: unknown) => void>();
+  const handovers = new Map<string, unknown>();
+  const fallible = new Set<string>();
+  const stalled = new Set<string>();
+  const timeouts: Array<number | undefined> = [];
+  const launchedAtTimeout: number[] = [];
 
   const allInstances = (service?: string): Instance[] => {
     if (service !== undefined) {
@@ -65,6 +70,31 @@ function fakeNode(nodeId: string) {
 
       return Promise.resolve({ version: 4, value: 1 });
     },
+    callTo(
+      peer: string,
+      service: string,
+      method: string,
+      args: unknown[],
+      options?: { timeout?: number },
+    ) {
+      calls.push({ service, method, args });
+      timeouts.push(options?.timeout);
+
+      if (fallible.has(peer)) {
+        return Promise.reject(new Error("unreachable"));
+      }
+
+      if (stalled.has(peer)) {
+        return new Promise((_resolve, reject) => {
+          setTimeout(() => {
+            launchedAtTimeout.push(calls.length);
+            reject(new Error("timeout"));
+          }, options?.timeout ?? 5000);
+        });
+      }
+
+      return Promise.resolve(handovers.get(peer));
+    },
     registrations: () => allInstances(),
   };
 
@@ -78,6 +108,11 @@ function fakeNode(nodeId: string) {
     node: node as unknown as Node,
     calls,
     frames,
+    handovers,
+    fallible,
+    stalled,
+    timeouts,
+    launchedAtTimeout,
     track: (event: WatchEvent) => {
       let bucket = instances.get(event.instance.service);
 
@@ -202,5 +237,90 @@ describe("owner replication", () => {
     assert.equal(fake.frames.length, 1);
 
     stop?.();
+  });
+
+  describe("demotion handover", () => {
+    test("keeps the last written value as a snapshot after demotion", async () => {
+      const fake = fakeNode("me");
+      const service = createService();
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+      const state = service.state?.();
+
+      state!.set(7);
+      await waitFor(() => fake.frames.length === 1);
+
+      assert.equal(service.gate?.(), false);
+
+      const reply = service.snapshot?.(null);
+      assert.equal(typeof reply, "object");
+      assert.equal((reply as { value: number }).value, 7);
+
+      stop?.();
+    });
+
+    test("takes the highest version from peer handovers as the baseline", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.track(fake.up("b"));
+      fake.handovers.set("a", { version: 10, value: 10 });
+      fake.handovers.set("b", { version: 20, value: 20 });
+      fake.fallible.add("c");
+
+      const service = createService();
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+
+      const value = service.state?.().get();
+      assert.equal(value, 20);
+
+      stop?.();
+    });
+
+    test("a stalled peer does not delay the healthy ones", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.track(fake.up("b"));
+      fake.handovers.set("a", { version: 10, value: 10 });
+      fake.handovers.set("b", { version: 20, value: 20 });
+      fake.stalled.add("a");
+
+      const service = createService();
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+
+      assert.equal(service.state?.().get(), 20);
+      assert.deepEqual(fake.timeouts, [200, 200]);
+      assert.deepEqual(fake.launchedAtTimeout, [2]);
+
+      stop?.();
+    });
+
+    test("uses the local final when every peer is unreachable", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.fallible.add("a");
+
+      const service = createOwnerService(
+        "svc",
+        () => 3,
+        async () => ({ value: (_ctx: unknown) => 0 }),
+      );
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+      service.state?.().set(9);
+      await waitFor(() => fake.frames.length === 1);
+
+      assert.equal(service.gate?.(), false);
+      await service.setup?.({ node: fake.node });
+
+      assert.equal(service.state?.().get(), 9);
+
+      stop?.();
+    });
   });
 });

@@ -14,6 +14,7 @@ import { hasOwn, isObject } from "./object.ts";
 import type { Delta } from "./delta.ts";
 
 export const snapshotMethod = "$snapshot";
+export const handoverMethod = "$handover";
 
 export const sharedTopic = (name: string) => `$swarm:${name}`;
 

@@ -3599,21 +3599,12 @@ describe("defineService", () => {
     await waitFor(() => owns(follower, "counter"), 3000);
 
     await waitFor(async () => {
-      const reply = (await follower.call("counter", snapshotMethod, [
-        null,
-      ])) as {
-        version: number;
-      };
+      const reply = await follower.call("counter", snapshotMethod, [
+        full.version,
+      ]);
 
-      return reply.version > full.version;
+      return reply === null;
     });
-
-    const inherited = (await follower.call("counter", snapshotMethod, [
-      full.version,
-    ])) as { since: number; ops: unknown[] };
-
-    assert.equal(inherited.since, full.version);
-    assert.deepEqual(inherited.ops, []);
   });
 
   test("answers a pull with the frame it already published, not a pending write", async (t) => {
