@@ -12,6 +12,7 @@
 import { assertEncodable } from "./codec.ts";
 import { diffState } from "./delta.ts";
 import { SwarmError } from "./errors.ts";
+import { reportError } from "./events.ts";
 import { createReplica } from "./replica.ts";
 import {
   handoverMethod,
@@ -60,6 +61,7 @@ export function createOwnerService<T, M extends Methods>(
   >,
   requires: string[] = [],
   resetState = false,
+  merge?: (base: T, others: readonly T[]) => T,
 ): ServiceOptions<M> & { state: () => StateApi<T> } {
   const topic = sharedTopic(name);
 
@@ -124,37 +126,85 @@ export function createOwnerService<T, M extends Methods>(
     frame = undefined;
   };
 
-  const collectBase = async (node: Node) => {
+  const collectBase = async (node: Node): Promise<Revision<T> | undefined> => {
+    const byVersion = new Map<
+      number,
+      { nodeId: string; version: number; value: T }
+    >();
+
+    const offer = (nodeId: string, version: number, value: T) => {
+      const existing = byVersion.get(version);
+
+      if (existing === undefined || nodeId < existing.nodeId) {
+        byVersion.set(version, { nodeId, version, value });
+      }
+    };
+
     const current = replica?.revision;
-    let base =
+    const local =
       current === undefined
         ? final
         : final === undefined || current.version > final.version
           ? current
           : final;
 
+    if (local !== undefined) {
+      offer(node.nodeId, local.version, local.value);
+    }
+
+    const peers = node.instances
+      .instances(name)
+      .filter((instance) => instance.nodeId !== node.nodeId);
+
     const replies = await Promise.allSettled(
-      node.instances
-        .instances(name)
-        .filter((instance) => instance.nodeId !== node.nodeId)
-        .map((instance) =>
-          node.callTo(instance.nodeId, name, handoverMethod, [null], {
-            timeout: 200,
-          }),
-        ),
+      peers.map((instance) =>
+        node.callTo(instance.nodeId, name, handoverMethod, [null], {
+          timeout: 200,
+        }),
+      ),
     );
 
-    for (const reply of replies) {
-      if (
-        reply.status === "fulfilled" &&
-        isSnapshot(reply.value) &&
-        (base === undefined || reply.value.version > base.version)
-      ) {
-        base = { version: reply.value.version, value: reply.value.value as T };
+    for (let i = 0; i < replies.length; i++) {
+      const reply = replies[i];
+      const peer = peers[i];
+
+      if (reply.status === "fulfilled" && isSnapshot(reply.value)) {
+        offer(peer.nodeId, reply.value.version, reply.value.value as T);
       }
     }
 
-    return base;
+    const candidates = [...byVersion.values()].sort(
+      (a, b) => a.version - b.version,
+    );
+
+    if (candidates.length === 0) {
+      return undefined;
+    }
+
+    const winner = candidates[candidates.length - 1];
+
+    if (merge === undefined || candidates.length === 1) {
+      return { version: winner.version, value: winner.value };
+    }
+
+    try {
+      const merged = merge(
+        winner.value,
+        candidates.slice(0, -1).map((candidate) => candidate.value),
+      );
+
+      if (Object.is(merged, winner.value)) {
+        return { version: winner.version, value: winner.value };
+      }
+
+      assertEncodable(merged);
+
+      return { version: stamp(winner.version), value: merged };
+    } catch (error) {
+      reportError(node.events, error);
+
+      return { version: winner.version, value: winner.value };
+    }
   };
 
   const sole = () => {

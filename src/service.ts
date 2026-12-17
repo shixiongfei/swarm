@@ -70,6 +70,7 @@ export type StatefulOptions<T, M extends Methods, I = void> = {
   requires?: string[];
   resetState?: boolean;
   state: (input: I) => T | Promise<T>;
+  merge?: (base: T, others: readonly T[]) => T;
   actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
 };
 
@@ -78,6 +79,7 @@ export type StatelessOptions<M extends Methods> = {
   requires?: string[];
   resetState?: undefined;
   state?: undefined;
+  merge?: undefined;
   actions: (ctx: { node: Node }) => M | Promise<M>;
 };
 
@@ -521,6 +523,7 @@ export function defineService<T, M extends Methods, I = void>(
   const initial = options.state;
   const requires = options.requires;
   const resetState = options.resetState;
+  const merge = options.merge;
   const feeds = new WeakMap<Node, Feed<T>>();
 
   const build = options.actions as
@@ -572,6 +575,7 @@ export function defineService<T, M extends Methods, I = void>(
           buildMethods,
           requires,
           resetState,
+          merge,
         ),
       );
     },

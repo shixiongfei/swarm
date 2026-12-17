@@ -31,6 +31,7 @@ function fakeNode(nodeId: string) {
   const stalled = new Set<string>();
   const timeouts: Array<number | undefined> = [];
   const launchedAtTimeout: number[] = [];
+  const errors: Error[] = [];
 
   const allInstances = (service?: string): Instance[] => {
     if (service !== undefined) {
@@ -50,7 +51,9 @@ function fakeNode(nodeId: string) {
     },
     events: {
       listenerCount: () => 1,
-      emit: () => {},
+      emit: (_event: "error", error: Error) => {
+        errors.push(error);
+      },
     },
     watch(_service: string, handler: (event: WatchEvent) => void) {
       watchers.add(handler);
@@ -113,6 +116,7 @@ function fakeNode(nodeId: string) {
     stalled,
     timeouts,
     launchedAtTimeout,
+    errors,
     track: (event: WatchEvent) => {
       let bucket = instances.get(event.instance.service);
 
@@ -319,6 +323,133 @@ describe("owner replication", () => {
       await service.setup?.({ node: fake.node });
 
       assert.equal(service.state?.().get(), 9);
+
+      stop?.();
+    });
+
+    test("merges older handovers into the winner as base", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.track(fake.up("b"));
+      fake.track(fake.up("c"));
+      fake.handovers.set("a", { version: 30, value: ["a", "b"] });
+      fake.handovers.set("b", { version: 10, value: ["a"] });
+      fake.handovers.set("c", { version: 20, value: ["b", "c"] });
+
+      let seenBase: string[] | undefined;
+      let seenOthers: string[][] | undefined;
+      const service = createOwnerService(
+        "svc",
+        () => [] as string[],
+        async () => ({ value: (_ctx: unknown) => 0 }),
+        [],
+        false,
+        (base, others) => {
+          seenBase = base;
+          seenOthers = [...others];
+
+          return [...new Set([...base, ...others.flat()])];
+        },
+      );
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+
+      assert.deepEqual(seenBase, ["a", "b"]);
+      assert.deepEqual(seenOthers, [["a"], ["b", "c"]]);
+      assert.deepEqual(service.state?.().get(), ["a", "b", "c"]);
+
+      const frame = service.snapshot?.(null) as {
+        version: number;
+        value: string[];
+      };
+
+      assert.deepEqual(frame.value, ["a", "b", "c"]);
+      assert.ok(frame.version > 30);
+
+      stop?.();
+    });
+
+    test("keeps the winner revision when merge returns base", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.track(fake.up("b"));
+      fake.handovers.set("a", { version: 10, value: 1 });
+      fake.handovers.set("b", { version: 30, value: 3 });
+
+      const service = createOwnerService(
+        "svc",
+        () => 0,
+        async () => ({ value: (_ctx: unknown) => 0 }),
+        [],
+        false,
+        (base) => base,
+      );
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+
+      assert.deepEqual(service.snapshot?.(null), { version: 30, value: 3 });
+
+      stop?.();
+    });
+
+    test("falls back to the winner and reports when merge throws", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.track(fake.up("b"));
+      fake.handovers.set("a", { version: 10, value: 1 });
+      fake.handovers.set("b", { version: 30, value: 3 });
+
+      const service = createOwnerService(
+        "svc",
+        () => 0,
+        async () => ({ value: (_ctx: unknown) => 0 }),
+        [],
+        false,
+        () => {
+          throw new Error("merge failed");
+        },
+      );
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+
+      assert.deepEqual(service.snapshot?.(null), { version: 30, value: 3 });
+      assert.deepEqual(
+        fake.errors.map((error) => error.message),
+        ["merge failed"],
+      );
+
+      stop?.();
+    });
+
+    test("keeps one candidate per version and skips merge alone", async () => {
+      const fake = fakeNode("me");
+      fake.track(fake.up("a"));
+      fake.track(fake.up("b"));
+      fake.handovers.set("a", { version: 10, value: 1 });
+      fake.handovers.set("b", { version: 10, value: 2 });
+
+      let calls = 0;
+      const service = createOwnerService(
+        "svc",
+        () => 0,
+        async () => ({ value: (_ctx: unknown) => 0 }),
+        [],
+        false,
+        (base) => {
+          calls += 1;
+
+          return base;
+        },
+      );
+      const stop = service.start?.(fake.node, () => {});
+
+      await service.setup?.({ node: fake.node });
+
+      assert.equal(calls, 0);
+      assert.deepEqual(service.snapshot?.(null), { version: 10, value: 1 });
 
       stop?.();
     });
