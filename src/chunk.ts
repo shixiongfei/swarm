@@ -12,8 +12,13 @@
 import { maxEnvelopeSize } from "./codec.ts";
 import { SwarmError } from "./errors.ts";
 import type { Frame } from "./frame.ts";
+import type { LinkTransport } from "./link.ts";
 
 export const maxChunkItems = 1024;
+
+export function envelopeLimit(transport: LinkTransport) {
+  return transport === "port" ? Infinity : maxEnvelopeSize;
+}
 
 export type Chunk<T> = { items: T[]; frame: Frame };
 export type ChunkDrop<T> = { item: T; error: SwarmError };

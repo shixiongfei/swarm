@@ -10,8 +10,7 @@
  */
 
 import { randomId } from "./random.ts";
-import { chunk } from "./chunk.ts";
-import { maxEnvelopeSize } from "./codec.ts";
+import { chunk, envelopeLimit } from "./chunk.ts";
 import { SwarmError } from "./errors.ts";
 import { pubsFrame } from "./frame.ts";
 import type { PubEnvelope } from "./envelope.ts";
@@ -144,14 +143,11 @@ export class PubSub {
     this.queue = [];
 
     const links = this.links();
-    let limit = Infinity;
-
-    for (const nodeLink of links) {
-      if (nodeLink.transport !== "port") {
-        limit = maxEnvelopeSize;
-        break;
-      }
-    }
+    const limit = links.reduce(
+      (current, nodeLink) =>
+        Math.min(current, envelopeLimit(nodeLink.transport)),
+      Infinity,
+    );
 
     const { chunks, dropped } = chunk(queue, (batch) =>
       pubsFrame(batch.map((queued) => queued.item)), limit,

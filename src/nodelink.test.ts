@@ -25,7 +25,7 @@ import { signToken } from "./token.ts";
 import { instanceMeta, register, unregister, serve, waitFor, within } from "./testutil.ts";
 import type { Frame } from "./frame.ts";
 import type { Envelope } from "./envelope.ts";
-import type { Provider } from "./provider.ts";
+import type { Provider } from "./nodelink.ts";
 import type { WatchEvent } from "./registry.ts";
 
 class StubLink extends Link {

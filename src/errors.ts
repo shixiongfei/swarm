@@ -39,7 +39,6 @@ export const errorCodes = Object.freeze([
   "NOT_OWNER",
   "PUB_DROPPED",
   "REJECTED",
-  "SERVICE_ATTACHED",
   "SERVICE_DUPLICATE",
   "SETUP_FAILED",
   "SIGNATURE_INVALID",
@@ -71,6 +70,10 @@ export class SwarmError extends Error {
   }
 }
 
+export function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function isRetriable(error: unknown) {
   return error instanceof SwarmError && error.retriable;
 }
@@ -84,11 +87,5 @@ export function toSwarmError(
     return error;
   }
 
-  return new SwarmError(
-    kind,
-    code,
-    error instanceof Error ? error.message : String(error),
-    false,
-    error,
-  );
+  return new SwarmError(kind, code, messageOf(error), false, error);
 }

@@ -49,12 +49,6 @@ export function serial<M extends Methods<M>>(methods: M): M {
         ctx.signal.addEventListener("abort", onAbort, { once: true });
       });
 
-      if (ctx.signal.aborted) {
-        ctx.signal.removeEventListener("abort", onAbort);
-
-        return Promise.reject(reason());
-      }
-
       const run = () => {
         if (closed) {
           throw closedError();

@@ -9,6 +9,8 @@
  * https://github.com/shixiongfei/swarm
  */
 
+import { messageOf } from "./errors.ts";
+
 export function rethrowAsync(error: unknown) {
   queueMicrotask(() => {
     throw error;
@@ -21,7 +23,7 @@ export type ErrorEvents = {
 };
 
 export function reportError(events: ErrorEvents, error: unknown) {
-  const err = error instanceof Error ? error : new Error(String(error));
+  const err = error instanceof Error ? error : new Error(messageOf(error));
 
   if (events.listenerCount("error") === 0) {
     rethrowAsync(err);

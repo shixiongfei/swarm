@@ -297,7 +297,7 @@ class ServiceImpl<M extends Methods> implements Service {
             this.dispose(methods);
           }
         } else {
-          this.methods = this.withSnapshot(methods);
+          this.methods = this.attachSnapshot(methods, snapshotMethod);
 
           if (this.available() && this.elected()) {
             this.node.register(this.name, methods, this.meta("owner"));
@@ -449,12 +449,12 @@ class ServiceImpl<M extends Methods> implements Service {
     return this.serve();
   }
 
-  private withSnapshot(methods: M): M {
+  private attachSnapshot(methods: M, method: string): M {
     const snapshot = this.options.snapshot;
 
     if (snapshot !== undefined) {
       Object.assign(methods, {
-        [snapshotMethod]: (_ctx: CallContext, since?: unknown) =>
+        [method]: (_ctx: CallContext, since?: unknown) =>
           snapshot(typeof since === "number" ? since : null),
       });
     }
@@ -463,17 +463,7 @@ class ServiceImpl<M extends Methods> implements Service {
   }
 
   private candidateMethods(): M {
-    const methods = {} as M;
-    const handover = this.options.snapshot;
-
-    if (handover !== undefined) {
-      Object.assign(methods, {
-        [handoverMethod]: (_ctx: CallContext, since?: unknown) =>
-          handover(typeof since === "number" ? since : null),
-      });
-    }
-
-    return methods;
+    return this.attachSnapshot({} as M, handoverMethod);
   }
 
   private announce() {

@@ -25,7 +25,6 @@ import { Router, maxHopsLimit } from "./router.ts";
 import { Transport } from "./transport.ts";
 import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
-import { maxEnvelopeSize } from "./codec.ts";
 import {
   changesFrame,
   downChange,
@@ -33,11 +32,11 @@ import {
   peersFrame,
   upChange,
 } from "./frame.ts";
-import { chunk } from "./chunk.ts";
+import { chunk, envelopeLimit } from "./chunk.ts";
 import { Registry, isInstanceMeta } from "./registry.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { WaitOptions } from "./timeout.ts";
-import type { LinkCloseReason } from "./nodelink.ts";
+import type { LinkCloseReason, Provider } from "./nodelink.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { NodeMember } from "./membership.ts";
 import type { ListenOptions } from "./transport.ts";
@@ -45,7 +44,6 @@ import type { WsClientOptions } from "./wsclient.ts";
 import type { Link, LinkTransport } from "./link.ts";
 import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./nodelocal.ts";
-import type { Provider } from "./provider.ts";
 import type { MulticastOptions } from "./multicast.ts";
 import type { DiscoveryOptions } from "./discovery.ts";
 import type { Change } from "./envelope.ts";
@@ -167,7 +165,7 @@ type NodeLinkEntry = {
   adopted: boolean;
 };
 
-export class Node implements Provider {
+export class Node {
   readonly nodeId = randomId();
   readonly startup = Date.now();
   readonly epoch = createEpoch();
@@ -216,6 +214,35 @@ export class Node implements Provider {
   private gossip: ReturnType<typeof setTimeout> | undefined;
 
   private readonly accepting = this.epoch.child();
+  private readonly provider: Provider = {
+    registrations: () => this.registrations(),
+    invoke: (
+      service,
+      method,
+      args,
+      timeout,
+      ttl,
+      source,
+      target,
+      signal,
+      startedAt,
+    ) =>
+      this.invoke(
+        service,
+        method,
+        args,
+        timeout,
+        ttl,
+        source,
+        target,
+        signal,
+        startedAt,
+      ),
+    publish: (topic, data, origin, from, id, ttl) => {
+      this.checkOpen();
+      this.pubsub.publish(topic, data, origin, from, id, ttl);
+    },
+  };
 
   constructor(config: NodeConfig) {
     this.cluster = config.cluster;
@@ -631,33 +658,7 @@ export class Node implements Provider {
     args: unknown[] = [],
     options: CallOptions = {},
   ) {
-    const timeout =
-      options.timeout === undefined ? this.callTimeout : options.timeout;
-
-    try {
-      this.checkOpen();
-
-      if (options.ttl !== undefined) {
-        assertHops(options.ttl);
-      }
-
-      const result = this.invoke(
-        service,
-        method,
-        args,
-        timeout,
-        options.ttl === undefined ? this.maxHops : options.ttl,
-        undefined,
-        undefined,
-        options.signal,
-      );
-
-      return options.signal === undefined
-        ? result
-        : withTimeout(result, { signal: options.signal });
-    } catch (err) {
-      return Promise.reject(err);
-    }
+    return this.invokeCall(service, method, args, options);
   }
 
   callTo(
@@ -666,6 +667,16 @@ export class Node implements Provider {
     method: string,
     args: unknown[] = [],
     options: CallOptions = {},
+  ) {
+    return this.invokeCall(service, method, args, options, nodeId);
+  }
+
+  private invokeCall(
+    service: string,
+    method: string,
+    args: unknown[],
+    options: CallOptions,
+    target?: string,
   ) {
     const timeout =
       options.timeout === undefined ? this.callTimeout : options.timeout;
@@ -684,7 +695,7 @@ export class Node implements Provider {
         timeout,
         options.ttl === undefined ? this.maxHops : options.ttl,
         undefined,
-        nodeId,
+        target,
         options.signal,
       );
 
@@ -696,7 +707,7 @@ export class Node implements Provider {
     }
   }
 
-  invoke(
+  private invoke(
     service: string,
     method: string,
     args: unknown[],
@@ -781,16 +792,9 @@ export class Node implements Provider {
     return this.nodeLocal.subscribe(topic, handler);
   }
 
-  publish(
-    topic: string,
-    data: unknown,
-    origin?: string,
-    from?: string,
-    id?: string,
-    ttl?: number,
-  ) {
+  publish(topic: string, data: unknown) {
     this.checkOpen();
-    this.pubsub.publish(topic, data, origin, from, id, ttl);
+    this.pubsub.publish(topic, data);
   }
 
   close(): void;
@@ -893,9 +897,7 @@ export class Node implements Provider {
     let limit = Infinity;
 
     this.eachPeerLink((nodeLink) => {
-      if (nodeLink.transport !== "port") {
-        limit = maxEnvelopeSize;
-      }
+      limit = Math.min(limit, envelopeLimit(nodeLink.transport));
     });
 
     const { chunks, dropped } = chunk(this.relayQueue, changesFrame, limit);
@@ -983,7 +985,7 @@ export class Node implements Provider {
     const nodeLink = new NodeLink(link, {
       epoch: this.epoch.child(),
       registry: this.registry,
-      provider: this,
+      provider: this.provider,
       startup: this.startup,
       secret: this.secret,
       cluster: this.cluster,
@@ -1222,9 +1224,10 @@ export class Node implements Provider {
     }
 
     const { local } = links[0];
-    const limit = links.some((link) => link.transport !== "port")
-      ? maxEnvelopeSize
-      : Infinity;
+    const limit = links.reduce(
+      (current, link) => Math.min(current, envelopeLimit(link.transport)),
+      Infinity,
+    );
     const members =
       ups === undefined
         ? this.membership.shared(local)

@@ -10,19 +10,17 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { isRetriable, SwarmError } from "./errors.ts";
+import { isRetriable, messageOf, SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
 import type { Registry } from "./registry.ts";
 import { signToken, verifyToken } from "./token.ts";
 import { changesFrame, frame, upChange } from "./frame.ts";
-import { chunk } from "./chunk.ts";
-import { maxEnvelopeSize } from "./codec.ts";
+import { chunk, envelopeLimit } from "./chunk.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { Frame } from "./frame.ts";
 import type { Link } from "./link.ts";
-import type { Provider } from "./provider.ts";
 import type {
   Envelope,
   PassiveMode,
@@ -66,6 +64,32 @@ function isCongestion(error: unknown): error is SwarmError {
 }
 
 export type LinkCloseReason = "error" | "bye" | "timeout" | "dedupe" | "close";
+
+export interface Provider {
+  registrations(): Instance[];
+
+  invoke(
+    service: string,
+    method: string,
+    args: unknown[],
+    timeout?: number,
+    ttl?: number,
+    source?: NodeLink,
+    target?: string,
+    signal?: AbortSignal,
+    startedAt?: number,
+  ): unknown;
+
+  publish(
+    topic: string,
+    data: unknown,
+    origin: string,
+    from: string,
+    id: string,
+    ttl: number,
+  ): void;
+}
+
 export type NodeLinkConfig = {
   provider: Provider;
   startup: number;
@@ -118,7 +142,7 @@ export class NodeLink implements Observable {
   private reasonMessage = "link is closed";
   private lastSeen = Date.now();
   private heartbeat?: ReturnType<typeof setInterval>;
-  private handshake?: ReturnType<typeof setTimeout>;
+  private handshakeTimer?: ReturnType<typeof setTimeout>;
   private pingAt?: number;
   private rtt?: number;
   private failures = 0;
@@ -132,35 +156,11 @@ export class NodeLink implements Observable {
 
     switch (message.t) {
       case "hello":
-        if (!this.negotiate(message.version)) {
-          return;
-        }
-
-        this.peerStartup = message.startup;
-        this.peerCluster = message.cluster;
-        this.peerPassive = message.passive;
-
-        if (!this.acceptCluster(message.cluster)) {
-          return;
-        }
-
-        this.authenticate(message.from, message.token, true);
+        this.handshake(message, true);
         return;
 
       case "accept":
-        if (!this.negotiate(message.version)) {
-          return;
-        }
-
-        this.peerStartup = message.startup;
-        this.peerCluster = message.cluster;
-        this.peerPassive = message.passive;
-
-        if (!this.acceptCluster(message.cluster)) {
-          return;
-        }
-
-        this.authenticate(message.from, message.token, false);
+        this.handshake(message, false);
         return;
 
       case "changes":
@@ -417,8 +417,8 @@ export class NodeLink implements Observable {
       }),
     ];
 
-    this.handshake = setTimeout(() => {
-      this.handshake = undefined;
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = undefined;
 
       if (this.peer === undefined) {
         this.dispose(
@@ -618,12 +618,7 @@ export class NodeLink implements Observable {
             )
           : cause instanceof SwarmError
             ? cause
-            : new SwarmError(
-                "failed",
-                "CLOSED",
-                cause instanceof Error ? cause.message : String(cause),
-                true,
-              ),
+            : new SwarmError("failed", "CLOSED", messageOf(cause), true),
       signal,
     );
   }
@@ -687,11 +682,7 @@ export class NodeLink implements Observable {
 
       this.announce();
     } catch (err) {
-      this.dispose(
-        err instanceof Error ? err.message : String(err),
-        "error",
-        "HANDSHAKE_FAILED",
-      );
+      this.dispose(messageOf(err), "error", "HANDSHAKE_FAILED");
       this.link.close();
       return;
     }
@@ -702,9 +693,9 @@ export class NodeLink implements Observable {
 
     this.opened = true;
 
-    if (this.handshake !== undefined) {
-      clearTimeout(this.handshake);
-      this.handshake = undefined;
+    if (this.handshakeTimer !== undefined) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = undefined;
     }
 
     this.lastSeen = Date.now();
@@ -769,6 +760,25 @@ export class NodeLink implements Observable {
     return signToken(this.secret, this.link.nodeId);
   }
 
+  private handshake(
+    message: Extract<Envelope, { t: "hello" | "accept" }>,
+    reply: boolean,
+  ) {
+    if (!this.negotiate(message.version)) {
+      return;
+    }
+
+    this.peerStartup = message.startup;
+    this.peerCluster = message.cluster;
+    this.peerPassive = message.passive;
+
+    if (!this.acceptCluster(message.cluster)) {
+      return;
+    }
+
+    this.authenticate(message.from, message.token, reply);
+  }
+
   private negotiate(version: number) {
     if (Math.floor(version / 100) === Math.floor(protocolVersion / 100)) {
       return true;
@@ -811,7 +821,7 @@ export class NodeLink implements Observable {
     const { chunks, dropped } = chunk(
       items,
       changesFrame,
-      this.link.transport === "port" ? Infinity : maxEnvelopeSize,
+      envelopeLimit(this.link.transport),
     );
 
     for (const { error } of dropped) {
@@ -977,9 +987,9 @@ export class NodeLink implements Observable {
     this.reasonCode = code;
     this.reasonMessage = message;
 
-    if (this.handshake !== undefined) {
-      clearTimeout(this.handshake);
-      this.handshake = undefined;
+    if (this.handshakeTimer !== undefined) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = undefined;
     }
 
     if (this.heartbeat !== undefined) {

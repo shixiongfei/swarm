@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { SwarmError, messageOf } from "./errors.ts";
 import { isTimeout } from "./timeout.ts";
 import { LinkStream } from "./linkstream.ts";
 import type { Link } from "./link.ts";
@@ -131,7 +131,7 @@ export class Discovery {
           new SwarmError(
             "failed",
             "MULTICAST_UNAVAILABLE",
-            `multicast is unavailable: ${err instanceof Error ? err.message : String(err)}`,
+            `multicast is unavailable: ${messageOf(err)}`,
             false,
           ),
         );

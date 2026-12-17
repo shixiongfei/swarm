@@ -10,7 +10,7 @@
  */
 
 import { Link } from "./link.ts";
-import { SwarmError } from "./errors.ts";
+import { SwarmError, messageOf } from "./errors.ts";
 import { parseEnvelope } from "./envelope.ts";
 import { isObject } from "./object.ts";
 import type { Frame } from "./frame.ts";
@@ -112,12 +112,7 @@ export class LinkPort extends Link {
         throw err;
       }
 
-      throw new SwarmError(
-        "failed",
-        "CLOSED",
-        err instanceof Error ? err.message : String(err),
-        true,
-      );
+      throw new SwarmError("failed", "CLOSED", messageOf(err), true);
     }
   }
 
