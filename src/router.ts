@@ -145,9 +145,29 @@ export class Router {
 
     const started = Date.now();
 
-    return this.wait(service, method, deadline, signal).then(() =>
-      route(deadline - (Date.now() - started)),
-    );
+    return this.wait(service, method, deadline, signal).then(() => {
+      const remainingBudget = deadline - (Date.now() - started);
+
+      if (remainingBudget <= 0) {
+        throw new SwarmError(
+          "timeout",
+          "TIMEOUT",
+          `call timed out: ${service}.${method}`,
+        );
+      }
+
+      if (target === undefined && this.local.hasMethod(service, method)) {
+        return this.local.call(
+          service,
+          method,
+          this.local.context(source, signal),
+          args,
+          remainingBudget,
+        );
+      }
+
+      return route(remainingBudget);
+    });
   }
 
   private route(

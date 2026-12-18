@@ -342,6 +342,37 @@ describe("Router", () => {
     assert.ok(link.calls[0].timeout < 1000);
   });
 
+  test("waits for the local node to become an owner", async () => {
+    const candidate: Instance = {
+      nodeId: "self",
+      service: "math",
+      meta: { ...instanceMeta, phase: "candidate" },
+    };
+    const local = new NodeLocal("self", createEpoch(), new Registry(createEpoch()));
+    const instances: Instance[] = [candidate];
+    const link = fakeLink("a", ["math"]);
+    const { router, handlers } = makeRouter({
+      local,
+      links: [link],
+      instances,
+    });
+
+    const pending = router.invoke("math", "add", [1, 2]);
+
+    register(local, "math", {
+      add: (_ctx: unknown, a: number, b: number) => a + b,
+    });
+
+    instances[0] = { ...candidate, meta: { ...candidate.meta, phase: "owner" } };
+
+    for (const handler of handlers.get("math") ?? []) {
+      handler({ type: "up", instance: instances[0] });
+    }
+
+    assert.equal(await pending, 3);
+    assert.equal(link.calls.length, 0);
+  });
+
   test("times out while no owner takes over within the budget", async () => {
     const candidate: Instance = {
       nodeId: "a",
