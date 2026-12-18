@@ -149,8 +149,10 @@ export class PubSub {
       Infinity,
     );
 
-    const { chunks, dropped } = chunk(queue, (batch) =>
-      pubsFrame(batch.map((queued) => queued.item)), limit,
+    const { chunks, dropped } = chunk(
+      queue,
+      (batch) => pubsFrame(batch.map((queued) => queued.item)),
+      limit,
     );
 
     for (const { error } of dropped) {

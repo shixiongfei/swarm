@@ -35,7 +35,10 @@ export abstract class Link {
   abstract send(frame: Frame): void;
   abstract close(): void;
 
-  constructor(nodeId: string, onError: (error: unknown) => void = rethrowAsync) {
+  constructor(
+    nodeId: string,
+    onError: (error: unknown) => void = rethrowAsync,
+  ) {
     this.nodeId = nodeId;
     this.events = eventlite<LinkEvents>({
       allowDuplicate: true,

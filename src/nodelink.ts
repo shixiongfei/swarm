@@ -174,11 +174,20 @@ export class NodeLink implements Observable {
           }
 
           if (change.t === "up") {
-            this.registry.assert(this, change.service, change.from, change.meta);
+            this.registry.assert(
+              this,
+              change.service,
+              change.from,
+              change.meta,
+            );
             continue;
           }
 
-          const instance = this.registry.retract(this, change.service, change.from);
+          const instance = this.registry.retract(
+            this,
+            change.service,
+            change.from,
+          );
 
           if (instance !== undefined) {
             this.events.emit("down", instance, this.peer === change.from);
@@ -386,8 +395,7 @@ export class NodeLink implements Observable {
   };
 
   constructor(link: Link, config: NodeLinkConfig) {
-    this.onError =
-      config.onError !== undefined ? config.onError : rethrowAsync;
+    this.onError = config.onError !== undefined ? config.onError : rethrowAsync;
     this.epoch = config.epoch;
     this.registry = config.registry;
     this.link = link;
@@ -534,9 +542,9 @@ export class NodeLink implements Observable {
   }
 
   has(service: string, nodeId?: string) {
-    return this.registry.from(this, service).some((item) =>
-      nodeId === undefined ? true : item.nodeId === nodeId,
-    );
+    return this.registry
+      .from(this, service)
+      .some((item) => (nodeId === undefined ? true : item.nodeId === nodeId));
   }
 
   owned(service: string, nodeId?: string) {

@@ -30,13 +30,11 @@ export class TcpServer extends Server<Socket> {
 
   get host() {
     const address = this.server.address();
-
     return isObject(address) ? address.address : this.binding.host;
   }
 
   get port() {
     const address = this.server.address();
-
     return isObject(address) ? address.port : this.binding.port;
   }
 

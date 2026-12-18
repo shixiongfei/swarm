@@ -399,9 +399,7 @@ class ServiceImpl<M extends Methods> implements Service {
       return;
     }
 
-    void this.evaluate().catch((error) =>
-      reportError(this.node.events, error),
-    );
+    void this.evaluate().catch((error) => reportError(this.node.events, error));
   }
 
   private async evaluate(): Promise<SwarmError | undefined> {

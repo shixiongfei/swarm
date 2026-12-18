@@ -44,7 +44,8 @@ export function guard(
   check: (ctx: CallContext, ...args: any[]) => boolean | string,
   handler?: (ctx: CallContext, ...args: any[]) => any,
 ) {
-  const bind = (target: (ctx: CallContext, ...args: any[]) => any) =>
+  const bind =
+    (target: (ctx: CallContext, ...args: any[]) => any) =>
     (ctx: CallContext, ...args: any[]) => {
       let verdict: boolean | string;
 
@@ -55,9 +56,7 @@ export function guard(
       }
 
       if (verdict === false || typeof verdict === "string") {
-        throw forbidden(
-          typeof verdict === "string" ? verdict : undefined,
-        );
+        throw forbidden(typeof verdict === "string" ? verdict : undefined);
       }
 
       return target(ctx, ...args);

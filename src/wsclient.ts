@@ -29,11 +29,7 @@ export class WsClient extends Client<WebSocket> {
   private readonly url: string | URL;
   private readonly tls: WsTlsOptions | undefined;
 
-  constructor(
-    url: string | URL,
-    epoch: Epoch,
-    options: WsClientOptions = {},
-  ) {
+  constructor(url: string | URL, epoch: Epoch, options: WsClientOptions = {}) {
     super(epoch, options);
 
     if (options.tls === undefined && typeof WebSocket === "undefined") {

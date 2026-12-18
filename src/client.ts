@@ -234,7 +234,11 @@ export abstract class Client<S = any> {
   protected abstract destroy(socket: S): void;
 
   private scheduleReconnect() {
-    if (!this.epoch.live || !this.reconnectEnabled || this.timer !== undefined) {
+    if (
+      !this.epoch.live ||
+      !this.reconnectEnabled ||
+      this.timer !== undefined
+    ) {
       return;
     }
 

@@ -69,9 +69,7 @@ export function verify(secret: string, token: string) {
   try {
     const claims: unknown = JSON.parse(decoder.decode(body));
 
-    return isObject(claims)
-      ? (claims as Record<string, unknown>)
-      : undefined;
+    return isObject(claims) ? (claims as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }

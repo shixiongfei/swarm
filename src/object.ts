@@ -34,9 +34,7 @@ function isList<T>(value: T | readonly T[]): value is readonly T[] {
   return Array.isArray(value);
 }
 
-export function toArray<T>(
-  value: T | readonly T[] | undefined,
-): readonly T[] {
+export function toArray<T>(value: T | readonly T[] | undefined): readonly T[] {
   if (value === undefined) {
     return [];
   }

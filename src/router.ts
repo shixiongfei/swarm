@@ -181,17 +181,14 @@ export class Router {
     signal: AbortSignal | undefined,
   ) {
     const all = this.links();
-    const links = source === undefined ? all : all.filter((link) => link !== source);
+    const links =
+      source === undefined ? all : all.filter((link) => link !== source);
     const routed =
       target === undefined
         ? links
         : links.filter((link) => link.owned(service, target));
 
-    if (
-      target !== undefined &&
-      source === undefined &&
-      routed.length === 0
-    ) {
+    if (target !== undefined && source === undefined && routed.length === 0) {
       const direct = links.find((link) => link.peerId === target);
 
       if (direct !== undefined) {

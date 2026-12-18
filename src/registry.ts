@@ -287,7 +287,11 @@ export class Registry implements InstanceView {
   }
 
   watchSource(source: Source, handler: WatchHandler): () => void;
-  watchSource(source: Source, service: string, handler: WatchHandler): () => void;
+  watchSource(
+    source: Source,
+    service: string,
+    handler: WatchHandler,
+  ): () => void;
   watchSource(
     source: Source,
     service: string | WatchHandler,

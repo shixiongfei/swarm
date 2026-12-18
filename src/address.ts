@@ -126,7 +126,7 @@ export function isLoopback(host: string | undefined) {
 
   if (mapped !== null) {
     return (
-      (parseInt(mapped[1], 16) << 16 | parseInt(mapped[2], 16)) >>> 24 === 127
+      ((parseInt(mapped[1], 16) << 16) | parseInt(mapped[2], 16)) >>> 24 === 127
     );
   }
 
