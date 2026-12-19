@@ -18,7 +18,6 @@ import type { EventLite } from "eventlite.js";
 import type { NodeLink } from "./nodelink.ts";
 import type {
   InstanceMeta,
-  Observable,
   Registry,
   Source,
   WatchHandler,
@@ -38,7 +37,7 @@ export type Methods<M = Record<string, any>> = Record<
 
 export type TopicHandler = (data: unknown, origin: string) => void;
 
-export class NodeLocal implements Observable {
+export class NodeLocal {
   private readonly nodeId: string;
   private readonly epoch: Epoch;
   private readonly registry: Registry;
@@ -97,14 +96,6 @@ export class NodeLocal implements Observable {
     }
 
     return this.registry.retract(this.source, service, this.nodeId);
-  }
-
-  has(service: string) {
-    if (!this.epoch.live) {
-      return false;
-    }
-
-    return this.services.has(service);
   }
 
   hasMethod(service: string, method: string) {

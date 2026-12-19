@@ -293,7 +293,7 @@ export class Membership {
     return members.filter((member) => !isLoopback(this.hostOf(member)));
   }
 
-  snapshot() {
+  members() {
     return [...this.peers.values()].map(({ member }) =>
       member.passive === undefined
         ? { id: member.id, addr: member.addr, startup: member.startup }

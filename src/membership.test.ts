@@ -82,11 +82,11 @@ describe("Membership", () => {
       false,
     );
 
-    assert.deepEqual(membership.snapshot().map((member) => member.id), ["self"]);
+    assert.deepEqual(membership.members().map((member) => member.id), ["self"]);
 
     membership.learn([remote], false);
 
-    assert.deepEqual(membership.snapshot().map((member) => member.id), ["self", "peer"]);
+    assert.deepEqual(membership.members().map((member) => member.id), ["self", "peer"]);
   });
 
   test("learn dials a member that never dials back", (t) => {
@@ -112,7 +112,7 @@ describe("Membership", () => {
 
     membership.learn([remote], true);
 
-    assert.deepEqual(membership.snapshot(), [remote]);
+    assert.deepEqual(membership.members(), [remote]);
     assert.deepEqual(up, [remote]);
     assert.deepEqual(dials, [{ addr: remote.addr, id: remote.id }]);
     assert.equal(broadcasts(), 1);
@@ -129,7 +129,7 @@ describe("Membership", () => {
     membership.learn([{ id: remote.id, addr: first, startup: 1 }], true);
     membership.learn([{ id: remote.id, addr: second, startup: 2 }], true);
 
-    assert.deepEqual(membership.snapshot(), [
+    assert.deepEqual(membership.members(), [
       { id: remote.id, addr: second, startup: 2 },
     ]);
     assert.deepEqual(dials, [
@@ -175,7 +175,7 @@ describe("Membership", () => {
     membership.learn([{ id: remote.id, addr: remote.addr, startup: 1 }], true);
     membership.learn([{ id: remote.id, addr: remote.addr, startup: 2 }], true);
 
-    assert.deepEqual(membership.snapshot(), [
+    assert.deepEqual(membership.members(), [
       { id: remote.id, addr: remote.addr, startup: 2 },
     ]);
     assert.equal(broadcasts(), 2);
@@ -190,7 +190,7 @@ describe("Membership", () => {
 
     membership.learn([remote], true);
 
-    assert.deepEqual(membership.snapshot(), [remote]);
+    assert.deepEqual(membership.members(), [remote]);
     assert.deepEqual(dials, []);
   });
 
@@ -208,7 +208,7 @@ describe("Membership", () => {
 
     t.mock.timers.tick(31);
 
-    assert.deepEqual(membership.snapshot(), []);
+    assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
 
     t.mock.timers.tick(31);
@@ -231,11 +231,11 @@ describe("Membership", () => {
 
     t.mock.timers.tick(90);
 
-    assert.deepEqual(membership.snapshot(), [remote]);
+    assert.deepEqual(membership.members(), [remote]);
 
     t.mock.timers.tick(60);
 
-    assert.deepEqual(membership.snapshot(), []);
+    assert.deepEqual(membership.members(), []);
   });
 
   test("attach adds a member once and ignores an unknown peer", (t) => {
@@ -253,7 +253,7 @@ describe("Membership", () => {
       false,
     );
 
-    assert.deepEqual(membership.snapshot(), [remote]);
+    assert.deepEqual(membership.members(), [remote]);
     assert.deepEqual(up, [remote]);
   });
 
@@ -265,7 +265,7 @@ describe("Membership", () => {
     membership.attach(remote.id, remote.addr, remote.startup);
     membership.forgetByLink(remote.id);
 
-    assert.deepEqual(membership.snapshot(), []);
+    assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
     assert.deepEqual(drops, [remote.addr]);
   });
@@ -279,7 +279,7 @@ describe("Membership", () => {
     membership.leave("missing");
     membership.leave(remote.id);
 
-    assert.deepEqual(membership.snapshot(), []);
+    assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
   });
 
@@ -302,14 +302,14 @@ describe("Membership", () => {
       membership.learn([remote], true);
 
       if (remove === "mismatch") {
-        assert.deepEqual(membership.snapshot(), [remote], remove);
+        assert.deepEqual(membership.members(), [remote], remove);
         assert.deepEqual(
           dials.map((dial) => dial.addr),
           [remote.addr],
           remove,
         );
       } else {
-        assert.deepEqual(membership.snapshot(), [], remove);
+        assert.deepEqual(membership.members(), [], remove);
         assert.deepEqual(dials, [], remove);
       }
     }
@@ -333,7 +333,7 @@ describe("Membership", () => {
     membership.learn([remote, evicted], true);
 
     assert.deepEqual(
-      membership.snapshot().map((member) => member.id),
+      membership.members().map((member) => member.id),
       [evicted.id],
     );
   });
@@ -423,7 +423,7 @@ describe("Membership", () => {
 
     t.mock.timers.tick(60);
 
-    assert.deepEqual(membership.snapshot(), []);
+    assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, []);
   });
 
@@ -436,7 +436,7 @@ describe("Membership", () => {
     membership.learn([remote], true);
     root.abort();
 
-    assert.deepEqual(membership.snapshot(), []);
+    assert.deepEqual(membership.members(), []);
   });
 
   test("learn skips entries whose address cannot be parsed", (t) => {
@@ -449,7 +449,7 @@ describe("Membership", () => {
       true,
     );
 
-    assert.deepEqual(membership.snapshot(), [remote]);
+    assert.deepEqual(membership.members(), [remote]);
     assert.deepEqual(dials, [{ addr: remote.addr, id: remote.id }]);
   });
 

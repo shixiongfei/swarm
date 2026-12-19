@@ -50,7 +50,6 @@ import type { Change } from "./envelope.ts";
 import type {
   Instance,
   InstanceMeta,
-  InstanceView,
   WatchEvent,
   WatchHandler,
 } from "./registry.ts";
@@ -99,7 +98,7 @@ export type NodeHealth = {
   drops: Record<string, number>;
 };
 
-export type NodeSnapshot = {
+export type NodeInfo = {
   nodeId: string;
   startup: number;
   cluster: string;
@@ -180,7 +179,6 @@ export class Node {
   private readonly registry = new Registry(this.epoch.child(), (error) =>
     reportError(this.events, error),
   );
-  readonly instances: InstanceView = this.registry;
   private readonly nodeLocal = new NodeLocal(
     this.nodeId,
     this.epoch.child(),
@@ -405,8 +403,8 @@ export class Node {
       maxHops: this.maxHops,
       callTimeout: this.callTimeout,
       links: () => this.nodeLinks.map(({ link }) => link),
-      instances: (service) => this.instances.instances(service),
-      watch: (service, handler) => this.instances.watch(service, handler),
+      instances: (service) => this.registry.instances(service),
+      watch: (service, handler) => this.registry.watch(service, handler),
     });
 
     const multicast =
@@ -432,7 +430,7 @@ export class Node {
       onReady: (directory) => this.events.emit("discovery", directory),
     });
 
-    this.instances.watch((event) => this.relay(event));
+    this.registry.watch((event) => this.relay(event));
 
     if (config.discovery) {
       void this.discovery.startUnix();
@@ -453,12 +451,8 @@ export class Node {
     return this.accepting.live;
   }
 
-  registrations() {
-    return this.instances.instances();
-  }
-
-  hasLocal(service: string) {
-    return this.nodeLocal.has(service);
+  registrations(service?: string) {
+    return this.registry.instances(service);
   }
 
   private linkInfo(nodeLink: NodeLink): NodeLinkInfo {
@@ -482,13 +476,13 @@ export class Node {
     });
   }
 
-  snapshot(): NodeSnapshot {
+  info(): NodeInfo {
     return {
       nodeId: this.nodeId,
       startup: this.startup,
       cluster: this.cluster,
-      services: this.instances.instances(),
-      members: this.membership.snapshot(),
+      services: this.registry.instances(),
+      members: this.membership.members(),
       links: this.nodeLinks.map(({ link }) => this.linkInfo(link)),
       seeds: this.transport.listSeeds(),
       multicast: this.discovery.multicastActive,
@@ -747,8 +741,8 @@ export class Node {
     this.checkOpen();
 
     return typeof service === "function"
-      ? this.instances.watch(service)
-      : this.instances.watch(service, handler as WatchHandler);
+      ? this.registry.watch(service)
+      : this.registry.watch(service, handler as WatchHandler);
   }
 
   waitFor(service: string, options: WaitOptions = {}) {

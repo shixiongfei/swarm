@@ -36,15 +36,6 @@ export interface WatchEvent {
 
 export type WatchHandler = (event: WatchEvent) => void;
 
-export interface Observable {
-  watch(handler: WatchHandler): () => void;
-  watch(service: string, handler: WatchHandler): () => void;
-}
-
-export interface InstanceView extends Observable {
-  instances(service?: string): Instance[];
-}
-
 export type Source = object;
 
 type Entry = {
@@ -76,7 +67,7 @@ function stronger(candidate: Instance, current: Instance) {
   return startup > 0;
 }
 
-export class Registry implements InstanceView {
+export class Registry {
   private readonly table = new Map<string, Map<string, Entry>>();
   private readonly events = eventlite<RegistryEvents>({
     allowDuplicate: true,

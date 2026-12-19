@@ -308,7 +308,7 @@ describe("Node", () => {
 
     assert.equal(node.cluster, "local-cluster");
     assert.equal(
-      node.snapshot().links.some((link) => link.peerId === "ghost"),
+      node.info().links.some((link) => link.peerId === "ghost"),
       false,
     );
   });
@@ -335,7 +335,7 @@ describe("Node", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 120));
 
-    assert.equal(node.snapshot().links.length, 0);
+    assert.equal(node.info().links.length, 0);
   });
 
   test("rejects a cluster mismatch when dialing", async (t) => {
@@ -350,7 +350,7 @@ describe("Node", () => {
     const { port } = await hub.listen("tcp://127.0.0.1:0");
 
     await assert.rejects(peer.connect(`tcp://127.0.0.1:${port}`));
-    assert.equal(hub.snapshot().links.length, 0);
+    assert.equal(hub.info().links.length, 0);
   });
 
   test("authenticates peers by the node secret", async (t) => {
@@ -373,7 +373,7 @@ describe("Node", () => {
     await peer.connect(`tcp://127.0.0.1:${port}`);
 
     await waitFor(() =>
-      peer.snapshot().services.some((instance) => instance.service === "math"),
+      peer.info().services.some((instance) => instance.service === "math"),
     );
 
     assert.equal(await peer.call("math", "add", [2, 3]), 5);
@@ -396,29 +396,29 @@ describe("Node", () => {
     b.attach(port2);
 
     assert.equal(
-      await waitFor(() => a.snapshot().links[0]?.services.length === 1),
+      await waitFor(() => a.info().links[0]?.services.length === 1),
       true,
     );
 
     const call = a.call("slow", "wait", []);
 
     assert.equal(
-      await waitFor(() => b.snapshot().links[0]?.inbound === 1),
+      await waitFor(() => b.info().links[0]?.inbound === 1),
       true,
     );
-    assert.equal(a.snapshot().health.inflight, 1);
-    assert.equal(a.snapshot().links[0]?.pending, 1);
-    assert.equal(b.snapshot().health.inflight, 1);
+    assert.equal(a.info().health.inflight, 1);
+    assert.equal(a.info().links[0]?.pending, 1);
+    assert.equal(b.info().health.inflight, 1);
 
     gate.resolve();
 
     assert.equal(await call, undefined);
     assert.equal(
-      await waitFor(() => a.snapshot().links[0]?.pending === 0),
+      await waitFor(() => a.info().links[0]?.pending === 0),
       true,
     );
-    assert.equal(a.snapshot().health.inflight, 0);
-    assert.equal(b.snapshot().health.inflight, 0);
+    assert.equal(a.info().health.inflight, 0);
+    assert.equal(b.info().health.inflight, 0);
   });
 
   test("rejects inbound calls above maxInbound", async (t) => {
@@ -442,14 +442,14 @@ describe("Node", () => {
     b.attach(port2);
 
     assert.equal(
-      await waitFor(() => a.snapshot().links[0]?.services.length === 1),
+      await waitFor(() => a.info().links[0]?.services.length === 1),
       true,
     );
 
     const first = a.call("slow", "wait", []);
 
     assert.equal(
-      await waitFor(() => b.snapshot().links[0]?.inbound === 1),
+      await waitFor(() => b.info().links[0]?.inbound === 1),
       true,
     );
 
@@ -462,7 +462,7 @@ describe("Node", () => {
 
     assert.equal(await first, undefined);
     assert.equal(
-      await waitFor(() => b.snapshot().links[0]?.inbound === 0),
+      await waitFor(() => b.info().links[0]?.inbound === 0),
       true,
     );
   });
@@ -486,11 +486,11 @@ describe("Node", () => {
 
     assert.equal(
       await waitFor(
-        () => node.snapshot().health.drops.FRAME_DROPPED !== undefined,
+        () => node.info().health.drops.FRAME_DROPPED !== undefined,
       ),
       true,
     );
-    assert.equal(node.snapshot().health.drops.FRAME_DROPPED, 1);
+    assert.equal(node.info().health.drops.FRAME_DROPPED, 1);
   });
 
   test("local calls hand each handler its own cancel signal", async () => {
@@ -711,7 +711,7 @@ describe("Node", () => {
       socket.once("error", reject);
     });
 
-    await waitFor(() => node.snapshot().links.length === 1);
+    await waitFor(() => node.info().links.length === 1);
 
     serve(node, "billing", { charge: () => 1 });
     node.publish("orders", { orderId: 42 });
@@ -1001,15 +1001,15 @@ setTimeout(() => console.log("survived"), 500);
 
     a.attach(ac.port1);
     c.attach(ac.port2);
-    assert.equal(await waitFor(() => c.snapshot().services.length === 1), true);
+    assert.equal(await waitFor(() => c.info().services.length === 1), true);
 
     c.attach(cb.port1);
     b.attach(cb.port2);
-    assert.equal(await waitFor(() => b.snapshot().services.length === 1), true);
+    assert.equal(await waitFor(() => b.info().services.length === 1), true);
 
     b.attach(ba.port1);
     a.attach(ba.port2);
-    assert.equal(await waitFor(() => a.snapshot().links.length === 2), true);
+    assert.equal(await waitFor(() => a.info().links.length === 2), true);
 
     const candidate: InstanceMeta = {
       stateful: true,
@@ -1020,15 +1020,15 @@ setTimeout(() => console.log("survived"), 500);
     a.register("math", {}, candidate);
 
     assert.equal(
-      await waitFor(() => b.snapshot().services[0]?.meta.phase === "candidate"),
+      await waitFor(() => b.info().services[0]?.meta.phase === "candidate"),
       true,
     );
 
     unregister(a, "math");
 
-    assert.equal(await waitFor(() => a.snapshot().services.length === 0), true);
-    assert.equal(await waitFor(() => b.snapshot().services.length === 0), true);
-    assert.equal(await waitFor(() => c.snapshot().services.length === 0), true);
+    assert.equal(await waitFor(() => a.info().services.length === 0), true);
+    assert.equal(await waitFor(() => b.info().services.length === 0), true);
+    assert.equal(await waitFor(() => c.info().services.length === 0), true);
   });
 
   test("unregister converges across a diamond where both paths relay the owner", async (t) => {
@@ -1060,7 +1060,7 @@ setTimeout(() => console.log("survived"), 500);
 
     assert.equal(
       await waitFor(() =>
-        nodes.every((node) => node.snapshot().services.length === 1),
+        nodes.every((node) => node.info().services.length === 1),
       ),
       true,
     );
@@ -1069,7 +1069,7 @@ setTimeout(() => console.log("survived"), 500);
 
     assert.equal(
       await waitFor(
-        () => nodes.every((node) => node.snapshot().services.length === 0),
+        () => nodes.every((node) => node.info().services.length === 0),
         1000,
       ),
       true,
@@ -1271,7 +1271,7 @@ setTimeout(() => console.log("survived"), 500);
 
     assert.deepEqual(downs, ["peer-x"]);
     assert.equal(
-      node.snapshot().members.some((member) => member.id === "peer-x"),
+      node.info().members.some((member) => member.id === "peer-x"),
       false,
     );
   });
@@ -1348,7 +1348,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     assert.equal(
-      node.snapshot().members.some((member) => member.id === "peer-a"),
+      node.info().members.some((member) => member.id === "peer-a"),
       true,
     );
   });
@@ -1375,7 +1375,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const peerX = [{ id: "peer-x", addr: "tcp://10.0.0.9:1", startup: 1 }];
     const alive = () =>
-      node.snapshot().members.some((member) => member.id === "peer-x");
+      node.info().members.some((member) => member.id === "peer-x");
 
     internals.membership.learn(peerX, false);
     assert.equal(alive(), true);
@@ -1649,7 +1649,7 @@ setTimeout(() => console.log("survived"), 500);
 
     assert.equal(
       await waitFor(() =>
-        nodes.every((node) => node.snapshot().services.length === 1),
+        nodes.every((node) => node.info().services.length === 1),
       ),
       true,
     );
@@ -1657,9 +1657,9 @@ setTimeout(() => console.log("survived"), 500);
     bd.port1.close();
     bd.port2.close();
 
-    assert.equal(await waitFor(() => b.snapshot().links.length === 1), true);
+    assert.equal(await waitFor(() => b.info().links.length === 1), true);
 
-    assert.equal(a.snapshot().services.length, 1);
+    assert.equal(a.info().services.length, 1);
     assert.equal(await a.call("math", "add"), 1);
   });
 
@@ -1762,16 +1762,16 @@ setTimeout(() => console.log("survived"), 500);
 
     a.attach(first.port1);
     b.attach(first.port2);
-    assert.equal(await waitFor(() => b.snapshot().services.length === 1), true);
+    assert.equal(await waitFor(() => b.info().services.length === 1), true);
 
     a.attach(second.port1);
     b.attach(second.port2);
-    assert.equal(await waitFor(() => b.snapshot().links.length === 2), true);
+    assert.equal(await waitFor(() => b.info().links.length === 2), true);
 
     unregister(a, "math");
 
-    assert.equal(await waitFor(() => a.snapshot().services.length === 0), true);
-    assert.equal(await waitFor(() => b.snapshot().services.length === 0), true);
+    assert.equal(await waitFor(() => a.info().services.length === 0), true);
+    assert.equal(await waitFor(() => b.info().services.length === 0), true);
   });
 
   test("routes calls to a local service before a link", async (t) => {
@@ -1932,7 +1932,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => peer.close());
 
     await waitFor(() =>
-      peer.snapshot().services.some((instance) => instance.service === "slow"),
+      peer.info().services.some((instance) => instance.service === "slow"),
     );
 
     const call = peer.call("slow", "wait");
@@ -1948,7 +1948,15 @@ setTimeout(() => console.log("survived"), 500);
 
     unregister(hub, "slow");
 
-    assert.equal(hub.hasLocal("slow"), false);
+    assert.equal(
+      hub
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "slow" && instance.nodeId === hub.nodeId,
+        ),
+      false,
+    );
 
     await closing;
 
@@ -1989,7 +1997,7 @@ setTimeout(() => console.log("survived"), 500);
     await node.connect(`tcp://127.0.0.1:${slowPort}`);
 
     await waitFor(() =>
-      node.snapshot().services.some((instance) => instance.service === "slow"),
+      node.info().services.some((instance) => instance.service === "slow"),
     );
 
     const call = node.call("slow", "wait");
@@ -2034,7 +2042,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => peer.close());
 
     await waitFor(() =>
-      peer.snapshot().services.some((instance) => instance.service === "slow"),
+      peer.info().services.some((instance) => instance.service === "slow"),
     );
 
     const call = peer.call("slow", "wait");
@@ -2074,7 +2082,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => peer.close());
 
     await waitFor(() =>
-      peer.snapshot().services.some((instance) => instance.service === "slow"),
+      peer.info().services.some((instance) => instance.service === "slow"),
     );
 
     const call = peer.call("slow", "wait");
@@ -2116,7 +2124,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => peer.close());
 
     await waitFor(() =>
-      peer.snapshot().services.some((instance) => instance.service === "slow"),
+      peer.info().services.some((instance) => instance.service === "slow"),
     );
 
     const call = peer.call("slow", "wait");
@@ -2180,11 +2188,11 @@ setTimeout(() => console.log("survived"), 500);
     const node = makeNode();
     serve(node, "math", { add: () => 0 });
 
-    assert.equal(node.snapshot().services.length, 1);
+    assert.equal(node.info().services.length, 1);
 
     node.close();
 
-    const snap = node.snapshot();
+    const snap = node.info();
     assert.deepEqual(snap.services, []);
     assert.deepEqual(snap.members, []);
     assert.deepEqual(snap.links, []);
@@ -2198,7 +2206,7 @@ setTimeout(() => console.log("survived"), 500);
 
     t.after(() => node.close());
 
-    const snap = node.snapshot();
+    const snap = node.info();
 
     assert.deepEqual(snap.seeds, [
       "tcp://127.0.0.1:1234",
@@ -2221,9 +2229,9 @@ setTimeout(() => console.log("survived"), 500);
     const address = await hub.listen("tcp://127.0.0.1:0");
     await peer.connect(`tcp://127.0.0.1:${address.port}`);
 
-    await waitFor(() => hub.snapshot().links.length === 1);
+    await waitFor(() => hub.info().links.length === 1);
 
-    const link = hub.snapshot().links[0];
+    const link = hub.info().links[0];
 
     assert.equal(link.peerId, peer.nodeId);
     assert.equal(link.transport, "socket");
@@ -2285,7 +2293,7 @@ setTimeout(() => console.log("survived"), 500);
 
     await peer.connect(`tcp://127.0.0.1:${port}`);
 
-    assert.equal(await waitFor(() => hub.snapshot().links.length === 1), true);
+    assert.equal(await waitFor(() => hub.info().links.length === 1), true);
 
     peer.close();
 
@@ -2377,7 +2385,7 @@ setTimeout(() => console.log("survived"), 500);
 
     await peer.connect(`tcp://127.0.0.1:${address.port}`);
 
-    assert.equal(peer.snapshot().links[0].peerId, hub.nodeId);
+    assert.equal(peer.info().links[0].peerId, hub.nodeId);
 
     peer.close();
 
@@ -2673,12 +2681,12 @@ setTimeout(() => console.log("survived"), 500);
 
     await waitFor(
       () =>
-        hub.snapshot().members.some((m) => m.id === peer.nodeId) &&
-        hub.snapshot().links.length > 0,
+        hub.info().members.some((m) => m.id === peer.nodeId) &&
+        hub.info().links.length > 0,
     );
 
     const member = hub
-      .snapshot()
+      .info()
       .members.find((item) => item.id === peer.nodeId);
 
     assert.equal(
@@ -2688,9 +2696,9 @@ setTimeout(() => console.log("survived"), 500);
 
     hub.leave(peer.nodeId);
 
-    await waitFor(() => hub.snapshot().links.length === 0);
+    await waitFor(() => hub.info().links.length === 0);
     assert.equal(
-      hub.snapshot().members.some((m) => m.id === peer.nodeId),
+      hub.info().members.some((m) => m.id === peer.nodeId),
       false,
     );
   });
@@ -2750,20 +2758,20 @@ setTimeout(() => console.log("survived"), 500);
 
     const address = await hub.listen("tcp://127.0.0.1:0");
 
-    assert.deepEqual(node.snapshot().seeds, []);
+    assert.deepEqual(node.info().seeds, []);
 
     node.addSeed(`tcp://127.0.0.1:${address.port}`);
 
-    assert.equal(node.snapshot().seeds.length, 1);
+    assert.equal(node.info().seeds.length, 1);
 
     await waitFor(
       () =>
-        node.snapshot().members.some((m) => m.id === hub.nodeId) ||
-        node.snapshot().links.length > 0,
+        node.info().members.some((m) => m.id === hub.nodeId) ||
+        node.info().links.length > 0,
     );
 
     node.removeSeed(`tcp://127.0.0.1:${address.port}`);
-    assert.deepEqual(node.snapshot().seeds, []);
+    assert.deepEqual(node.info().seeds, []);
   });
 
   test("rejects invalid seeds and refuses removeSeed after close", (t) => {
@@ -2779,7 +2787,7 @@ setTimeout(() => console.log("survived"), 500);
       rejected,
     );
     assert.throws(() => node.addSeed("not a url"), rejected);
-    assert.deepEqual(node.snapshot().seeds, []);
+    assert.deepEqual(node.info().seeds, []);
 
     node.close();
 
@@ -2813,7 +2821,7 @@ setTimeout(() => console.log("survived"), 500);
     a.attach(second.port1);
     b.attach(second.port2);
 
-    await waitFor(() => a.snapshot().links.length === 2);
+    await waitFor(() => a.info().links.length === 2);
     await up;
     assert.equal(await a.call("math", "add"), 1);
   });
@@ -2902,7 +2910,7 @@ setTimeout(() => console.log("survived"), 500);
     const address = await b.listen("tcp://127.0.0.1:0");
 
     await a.connect(`tcp://127.0.0.1:${address.port}`);
-    await waitFor(() => a.snapshot().services.length === 1);
+    await waitFor(() => a.info().services.length === 1);
 
     const started = Date.now();
 
@@ -3327,7 +3335,7 @@ setTimeout(() => console.log("survived"), 500);
 
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      assert.equal(node.snapshot().links.length, 0);
+      assert.equal(node.info().links.length, 0);
     },
   );
 
@@ -3363,7 +3371,7 @@ setTimeout(() => console.log("survived"), 500);
       (err: SwarmError) => err.kind === "failed",
     );
 
-    assert.equal(node.snapshot().links.length, 0);
+    assert.equal(node.info().links.length, 0);
   });
 });
 
@@ -3847,7 +3855,7 @@ describe("Node transport and mesh", () => {
     ).transport.dials;
 
     assert.equal(dials.size, 0);
-    assert.equal(peer.snapshot().links.length, 0);
+    assert.equal(peer.info().links.length, 0);
   });
 
   test("registrations lists what the node provides", async (t) => {
@@ -3879,14 +3887,14 @@ describe("Node transport and mesh", () => {
       b.close();
     });
 
-    await waitFor(() => a.snapshot().links.length === 1);
-    await waitFor(() => b.snapshot().links.length === 1);
+    await waitFor(() => a.info().links.length === 1);
+    await waitFor(() => b.info().links.length === 1);
 
     b.close();
     b.close();
 
-    assert.equal(b.snapshot().links.length, 0);
-    await waitFor(() => a.snapshot().links.length === 0);
+    assert.equal(b.info().links.length, 0);
+    await waitFor(() => a.info().links.length === 0);
   });
 
   test("repeated advertise keeps a single self member", async (t) => {
@@ -3902,7 +3910,7 @@ describe("Node transport and mesh", () => {
     });
 
     const self = node
-      .snapshot()
+      .info()
       .members.filter((member) => member.id === node.nodeId);
 
     assert.equal(self.length, 1);
@@ -3949,7 +3957,7 @@ describe("Node transport and mesh", () => {
     await peer.connect(`tcp://127.0.0.1:${address.port}`);
     await ready;
 
-    const links = hub.snapshot().links;
+    const links = hub.info().links;
 
     assert.equal(links.length, 1);
     assert.equal(links[0].peerId, peer.nodeId);
@@ -3963,7 +3971,7 @@ describe("Node transport and mesh", () => {
       },
     ]);
 
-    const services = hub.snapshot().services;
+    const services = hub.info().services;
 
     assert.equal(services.length, 2);
     assert.deepEqual(
@@ -4004,7 +4012,7 @@ describe("Node transport and mesh", () => {
     await peer.connect(`ws://127.0.0.1:${address.port}`);
     await ready;
 
-    const links = hub.snapshot().links;
+    const links = hub.info().links;
 
     assert.equal(links.length, 1);
     assert.equal(links[0].peerId, peer.nodeId);
@@ -4046,8 +4054,8 @@ describe("Node transport and mesh", () => {
       socket.once("error", reject);
     });
 
-    assert.equal(await waitFor(() => node.snapshot().links.length === 1), true);
-    assert.equal(node.snapshot().members[0].addr.startsWith("wss://"), true);
+    assert.equal(await waitFor(() => node.info().links.length === 1), true);
+    assert.equal(node.info().members[0].addr.startsWith("wss://"), true);
   });
 
   test("connects to wss with a custom ca", async (t) => {
@@ -4074,7 +4082,7 @@ describe("Node transport and mesh", () => {
     await ready;
 
     assert.equal(await peer.call("math", "add", [1, 2]), 3);
-    assert.equal(hub.snapshot().links[0].transport, "websocket");
+    assert.equal(hub.info().links[0].transport, "websocket");
   });
 
   test("delivers a publish once across a mesh", async (t) => {
@@ -4118,8 +4126,8 @@ describe("Node transport and mesh", () => {
     const linked = () =>
       [a, b, c].every(
         (node) =>
-          node.snapshot().links.length === 2 &&
-          node.snapshot().links.every((link) => link.peerId !== undefined),
+          node.info().links.length === 2 &&
+          node.info().links.every((link) => link.peerId !== undefined),
       );
 
     assert.equal(await waitFor(linked), true);
@@ -4153,7 +4161,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(() =>
-        peer.snapshot().members.some((member) => member.id === host.nodeId),
+        peer.info().members.some((member) => member.id === host.nodeId),
       ),
       true,
     );
@@ -4163,12 +4171,12 @@ describe("Node transport and mesh", () => {
     assert.equal(
       await waitFor(
         () =>
-          !peer.snapshot().members.some((member) => member.id === host.nodeId),
+          !peer.info().members.some((member) => member.id === host.nodeId),
       ),
       true,
     );
 
-    assert.deepEqual(peer.snapshot().members, []);
+    assert.deepEqual(peer.info().members, []);
   });
 
   test("connecting to the same address twice reuses one outbound client", async (t) => {
@@ -4198,7 +4206,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(ups, 1);
     assert.equal(downs, 0);
-    assert.equal(peer.snapshot().links.length, 1);
+    assert.equal(peer.info().links.length, 1);
   });
 
   test("rejects a seed that points back at the node itself", async (t) => {
@@ -4231,7 +4239,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(ups, 0);
     assert.equal(attaches, 1);
-    assert.deepEqual(node.snapshot().links, []);
+    assert.deepEqual(node.info().links, []);
 
     const dials = (
       node as unknown as { transport: { dials: Map<string, unknown> } }
@@ -4300,7 +4308,7 @@ describe("Node transport and mesh", () => {
 
     peer.leave(hub.nodeId);
 
-    await waitFor(() => peer.snapshot().links.length === 0);
+    await waitFor(() => peer.info().links.length === 0);
     assert.equal(
       await waitFor(
         () => messages.length === 1 && messages[0] === "peer removed",
@@ -4311,7 +4319,7 @@ describe("Node transport and mesh", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
     assert.equal(ups, 1);
-    assert.equal(peer.snapshot().links.length, 0);
+    assert.equal(peer.info().links.length, 0);
   });
 
   test("leave lets discovery dial the seed again", async (t) => {
@@ -4334,12 +4342,12 @@ describe("Node transport and mesh", () => {
     await waitFor(() => ups === 1);
 
     hub.leave(peer.nodeId);
-    await waitFor(() => hub.snapshot().links.length === 0);
+    await waitFor(() => hub.info().links.length === 0);
 
     await hub.listen("tcp://127.0.0.1:0");
 
     assert.equal(await waitFor(() => ups === 2), true);
-    assert.equal(hub.snapshot().links.length, 1);
+    assert.equal(hub.info().links.length, 1);
   });
 
   test("removeSeed drops the connection it was maintaining", async (t) => {
@@ -4356,16 +4364,16 @@ describe("Node transport and mesh", () => {
     await peer.listen(url);
 
     hub.addSeed(url);
-    await waitFor(() => hub.snapshot().links.length === 1);
+    await waitFor(() => hub.info().links.length === 1);
 
     hub.removeSeed(url);
 
-    await waitFor(() => hub.snapshot().links.length === 0);
+    await waitFor(() => hub.info().links.length === 0);
 
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
-    assert.deepEqual(hub.snapshot().links, []);
-    assert.deepEqual(hub.snapshot().seeds, []);
+    assert.deepEqual(hub.info().links, []);
+    assert.deepEqual(hub.info().seeds, []);
   });
 
   test("ws and wss default to ports 80 and 443", async (t) => {
@@ -4671,7 +4679,7 @@ describe("Node transport and mesh", () => {
       ws: { server: http },
     });
 
-    const advertised = provider.snapshot().members[0];
+    const advertised = provider.info().members[0];
 
     assert.equal(listening.port, port);
     assert.equal(advertised.addr, `ws://127.0.0.1:${port}/swarm`);
@@ -4823,17 +4831,17 @@ describe("Node transport and mesh", () => {
     assert.equal(
       await waitFor(
         () =>
-          left.snapshot().links.length === 1 &&
-          right.snapshot().links.length === 1,
+          left.info().links.length === 1 &&
+          right.info().links.length === 1,
       ),
       true,
     );
 
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
-    assert.equal(left.snapshot().links.length, 1);
-    assert.equal(right.snapshot().links.length, 1);
-    assert.equal(ups - downs, left.snapshot().links.length);
+    assert.equal(left.info().links.length, 1);
+    assert.equal(right.info().links.length, 1);
+    assert.equal(ups - downs, left.info().links.length);
     assert.equal(reasons.length > 0, true);
     assert.equal(
       reasons.every((reason) => reason === "dedupe" || reason === "error"),
@@ -4863,15 +4871,15 @@ describe("Node transport and mesh", () => {
     assert.equal(
       await waitFor(
         () =>
-          a.snapshot().links.length === 1 && b.snapshot().links.length === 1,
+          a.info().links.length === 1 && b.info().links.length === 1,
       ),
       true,
     );
 
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
-    assert.equal(a.snapshot().links.length, 1);
-    assert.equal(b.snapshot().links.length, 1);
+    assert.equal(a.info().links.length, 1);
+    assert.equal(b.info().links.length, 1);
   });
 
   test("discovers a peer over multicast without seeds", async (t) => {
@@ -4902,7 +4910,7 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    await waitFor(() => provider.snapshot().multicast);
+    await waitFor(() => provider.info().multicast);
     await provider.listen(`tcp://127.0.0.1:${providerPort}`, {
       advertise: `tcp://127.0.0.1:${providerPort}`,
     });
@@ -4914,7 +4922,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(await consumer.call("math", "add", [1, 2]), 3);
     assert.equal(
-      provider.snapshot().members.some((m) => m.id === consumer.nodeId),
+      provider.info().members.some((m) => m.id === consumer.nodeId),
       false,
     );
   });
@@ -4938,7 +4946,7 @@ describe("Node transport and mesh", () => {
       ws: { server: http },
     });
 
-    const advertised = provider.snapshot().members[0];
+    const advertised = provider.info().members[0];
 
     assert.equal(advertised.addr, `tcp://127.0.0.1:${port}`);
   });
@@ -5157,11 +5165,11 @@ describe("Node transport and mesh", () => {
     await active.connect(`tcp://127.0.0.1:${hubAddr.port}`);
 
     await waitFor(() =>
-      target.snapshot().links.some((link) => link.peerId === active.nodeId),
+      target.info().links.some((link) => link.peerId === active.nodeId),
     );
 
     assert.equal(
-      target.snapshot().links.some((link) => link.peerId === passive.nodeId),
+      target.info().links.some((link) => link.peerId === passive.nodeId),
       false,
     );
   });
@@ -5186,19 +5194,19 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(() =>
-        caller.snapshot().services.some((item) => item.service === "svc"),
+        caller.info().services.some((item) => item.service === "svc"),
       ),
       true,
     );
     assert.equal(await caller.call("svc", "ping"), "pong");
 
     assert.deepEqual(
-      passive.snapshot().services.map((item) => item.service),
+      passive.info().services.map((item) => item.service),
       ["svc"],
     );
-    assert.deepEqual(passive.snapshot().links[0].services, []);
+    assert.deepEqual(passive.info().links[0].services, []);
     assert.equal(
-      passive.snapshot().members.find((member) => member.id === passive.nodeId)
+      passive.info().members.find((member) => member.id === passive.nodeId)
         ?.passive,
       "leaf",
     );
@@ -5232,14 +5240,14 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(() =>
-        caller.snapshot().services.some((item) => item.service === "job"),
+        caller.info().services.some((item) => item.service === "job"),
       ),
       true,
     );
     assert.equal(await caller.call("job", "run", ["done"]), 1);
     assert.deepEqual(seen, ["done"]);
     assert.deepEqual(
-      passive.snapshot().services.map((item) => item.service),
+      passive.info().services.map((item) => item.service),
       ["job"],
     );
   });
@@ -5347,7 +5355,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(() =>
-        ghost.snapshot().services.some((item) => item.service === "idle"),
+        ghost.info().services.some((item) => item.service === "idle"),
       ),
       true,
     );
@@ -5355,7 +5363,7 @@ describe("Node transport and mesh", () => {
     assert.equal(await ghost.call("idle", "ping"), "pong");
     assert.deepEqual(
       ghost
-        .snapshot()
+        .info()
         .links.filter((link) => link.local)
         .map((link) => link.peerId),
       [hub.nodeId],
@@ -5364,7 +5372,7 @@ describe("Node transport and mesh", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     assert.equal(
-      other.snapshot().links.some((link) => link.peerId === ghost.nodeId),
+      other.info().links.some((link) => link.peerId === ghost.nodeId),
       false,
     );
   });
@@ -5382,7 +5390,7 @@ describe("Node transport and mesh", () => {
     });
 
     assert.equal(
-      ghost.snapshot().members.find((member) => member.id === ghost.nodeId)
+      ghost.info().members.find((member) => member.id === ghost.nodeId)
         ?.passive,
       "ghost",
     );
@@ -5696,12 +5704,12 @@ describe("Node transport and mesh", () => {
 
     await Promise.all(started);
 
-    assert.equal(a.snapshot().unix, true);
-    assert.equal(b.snapshot().unix, true);
-    assert.equal(await waitFor(() => a.snapshot().links.length === 1), true);
-    assert.equal(await waitFor(() => b.snapshot().links.length === 1), true);
+    assert.equal(a.info().unix, true);
+    assert.equal(b.info().unix, true);
+    assert.equal(await waitFor(() => a.info().links.length === 1), true);
+    assert.equal(await waitFor(() => b.info().links.length === 1), true);
     assert.equal(
-      await waitFor(() => a.snapshot().links[0]?.services.length === 1),
+      await waitFor(() => a.info().links[0]?.services.length === 1),
       true,
     );
 
@@ -5709,8 +5717,8 @@ describe("Node transport and mesh", () => {
 
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
-    assert.equal(a.snapshot().links.length, 1);
-    assert.equal(b.snapshot().links.length, 1);
+    assert.equal(a.info().links.length, 1);
+    assert.equal(b.info().links.length, 1);
   });
 
   type MembershipInternals = {
@@ -5741,8 +5749,8 @@ describe("Node transport and mesh", () => {
 
     await waitFor(
       () =>
-        first.snapshot().links.length === 1 &&
-        second.snapshot().links.length === 1,
+        first.info().links.length === 1 &&
+        second.info().links.length === 1,
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -5802,7 +5810,7 @@ describe("Node transport and mesh", () => {
 
     await waitFor(
       () =>
-        first.snapshot().links.length === 1 &&
+        first.info().links.length === 1 &&
         first.registrations().some((item) => item.service === "svc"),
     );
 
@@ -5968,7 +5976,7 @@ setTimeout(() => console.log("survived"), 500);
     await peer.connect(`tcp://127.0.0.1:${port}`);
 
     assert.equal(
-      peer.snapshot().links.some((link) => link.peerId === host.nodeId),
+      peer.info().links.some((link) => link.peerId === host.nodeId),
       true,
     );
 

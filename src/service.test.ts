@@ -647,13 +647,18 @@ describe("defineService", () => {
     return { first, second };
   };
 
-  test("passes the serve input to the state factory", async (t) => {
+  test("passes the node and serve input to the state factory", async (t) => {
     const node = new Node({ cluster: "serve-input" });
+    const factories: Node[] = [];
+
     t.after(() => node.close());
 
     const seeded = defineService({
       name: "seeded",
-      state: (seed: number) => ({ count: seed }),
+      state: (source: Node, seed: number) => {
+        factories.push(source);
+        return { count: seed };
+      },
       actions: ({ state }) => ({
         value: (_ctx: CallContext) => state.get().count,
       }),
@@ -665,6 +670,8 @@ describe("defineService", () => {
 
     await view.ready();
 
+    assert.equal(factories.length, 1);
+    assert.equal(factories[0], node);
     assert.equal(view.local.state!.count, 42);
     assert.equal(await node.call("seeded", "value"), 42);
   });
@@ -1693,7 +1700,7 @@ describe("defineService", () => {
     await waitFor(
       () =>
         a
-          .snapshot()
+          .info()
           .services.filter((instance) => instance.service === "worker")
           .length === 2,
     );
@@ -1730,7 +1737,7 @@ describe("defineService", () => {
     await waitFor(
       () =>
         a
-          .snapshot()
+          .info()
           .services.filter((instance) => instance.service === "worker")
           .length === 2,
     );
@@ -2312,7 +2319,7 @@ describe("defineService", () => {
     services.push(await defs[1].serve(ranked[1]));
     services.push(await defs[2].serve(ranked[2]));
 
-    await waitFor(() => ranked[0].hasLocal("counter"));
+    await waitFor(() => owns(ranked[0], "counter"));
     assert.equal(errors.length, 0);
 
     services[0].stop();
@@ -2426,7 +2433,7 @@ describe("defineService", () => {
 
     assert.equal(owns(a, "counter"), false);
     assert.equal(
-      a.snapshot().services.filter((instance) => instance.service === "counter")
+      a.info().services.filter((instance) => instance.service === "counter")
         .length,
       2,
     );

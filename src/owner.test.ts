@@ -46,9 +46,6 @@ function fakeNode(nodeId: string) {
     epoch: createEpoch(),
     isOpen: true,
     isClosed: false,
-    instances: {
-      instances: allInstances,
-    },
     events: {
       listenerCount: () => 1,
       emit: (_event: "error", error: Error) => {

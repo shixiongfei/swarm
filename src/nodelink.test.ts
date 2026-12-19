@@ -1098,7 +1098,7 @@ describe("NodeLink", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    assert.equal(b.snapshot().links[0]?.peerId, undefined);
+    assert.equal(b.info().links[0]?.peerId, undefined);
   });
 
   test("accepts registrations relayed for another origin", async (t) => {

@@ -85,7 +85,7 @@ export function createOwnerService<T, M extends Methods>(
   const best = (node: Node) => {
     let winner: { nodeId: string; startup: number } | undefined;
 
-    for (const instance of node.instances.instances(name)) {
+    for (const instance of node.registrations(name)) {
       const { nodeId, meta } = instance;
 
       if (
@@ -107,8 +107,8 @@ export function createOwnerService<T, M extends Methods>(
       return;
     }
 
-    const owner = node.instances
-      .instances(name)
+    const owner = node
+      .registrations(name)
       .some((instance) => instance.meta.phase === "owner");
 
     if (!owner) {
@@ -152,8 +152,8 @@ export function createOwnerService<T, M extends Methods>(
       offer(node.nodeId, local.version, local.value);
     }
 
-    const peers = node.instances
-      .instances(name)
+    const peers = node
+      .registrations(name)
       .filter((instance) => instance.nodeId !== node.nodeId);
 
     const replies = await Promise.allSettled(
@@ -214,8 +214,8 @@ export function createOwnerService<T, M extends Methods>(
       return false;
     }
 
-    const owners = node.instances
-      .instances(name)
+    const owners = node
+      .registrations(name)
       .filter((instance) => instance.meta.phase === "owner");
 
     return owners.length === 1 && owners[0].nodeId === node.nodeId;
@@ -398,7 +398,7 @@ export function createOwnerService<T, M extends Methods>(
         return false;
       }
 
-      const instances = node.instances.instances(name);
+      const instances = node.registrations(name);
       const others = instances.filter(
         (instance) =>
           instance.meta.phase === "owner" && instance.nodeId !== node.nodeId,

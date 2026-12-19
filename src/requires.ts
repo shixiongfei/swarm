@@ -37,7 +37,7 @@ export class Requires {
 
   usable() {
     return this.dependencies.every((dependency) => {
-      const instances = this.node.instances.instances(dependency);
+      const instances = this.node.registrations(dependency);
 
       return (
         instances.length > 0 &&
@@ -54,7 +54,7 @@ export class Requires {
       return;
     }
 
-    if (this.node.instances.instances(dependency).length === 0) {
+    if (this.node.registrations(dependency).length === 0) {
       this.established.delete(dependency);
     }
   }

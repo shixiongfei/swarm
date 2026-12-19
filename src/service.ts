@@ -69,7 +69,7 @@ export type StatefulOptions<T, M extends Methods, I = void> = {
   name: string;
   requires?: string[];
   resetState?: boolean;
-  state: (input: I) => T | Promise<T>;
+  state: (node: Node, input: I) => T | Promise<T>;
   merge?: (base: T, others: readonly T[]) => T;
   actions?: (ctx: { node: Node; state: StateApi<T> }) => M | Promise<M>;
 };
@@ -569,7 +569,7 @@ export function defineService<T, M extends Methods, I = void>(
         node,
         createOwnerService<T, M>(
           name,
-          () => initial(input),
+          () => initial(node, input),
           buildMethods,
           requires,
           resetState,

@@ -27,7 +27,7 @@ import type {
   PeerEntry,
   UpEnvelope,
 } from "./envelope.ts";
-import type { Instance, Observable, WatchHandler } from "./registry.ts";
+import type { Instance, WatchHandler } from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
 
 type NodeLinkEvents = {
@@ -107,7 +107,7 @@ export type NodeLinkConfig = {
   onError?: (error: unknown) => void;
 };
 
-export class NodeLink implements Observable {
+export class NodeLink {
   readonly events = eventlite<NodeLinkEvents>({
     allowDuplicate: true,
     isolate: { onError: (error) => this.onError(error) },

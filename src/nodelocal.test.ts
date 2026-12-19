@@ -39,7 +39,7 @@ describe("NodeLocal", () => {
       nodeId: "node-a",
       meta: instanceMeta,
     });
-    assert.equal(local.has("math"), true);
+    assert.equal(local.hasMethod("math", "add"), true);
   });
 
   test("register replaces a duplicate service without disposing the old methods", () => {
@@ -70,8 +70,8 @@ describe("NodeLocal", () => {
     register(local, "echo", { ping: () => "pong" });
 
     assert.deepEqual(local.unregister("math"), instance);
-    assert.equal(local.has("math"), false);
-    assert.equal(local.has("echo"), true);
+    assert.equal(local.hasMethod("math", "add"), false);
+    assert.equal(local.hasMethod("echo", "ping"), true);
     assert.equal(local.unregister("math"), undefined);
     assert.equal(local.unregister("nope"), undefined);
   });
@@ -219,7 +219,7 @@ describe("NodeLocal", () => {
       { type: "up", instance },
       { type: "down", instance },
     ]);
-    assert.equal(local.has("math"), false);
+    assert.deepEqual(local.registrations(), []);
     assert.equal(local.hasMethod("math", "add"), false);
     assert.throws(
       () => register(local, "echo", { ping: () => "pong" }),
@@ -257,7 +257,7 @@ describe("NodeLocal", () => {
       () => register(local, "echo", { ping: () => "pong" }),
       (err: SwarmError) => err.code === "CLOSED",
     );
-    assert.equal(local.has("echo"), false);
+    assert.equal(local.hasMethod("echo", "ping"), false);
     assert.deepEqual(local.unregister("math"), instance);
     assert.deepEqual(events, [
       { type: "up", instance },
