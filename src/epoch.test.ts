@@ -97,33 +97,32 @@ describe("epoch", () => {
     assert.equal(parent.live, true);
   });
 
-  test("exposes its live direct children", () => {
+  test("aborting a child leaves its sibling live", () => {
     const parent = createEpoch();
     const first = parent.child();
     const second = parent.child();
 
-    assert.deepEqual(parent.children(), [first, second]);
-
     first.abort();
 
-    assert.deepEqual(parent.children(), [second]);
+    assert.equal(first.live, false);
+    assert.equal(second.live, true);
   });
 
-  test("aborting a parent clears its children and new children are born aborted", () => {
+  test("aborting a parent aborts its children and new children are born aborted", () => {
     const parent = createEpoch();
-    parent.child();
-    parent.child();
+    const first = parent.child();
+    const second = parent.child();
 
     parent.abort();
 
-    assert.deepEqual(parent.children(), []);
+    assert.equal(first.live, false);
+    assert.equal(second.live, false);
 
     const lateChild = parent.child();
 
     assert.equal(lateChild.live, false);
     assert.equal(lateChild.ended, false);
     assert.equal(lateChild.signal.aborted, true);
-    assert.deepEqual(parent.children(), []);
   });
 
   test("ended tracks only a finish issued by the epoch itself", () => {

@@ -45,10 +45,6 @@ describe("WsServer", () => {
     const client = await openSocket(server.port);
     const accepted = await online;
 
-    assert.equal(server.size, 1);
-    assert.equal(server.connections.length, 1);
-    assert.equal(server.connections[0], accepted);
-
     const offline = new Promise<WebSocket>((resolve) => {
       server.events.once("offline", resolve);
     });
@@ -56,7 +52,6 @@ describe("WsServer", () => {
     client.terminate();
 
     assert.equal(await offline, accepted);
-    assert.equal(server.size, 0);
 
     server.close();
   });
@@ -84,8 +79,7 @@ describe("WsServer", () => {
     const client = await openSocket(port, "/swarm");
     const accepted = await online;
 
-    assert.equal(server.size, 1);
-    assert.equal(server.connections[0], accepted);
+    assert.ok(accepted);
 
     await assert.rejects(() => openSocket(port, "/other"));
 
@@ -112,11 +106,16 @@ describe("WsServer", () => {
     await alpha.listen();
     await beta.listen();
 
+    const alphaOnline: WebSocket[] = [];
+    const betaOnline: WebSocket[] = [];
+
+    alpha.events.on("online", (socket) => alphaOnline.push(socket));
+    beta.events.on("online", (socket) => betaOnline.push(socket));
+
     const first = await openSocket(port, "/alpha");
     const second = await openSocket(port, "/beta");
 
-    assert.equal(alpha.size, 1);
-    assert.equal(beta.size, 1);
+    await waitFor(() => alphaOnline.length === 1 && betaOnline.length === 1);
 
     first.terminate();
     second.terminate();
@@ -157,7 +156,7 @@ describe("WsServer", () => {
     const first = await openSocket(server.port);
     const second = await openSocket(server.port);
 
-    await waitFor(() => server.size === 2);
+    await waitFor(() => accepted.length === 2);
 
     const closed = Promise.all([
       new Promise<void>((resolve) => first.once("close", () => resolve())),
@@ -177,7 +176,6 @@ describe("WsServer", () => {
 
     server.close();
 
-    assert.equal(server.size, 0);
     assert.equal(accepted.length, 2);
 
     await dropped;
@@ -215,7 +213,6 @@ describe("WsServer", () => {
     server.close();
 
     assert.deepEqual(offline, [socket]);
-    assert.equal(server.size, 0);
   });
 
   test("listen rejects when the port is already in use", async () => {

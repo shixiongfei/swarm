@@ -245,7 +245,7 @@ describe("Registry", () => {
   });
 
   test("a throwing watcher is reported on every path and keeps delivering", () => {
-    for (const scope of ["global", "service", "source"] as const) {
+    for (const scope of ["global", "service"] as const) {
       for (const replay of [false, true] as const) {
         const errors: unknown[] = [];
         const registry = new Registry(createEpoch(), (error) =>
@@ -261,11 +261,7 @@ describe("Registry", () => {
             return registry.watch(handler);
           }
 
-          if (scope === "service") {
-            return registry.watch("math", handler);
-          }
-
-          return registry.watchSource(source, handler);
+          return registry.watch("math", handler);
         };
         const replayed = replay
           ? registry.assert(source, "math", "node-a", instanceMeta)
@@ -457,29 +453,12 @@ describe("Registry sources", () => {
     const a = {};
     const events: WatchEvent[] = [];
 
-    registry.watchSource(a, (event) => events.push(event));
+    registry.watch((event) => events.push(event));
 
     registry.assert(a, "math", "node-x", instanceMeta);
     registry.assert(a, "math", "node-x", instanceMeta);
 
     assert.equal(events.length, 1);
-  });
-
-  test("watchSource is scoped to one source and service", () => {
-    const registry = new Registry(createEpoch());
-    const a = {};
-    const b = {};
-    const events: WatchEvent[] = [];
-
-    registry.watchSource(a, "math", (event) => events.push(event));
-    registry.assert(b, "math", "node-x", instanceMeta);
-    registry.assert(a, "echo", "node-x", instanceMeta);
-    registry.assert(a, "math", "node-x", instanceMeta);
-
-    assert.deepEqual(
-      events.map((event) => event.instance.service),
-      ["math"],
-    );
   });
 
   test("forget removes every claim of a source", () => {
@@ -544,13 +523,11 @@ describe("Registry sources", () => {
     const events: WatchEvent[] = [];
 
     registry.watch((event) => events.push(event));
-    registry.watchSource(a, "math", (event) => events.push(event));
 
     registry.assert(a, "math", "node-x", candidate);
     registry.assert(b, "math", "node-x", instanceMeta);
 
     assert.deepEqual(events, [
-      { type: "up", instance: { service: "math", nodeId: "node-x", meta: candidate } },
       { type: "up", instance: { service: "math", nodeId: "node-x", meta: candidate } },
       { type: "up", instance: { service: "math", nodeId: "node-x", meta: instanceMeta } },
     ]);
@@ -566,28 +543,22 @@ describe("Registry sources", () => {
     });
   });
 
-  test("a claim that does not change the global view emits only source events", () => {
+  test("a claim that does not change the global view emits no global event", () => {
     const registry = new Registry(createEpoch());
     const a = {};
     const b = {};
     const candidate = { ...instanceMeta, phase: "candidate" } as const;
     const global: WatchEvent[] = [];
-    const scoped: WatchEvent[] = [];
 
     registry.assert(a, "math", "node-x", instanceMeta);
     registry.assert(b, "math", "node-x", candidate);
     registry.watch((event) => global.push(event));
-    registry.watchSource(b, "math", (event) => scoped.push(event));
 
     const beforeGlobal = global.length;
 
     registry.assert(b, "math", "node-x", instanceMeta);
 
     assert.equal(global.length, beforeGlobal);
-    assert.deepEqual(scoped, [
-      { type: "up", instance: { service: "math", nodeId: "node-x", meta: candidate } },
-      { type: "up", instance: { service: "math", nodeId: "node-x", meta: instanceMeta } },
-    ]);
   });
 
   test("equal phase and startup keeps the first claim", () => {
@@ -609,18 +580,6 @@ describe("Registry sources", () => {
     assert.deepEqual(registry.instances("math"), [
       { service: "math", nodeId: "node-x", meta: statefulMeta },
     ]);
-  });
-
-  test("watchSource rejects after close", () => {
-    const registry = new Registry(createEpoch());
-    const source = {};
-
-    registry.close();
-
-    assert.throws(
-      () => registry.watchSource(source, () => {}),
-      (error: SwarmError) => error.kind === "rejected",
-    );
   });
 });
 

@@ -199,7 +199,11 @@ console.log(JSON.stringify({ closed: true }));
 
   t.after(() => peer.stop());
 
+  const exited = new Promise<number | null>((resolve) =>
+    peer.child.once("exit", resolve),
+  );
+
   await peer.waitFor((report) => report.closed !== undefined);
 
-  assert.equal(await peer.waitForExit(3000), 0);
+  assert.equal(await exited, 0);
 });

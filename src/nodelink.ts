@@ -27,7 +27,7 @@ import type {
   PeerEntry,
   UpEnvelope,
 } from "./envelope.ts";
-import type { Instance, WatchHandler } from "./registry.ts";
+import type { Instance } from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
 
 type NodeLinkEvents = {
@@ -533,10 +533,6 @@ export class NodeLink {
     this.registry.retract(this, instance.service, instance.nodeId);
   }
 
-  lookup(service: string) {
-    return this.registry.from(this, service);
-  }
-
   instances() {
     return this.registry.from(this);
   }
@@ -555,20 +551,6 @@ export class NodeLink {
           item.meta.phase === "owner" &&
           (nodeId === undefined || item.nodeId === nodeId),
       );
-  }
-
-  watch(handler: WatchHandler): () => void;
-  watch(service: string, handler: WatchHandler): () => void;
-  watch(service: string | WatchHandler, handler?: WatchHandler) {
-    if (typeof service === "function") {
-      return this.registry.watchSource(this, service);
-    }
-
-    if (handler === undefined) {
-      throw new SwarmError("rejected", "REJECTED", "watch handler is required");
-    }
-
-    return this.registry.watchSource(this, service, handler);
   }
 
   call(

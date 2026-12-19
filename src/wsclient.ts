@@ -40,12 +40,6 @@ export class WsClient extends Client<WebSocket> {
     this.tls = options.tls;
   }
 
-  get connected() {
-    return (
-      this.socket !== undefined && this.socket.readyState === WebSocket.OPEN
-    );
-  }
-
   protected async open() {
     let socket: WebSocket;
 

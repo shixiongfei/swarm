@@ -26,7 +26,7 @@ import { instanceMeta, register, unregister, serve, waitFor, within } from "./te
 import type { Frame } from "./frame.ts";
 import type { Envelope } from "./envelope.ts";
 import type { Provider } from "./nodelink.ts";
-import type { WatchEvent } from "./registry.ts";
+import type { Instance, WatchEvent } from "./registry.ts";
 
 class StubLink extends Link {
   readonly transport = "socket";
@@ -61,13 +61,15 @@ class LocalProvider implements Provider {
   startedAt: number | undefined;
 
   private readonly local: NodeLocal;
+  private readonly list: () => Instance[];
 
-  constructor(local: NodeLocal) {
+  constructor(local: NodeLocal, list: () => Instance[] = () => []) {
     this.local = local;
+    this.list = list;
   }
 
   registrations() {
-    return this.local.registrations();
+    return this.list();
   }
 
   invoke(
@@ -254,12 +256,13 @@ describe("handshake helpers", () => {
   });
 
   test("disposes the link when the handshake announcement fails", () => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const registry = new Registry(createEpoch());
+    const local = new NodeLocal("local-node", createEpoch(), registry);
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
+      provider: new LocalProvider(local, () => registry.instances()),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -296,13 +299,18 @@ describe("handshake helpers", () => {
   });
 
   test("announces a large registration set in several frames", () => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const registry = new Registry(createEpoch());
+    const local = new NodeLocal("local-node", createEpoch(), registry);
 
     for (let i = 0; i < 9; i += 1) {
       register(local, `${i}${"x".repeat(3 * 1024 * 1024)}`, {});
     }
 
-    const { link, nodeLink } = attachStub(local);
+    const { link, nodeLink } = attachStub(
+      local,
+      {},
+      new LocalProvider(local, () => registry.instances()),
+    );
     const frames = link.sent.filter((message) => message.t === "changes");
     const items = frames.flatMap((message) =>
       message.t === "changes" ? message.items : [],
@@ -1168,7 +1176,7 @@ describe("NodeLink", () => {
     });
 
     assert.deepEqual(
-      nodeLink.lookup("math").map((instance) => instance.nodeId),
+      nodeLink.instances().map((instance) => instance.nodeId),
       ["peer-node"],
     );
     assert.deepEqual(downs, ["origin"]);
@@ -1177,11 +1185,8 @@ describe("NodeLink", () => {
   test("a passive node keeps no registry of the peer's changes", (t) => {
     const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
     const { link, nodeLink } = attachStub(local, { passive: "leaf" });
-    const events: WatchEvent[] = [];
 
     t.after(() => nodeLink.close());
-
-    nodeLink.watch((event) => events.push(event));
 
     link.events.emit("envelope", {
       t: "changes",
@@ -1192,7 +1197,6 @@ describe("NodeLink", () => {
     });
 
     assert.deepEqual(nodeLink.instances(), []);
-    assert.deepEqual(events, []);
   });
 
   test("ignores a changes frame from an unauthenticated link", (t) => {
@@ -1217,7 +1221,7 @@ describe("NodeLink", () => {
       items: [{ t: "up", from: "origin", service: "math", meta: instanceMeta }],
     });
 
-    assert.deepEqual(nodeLink.lookup("math"), []);
+    assert.deepEqual(nodeLink.instances(), []);
   });
 
   test("drops a publish that returns to its origin or spoofs the sender", async (t) => {
@@ -1393,17 +1397,6 @@ describe("NodeLink", () => {
 
     assert.equal(link.peerId, undefined);
 
-    const events: WatchEvent[] = [];
-    const up = new Promise<WatchEvent>((resolve) => {
-      link.watch((event) => {
-        events.push(event);
-
-        if (event.type === "up") {
-          resolve(event);
-        }
-      });
-    });
-
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -1418,42 +1411,21 @@ describe("NodeLink", () => {
       items: [{ t: "up", from: "peer-node", service: "math", meta: instanceMeta }],
     });
 
-    assert.deepEqual((await up).instance, {
-      service: "math",
-      nodeId: "peer-node",
-      meta: instanceMeta,
-    });
-    assert.equal(link.peerId, "peer-node");
+    await waitFor(() => link.instances().length === 1);
 
-    const replay: WatchEvent[] = [];
-    link.watch((event) => replay.push(event));
-
-    assert.deepEqual(replay, [
-      { type: "up", instance: { service: "math", nodeId: "peer-node", meta: instanceMeta } },
+    assert.deepEqual(link.instances(), [
+      { service: "math", nodeId: "peer-node", meta: instanceMeta },
     ]);
-
-    const down = new Promise<WatchEvent>((resolve) => {
-      link.watch((event) => {
-        if (event.type === "down") {
-          resolve(event);
-        }
-      });
-    });
+    assert.equal(link.peerId, "peer-node");
 
     port2.postMessage({
       t: "changes",
       items: [{ t: "down", from: "peer-node", service: "math", meta: instanceMeta }],
     });
 
-    assert.deepEqual((await down).instance, {
-      service: "math",
-      nodeId: "peer-node",
-      meta: instanceMeta,
-    });
-    assert.deepEqual(
-      events.map((event) => event.type),
-      ["up", "down"],
-    );
+    await waitFor(() => link.instances().length === 0);
+
+    assert.deepEqual(link.instances(), []);
   });
 
   test("rejects a call whose arguments cannot be cloned", async (t) => {
@@ -2150,10 +2122,10 @@ describe("shared Registry across links", () => {
       changes([{ t: "up", from: "origin", service: "math", meta: instanceMeta }]),
     );
 
-    assert.deepEqual(linkA.lookup("math"), [
+    assert.deepEqual(linkA.instances(), [
       { service: "math", nodeId: "origin", meta: candidate },
     ]);
-    assert.deepEqual(linkB.lookup("math"), [
+    assert.deepEqual(linkB.instances(), [
       { service: "math", nodeId: "origin", meta: instanceMeta },
     ]);
     assert.deepEqual(registry.instances("math"), [

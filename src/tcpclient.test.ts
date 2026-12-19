@@ -39,13 +39,11 @@ describe("TcpClient", () => {
     const socket = await online;
 
     assert.equal(client.socket, socket);
-    assert.equal(client.connected, true);
 
     client.close();
 
     assert.equal(await offline, socket);
     assert.equal(client.socket, undefined);
-    assert.equal(client.connected, false);
 
     server.close();
   });

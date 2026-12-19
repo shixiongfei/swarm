@@ -76,36 +76,6 @@ describe("NodeLocal", () => {
     assert.equal(local.unregister("nope"), undefined);
   });
 
-  test("registrations returns the instances of the node", () => {
-    const local = makeLocal();
-
-    register(local, "math", { add: () => 1 });
-    register(local, "echo", { ping: () => "pong" });
-
-    assert.deepEqual(local.registrations(), [
-      { service: "math", nodeId: "node-a", meta: instanceMeta },
-      { service: "echo", nodeId: "node-a", meta: instanceMeta },
-    ]);
-  });
-
-  test("global watch replays registrations and receives updates", () => {
-    const local = makeLocal();
-    const math = register(local, "math", { add: () => 1 });
-    const events: WatchEvent[] = [];
-
-    local.watch((event) => events.push(event));
-
-    const echo = register(local, "echo", { ping: () => "pong" });
-
-    local.unregister("math");
-
-    assert.deepEqual(events, [
-      { type: "up", instance: math },
-      { type: "up", instance: echo },
-      { type: "down", instance: math },
-    ]);
-  });
-
   test("call runs handlers with the context and awaits async results", async () => {
     const local = makeLocal();
     let received: unknown[] | undefined;
@@ -208,18 +178,19 @@ describe("NodeLocal", () => {
   });
 
   test("close emits down and rejects operations", () => {
-    const local = makeLocal();
+    const registry = new Registry(createEpoch());
+    const local = new NodeLocal("node-a", createEpoch(), registry);
     const instance = register(local, "math", { add: () => 1 });
     const events: WatchEvent[] = [];
 
-    local.watch((event) => events.push(event));
+    registry.watch((event) => events.push(event));
     local.close();
 
     assert.deepEqual(events, [
       { type: "up", instance },
       { type: "down", instance },
     ]);
-    assert.deepEqual(local.registrations(), []);
+    assert.deepEqual(registry.instances(), []);
     assert.equal(local.hasMethod("math", "add"), false);
     assert.throws(
       () => register(local, "echo", { ping: () => "pong" }),

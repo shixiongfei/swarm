@@ -32,14 +32,6 @@ export abstract class Server<S = any> {
     this.epoch = epoch;
   }
 
-  get size() {
-    return this.sockets.size;
-  }
-
-  get connections(): readonly S[] {
-    return Array.from(this.sockets);
-  }
-
   protected get isClosed() {
     return !this.epoch.live;
   }

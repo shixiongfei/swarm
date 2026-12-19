@@ -43,10 +43,6 @@ describe("TcpServer", () => {
     const client = await openSocket(server.port);
     const accepted = await online;
 
-    assert.equal(server.size, 1);
-    assert.equal(server.connections.length, 1);
-    assert.equal(server.connections[0], accepted);
-
     const offline = new Promise<Socket>((resolve) => {
       server.events.once("offline", resolve);
     });
@@ -54,7 +50,6 @@ describe("TcpServer", () => {
     client.destroy();
 
     assert.equal(await offline, accepted);
-    assert.equal(server.size, 0);
 
     server.close();
   });
@@ -70,7 +65,7 @@ describe("TcpServer", () => {
     const first = await openSocket(server.port);
     const second = await openSocket(server.port);
 
-    await waitFor(() => server.size === 2);
+    await waitFor(() => accepted.length === 2);
 
     const closed = Promise.all([
       new Promise<void>((resolve) => first.once("close", () => resolve())),
@@ -90,7 +85,6 @@ describe("TcpServer", () => {
 
     server.close();
 
-    assert.equal(server.size, 0);
     assert.equal(accepted.length, 2);
 
     await dropped;

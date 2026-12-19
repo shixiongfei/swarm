@@ -16,12 +16,7 @@ import { rethrowAsync } from "./events.ts";
 import { hasOwn, isThenable } from "./object.ts";
 import type { EventLite } from "eventlite.js";
 import type { NodeLink } from "./nodelink.ts";
-import type {
-  InstanceMeta,
-  Registry,
-  Source,
-  WatchHandler,
-} from "./registry.ts";
+import type { InstanceMeta, Registry, Source } from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
 
 export type CallContext = {
@@ -188,24 +183,6 @@ export class NodeLocal {
   publish(topic: string, data: unknown, origin: string) {
     this.checkOpen();
     this.topics.emit(topic, data, origin);
-  }
-
-  registrations() {
-    return this.registry.from(this.source);
-  }
-
-  watch(handler: WatchHandler): () => void;
-  watch(service: string, handler: WatchHandler): () => void;
-  watch(service: string | WatchHandler, handler?: WatchHandler) {
-    if (typeof service === "function") {
-      return this.registry.watchSource(this.source, service);
-    }
-
-    if (handler === undefined) {
-      throw new SwarmError("rejected", "REJECTED", "watch handler is required");
-    }
-
-    return this.registry.watchSource(this.source, service, handler);
   }
 
   subscribe(topic: string, handler: TopicHandler) {

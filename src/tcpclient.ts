@@ -30,10 +30,6 @@ export class TcpClient extends Client<Socket> {
     this.binding = { host, port };
   }
 
-  get connected() {
-    return this.socket !== undefined && this.socket.readyState === "open";
-  }
-
   protected open() {
     return new Promise<void>((resolve, reject) => {
       const socket = netConnect(this.binding);

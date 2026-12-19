@@ -44,13 +44,11 @@ describe("WsClient", () => {
     const socket = await online;
 
     assert.equal(client.socket, socket);
-    assert.equal(client.connected, true);
 
     client.close();
 
     assert.equal(await offline, socket);
     assert.equal(client.socket, undefined);
-    assert.equal(client.connected, false);
 
     server.close();
   });
@@ -137,8 +135,10 @@ describe("WsClient", () => {
       reconnect: false,
     });
     const online: WebSocket[] = [];
+    const accepted: ServerSocket[] = [];
 
     client.events.on("online", (socket) => online.push(socket));
+    server.events.on("online", (socket) => accepted.push(socket));
 
     const connecting = client.connect();
 
@@ -151,8 +151,8 @@ describe("WsClient", () => {
     );
 
     assert.deepEqual(online, []);
+    assert.deepEqual(accepted, []);
     assert.equal(client.socket, undefined);
-    assert.equal(server.size, 0);
 
     server.close();
   });
@@ -166,11 +166,13 @@ describe("WsClient", () => {
       tls: {},
       reconnect: false,
     });
+    const online = new Promise<ServerSocket>((resolve) => {
+      server.events.once("online", resolve);
+    });
 
     await client.connect();
-    await waitFor(() => server.size === 1);
 
-    const accepted = server.connections[0];
+    const accepted = await online;
 
     assert.ok(accepted);
 
@@ -285,6 +287,9 @@ describe("WsClient", () => {
     controller.abort();
 
     const server = new WsServer(host, port, createEpoch());
+    const accepted: ServerSocket[] = [];
+
+    server.events.on("online", (socket) => accepted.push(socket));
 
     t.after(() => {
       client.close();
@@ -295,7 +300,7 @@ describe("WsClient", () => {
 
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
-    assert.equal(server.size, 0);
+    assert.deepEqual(accepted, []);
   });
 
   test("connect rejects immediately when the signal is already aborted", async () => {

@@ -14,7 +14,6 @@ export interface Epoch {
   readonly live: boolean;
   readonly ended: boolean;
   readonly parent?: Epoch;
-  children(): readonly Epoch[];
   child(): Epoch;
   abort(): void;
 }
@@ -54,10 +53,6 @@ class EpochImpl implements Epoch {
 
   get ended(): boolean {
     return this.self;
-  }
-
-  children(): readonly Epoch[] {
-    return [...this.childSet];
   }
 
   child(): Epoch {

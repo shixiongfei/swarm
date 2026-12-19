@@ -74,10 +74,6 @@ export class Registry {
     isolate: { onError: (error) => this.onError(error) },
   });
   private readonly onError: (error: unknown) => void;
-  private readonly sourceWatchers = new Map<
-    Source,
-    Array<{ service?: string; handler: WatchHandler }>
-  >();
   private readonly drained = new Set<Source>();
   private readonly epoch: Epoch;
 
@@ -124,7 +120,6 @@ export class Registry {
     }
 
     entry.claims.set(source, instance);
-    this.emitSource(source, { type: "up", instance });
 
     const after = this.current(service, nodeId);
 
@@ -151,7 +146,6 @@ export class Registry {
     const before = this.current(service, nodeId);
 
     entry.claims.delete(source);
-    this.emitSource(source, { type: "down", instance: previousClaim });
 
     if (entry.claims.size === 0) {
       bucket!.delete(nodeId);
@@ -277,52 +271,6 @@ export class Registry {
     return off;
   }
 
-  watchSource(source: Source, handler: WatchHandler): () => void;
-  watchSource(
-    source: Source,
-    service: string,
-    handler: WatchHandler,
-  ): () => void;
-  watchSource(
-    source: Source,
-    service: string | WatchHandler,
-    handler?: WatchHandler,
-  ) {
-    this.checkOpen();
-
-    let watchers = this.sourceWatchers.get(source);
-
-    if (watchers === undefined) {
-      watchers = [];
-      this.sourceWatchers.set(source, watchers);
-    }
-
-    const entry: { service?: string; handler: WatchHandler } =
-      typeof service === "function"
-        ? { handler: service }
-        : { service, handler: handler! };
-
-    watchers.push(entry);
-
-    const scoped = entry.service === undefined ? undefined : entry.service;
-
-    for (const instance of this.from(source, scoped)) {
-      this.notify(entry.handler, { type: "up", instance });
-    }
-
-    return () => {
-      const index = watchers!.indexOf(entry);
-
-      if (index >= 0) {
-        watchers!.splice(index, 1);
-      }
-
-      if (watchers!.length === 0) {
-        this.sourceWatchers.delete(source);
-      }
-    };
-  }
-
   close() {
     this.epoch.abort();
   }
@@ -343,23 +291,6 @@ export class Registry {
     }
 
     this.events.emit(event.instance.service, event);
-  }
-
-  private emitSource(source: Source, event: WatchEvent) {
-    const watchers = this.sourceWatchers.get(source);
-
-    if (watchers === undefined) {
-      return;
-    }
-
-    for (const watcher of [...watchers]) {
-      if (
-        watcher.service === undefined ||
-        watcher.service === event.instance.service
-      ) {
-        this.notify(watcher.handler, event);
-      }
-    }
   }
 
   private current(service: string, nodeId: string): Instance | undefined {
@@ -387,21 +318,12 @@ export class Registry {
   private teardown() {
     const instances = this.instances();
 
-    for (const bucket of this.table.values()) {
-      for (const entry of bucket.values()) {
-        for (const [source, instance] of entry.claims) {
-          this.emitSource(source, { type: "down", instance });
-        }
-      }
-    }
-
     for (const instance of instances) {
       this.emitGlobal({ type: "down", instance });
     }
 
     this.table.clear();
     this.events.removeAllListeners();
-    this.sourceWatchers.clear();
     this.drained.clear();
   }
 

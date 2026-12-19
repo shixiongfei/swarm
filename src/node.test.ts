@@ -22,7 +22,6 @@ import type { Transferable } from "node:worker_threads";
 import { WebSocket } from "ws";
 import { Node } from "./node.ts";
 import { createEpoch } from "./epoch.ts";
-import type { Epoch } from "./epoch.ts";
 import { NodeLink } from "./nodelink.ts";
 import { LinkPort } from "./linkport.ts";
 import { Link } from "./link.ts";
@@ -252,38 +251,7 @@ async function attachGhost(node: Node, service: string) {
   };
 }
 
-function descendants(epoch: Epoch): Epoch[] {
-  return epoch.children().flatMap((child) => [child, ...descendants(child)]);
-}
-
 describe("Node", () => {
-  test("attaches every node component as a child epoch", (t) => {
-    const node = new Node({ cluster: "node-epoch-children" });
-    const attached = new MessageChannel();
-    const joined = new MessageChannel();
-
-    t.after(() => {
-      node.close();
-      attached.port2.close();
-      joined.port2.close();
-    });
-
-    assert.equal(node.epoch.children().length, 7);
-
-    node.attach(attached.port1);
-    node.join(joined.port1);
-
-    const subtree = [node.epoch, ...descendants(node.epoch)];
-
-    assert.equal(node.epoch.children().length, 11);
-
-    node.close();
-
-    assert.equal(node.epoch.live, false);
-    assert.ok(subtree.every((epoch) => !epoch.live));
-    assert.equal(node.epoch.children().length, 0);
-  });
-
   test("rejects a peer that announces another cluster", async (t) => {
     const node = new Node({ cluster: "local-cluster" });
     const { port1, port2 } = new MessageChannel();
@@ -1722,7 +1690,7 @@ setTimeout(() => console.log("survived"), 500);
           node.registrations().some((instance) => instance.service === "math"),
           false,
         );
-        assert.deepEqual(relay.lookup("math"), []);
+        assert.deepEqual(relay.instances(), []);
         assert.equal(direct.instances().length, 0);
       } else {
         direct.close();
@@ -1731,7 +1699,7 @@ setTimeout(() => console.log("survived"), 500);
           node.registrations().some((instance) => instance.service === "math"),
           true,
         );
-        assert.deepEqual(relay.lookup("math"), [
+        assert.deepEqual(relay.instances(), [
           { service: "math", nodeId: "origin", meta: instanceMeta },
         ]);
         assert.equal(events.filter((event) => event.type === "down").length, 0);
