@@ -47,10 +47,7 @@ export class WsServer extends Server<WebSocket> {
   private readonly path: string;
   private readonly owned: boolean;
   private readonly http: HttpServer;
-  private readonly server = new WebSocketServer({
-    noServer: true,
-    maxPayload: maxEnvelopeSize,
-  });
+  private readonly server: WebSocketServer;
 
   private readonly onUpgrade: UpgradeHandler = (request, socket, head) => {
     this.server.handleUpgrade(request, socket, head, (ws) =>
@@ -107,6 +104,11 @@ export class WsServer extends Server<WebSocket> {
         "websocket path is already registered",
       );
     }
+
+    this.server = new WebSocketServer({
+      noServer: true,
+      maxPayload: maxEnvelopeSize,
+    });
 
     router.paths.set(this.path, this.onUpgrade);
   }

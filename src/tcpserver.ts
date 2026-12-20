@@ -31,6 +31,7 @@ export type TcpServerOptions = {
 
 type Router = {
   readonly routes: Map<string, NonNullable<TcpServerOptions["listener"]>>;
+  readonly handshakeTimeout: number;
   readonly onConnection: (socket: Socket) => void;
 };
 
@@ -38,7 +39,7 @@ const routers = new WeakMap<NetServer, Router>();
 
 const maxHandshakeSize = 64 * 1024;
 
-function dispatch(router: Router, socket: Socket, timeout: number) {
+function dispatch(router: Router, socket: Socket) {
   const buffer = new Uint8Array(maxHandshakeSize);
   let filled = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -116,8 +117,8 @@ function dispatch(router: Router, socket: Socket, timeout: number) {
   socket.on("error", onError);
   socket.on("close", onClose);
 
-  if (timeout > 0) {
-    timer = setTimeout(abort, timeout);
+  if (router.handshakeTimeout > 0) {
+    timer = setTimeout(abort, router.handshakeTimeout);
   }
 }
 
@@ -162,13 +163,19 @@ export class TcpServer extends Server<Socket> {
 
       const created: Router = {
         routes: new Map(),
-        onConnection: (socket) =>
-          dispatch(created, socket, listener.handshakeTimeout),
+        handshakeTimeout: listener.handshakeTimeout,
+        onConnection: (socket) => dispatch(created, socket),
       };
 
       routers.set(this.server, created);
       this.server.on("connection", created.onConnection);
       router = created;
+    } else if (router.handshakeTimeout !== listener.handshakeTimeout) {
+      throw new SwarmError(
+        "rejected",
+        "REJECTED",
+        "handshake timeout must match the shared server",
+      );
     }
 
     if (router.routes.has(listener.cluster)) {

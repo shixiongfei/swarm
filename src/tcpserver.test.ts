@@ -182,7 +182,7 @@ describe("TcpServer shared port", () => {
     link.close();
   });
 
-  test("rejects a cluster that already listens on the shared port", async (t) => {
+  test("rejects a conflicting cluster or handshake timeout on a shared port", async (t) => {
     const shared = await sharedListener();
     const first = new TcpServer(host, 0, createEpoch(), {
       listener: {
@@ -200,20 +200,29 @@ describe("TcpServer shared port", () => {
 
     await first.listen();
 
+    const attempt = (cluster: string, handshakeTimeout: number) => () =>
+      new TcpServer(host, 0, createEpoch(), {
+        listener: {
+          server: shared,
+          cluster,
+          handshakeTimeout,
+          join: () => {},
+        },
+      });
+
     assert.throws(
-      () =>
-        new TcpServer(host, 0, createEpoch(), {
-          listener: {
-            server: shared,
-            cluster: "alpha",
-            handshakeTimeout: 1000,
-            join: () => {},
-          },
-        }),
+      attempt("alpha", 1000),
       (error: unknown) =>
         error instanceof SwarmError &&
         error.kind === "rejected" &&
         error.message === "cluster is already listening on this port",
+    );
+    assert.throws(
+      attempt("beta", 500),
+      (error: unknown) =>
+        error instanceof SwarmError &&
+        error.kind === "rejected" &&
+        error.message === "handshake timeout must match the shared server",
     );
   });
 
