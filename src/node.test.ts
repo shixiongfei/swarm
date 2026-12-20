@@ -126,10 +126,10 @@ async function connectPair(protocol: "tcp" | "ws", hub: Node, peer: Node) {
   const port = await freePort();
   const url = `${protocol}://127.0.0.1:${port}`;
 
-  const listening = await hub.listen(url);
+  const listening = await hub.listen({ url });
 
   assert.equal(listening.port, port);
-  assert.equal(await peer.connect(url), peer);
+  assert.equal(await peer.connect({ url }), peer);
 
   return port;
 }
@@ -319,9 +319,9 @@ describe("Node", () => {
       peer.close();
     });
 
-    const { port } = await hub.listen("tcp://127.0.0.1:0");
+    const { port } = await hub.listen({ url: "tcp://127.0.0.1:0" });
 
-    await assert.rejects(peer.connect(`tcp://127.0.0.1:${port}`));
+    await assert.rejects(peer.connect({ url: `tcp://127.0.0.1:${port}` }));
     assert.equal(hub.info().links.length, 0);
   });
 
@@ -338,11 +338,11 @@ describe("Node", () => {
 
     serve(hub, "math", { add: async (_ctx, a: number, b: number) => a + b });
 
-    const { port } = await hub.listen("tcp://127.0.0.1:0");
+    const { port } = await hub.listen({ url: "tcp://127.0.0.1:0" });
 
-    await assert.rejects(impostor.connect(`tcp://127.0.0.1:${port}`));
+    await assert.rejects(impostor.connect({ url: `tcp://127.0.0.1:${port}` }));
 
-    await peer.connect(`tcp://127.0.0.1:${port}`);
+    await peer.connect({ url: `tcp://127.0.0.1:${port}` });
 
     await waitFor(() =>
       peer.info().services.some((instance) => instance.service === "math"),
@@ -429,7 +429,7 @@ describe("Node", () => {
 
   test("snapshot counts dropped frames by code", async (t) => {
     const node = new Node({ secret: "test", cluster: "malformed" });
-    const { port } = await node.listen("tcp://127.0.0.1:0");
+    const { port } = await node.listen({ url: "tcp://127.0.0.1:0" });
     const socket = connect(port, "127.0.0.1");
 
     t.after(() => {
@@ -654,7 +654,7 @@ describe("Node", () => {
 
   test("does not send traffic to a link that has not authenticated", async (t) => {
     const node = new Node({ cluster: "unauthenticated", secret: "s3cr3t" });
-    const { port } = await node.listen("tcp://127.0.0.1:0");
+    const { port } = await node.listen({ url: "tcp://127.0.0.1:0" });
     const socket = connect(port, "127.0.0.1");
     const chunks: Buffer[] = [];
     const dropped: SwarmError[] = [];
@@ -724,7 +724,7 @@ describe("Node", () => {
 
   test("does not say goodbye to a link that has not authenticated", async (t) => {
     const node = new Node({ cluster: "unauthenticated", secret: "s3cr3t" });
-    const { port } = await node.listen("tcp://127.0.0.1:0");
+    const { port } = await node.listen({ url: "tcp://127.0.0.1:0" });
     const socket = connect(port, "127.0.0.1");
     const chunks: Buffer[] = [];
 
@@ -748,7 +748,7 @@ describe("Node", () => {
 
   test("reports a frame that fails to decode", async (t) => {
     const node = new Node({ secret: "test", cluster: "malformed" });
-    const { port } = await node.listen("tcp://127.0.0.1:0");
+    const { port } = await node.listen({ url: "tcp://127.0.0.1:0" });
     const socket = connect(port, "127.0.0.1");
     const dropped: SwarmError[] = [];
 
@@ -1436,7 +1436,7 @@ setTimeout(() => console.log("survived"), 500);
 
     t.after(() => node.close());
 
-    await node.listen("tcp://127.0.0.1:0");
+    await node.listen({ url: "tcp://127.0.0.1:0" });
 
     const internals = node as unknown as { attachLink: (link: Link) => void };
     const link = new FrameLink(node.nodeId, "socket");
@@ -1885,7 +1885,7 @@ setTimeout(() => console.log("survived"), 500);
     const hub = new Node({ secret: "test", cluster: "drain" });
     const peer = new Node({ secret: "test", cluster: "drain" });
 
-    await hub.listen(url);
+    await hub.listen({ url });
 
     let entered!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -1900,7 +1900,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    await peer.connect(url);
+    await peer.connect({ url });
     t.after(() => peer.close());
 
     await waitFor(() =>
@@ -1950,8 +1950,8 @@ setTimeout(() => console.log("survived"), 500);
       node.close();
     });
 
-    await slow.listen(`tcp://127.0.0.1:${slowPort}`);
-    await target.listen(`tcp://127.0.0.1:${targetPort}`);
+    await slow.listen({ url: `tcp://127.0.0.1:${slowPort}` });
+    await target.listen({ url: `tcp://127.0.0.1:${targetPort}` });
 
     let entered!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -1966,7 +1966,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    await node.connect(`tcp://127.0.0.1:${slowPort}`);
+    await node.connect({ url: `tcp://127.0.0.1:${slowPort}` });
 
     await waitFor(() =>
       node.info().services.some((instance) => instance.service === "slow"),
@@ -1976,8 +1976,8 @@ setTimeout(() => console.log("survived"), 500);
 
     await started;
 
-    const opening = node.listen(`tcp://127.0.0.1:${listenPort}`);
-    const connecting = node.connect(`tcp://127.0.0.1:${targetPort}`);
+    const opening = node.listen({ url: `tcp://127.0.0.1:${listenPort}` });
+    const connecting = node.connect({ url: `tcp://127.0.0.1:${targetPort}` });
     const closing = node.close({ drain: 2000 });
 
     await assert.rejects(opening, (err: SwarmError) => err.code === "CLOSED");
@@ -1998,7 +1998,7 @@ setTimeout(() => console.log("survived"), 500);
     const hub = new Node({ secret: "test", cluster: "drain-timeout" });
     const peer = new Node({ secret: "test", cluster: "drain-timeout" });
 
-    await hub.listen(url);
+    await hub.listen({ url });
 
     let entered!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -2013,7 +2013,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    await peer.connect(url);
+    await peer.connect({ url });
     t.after(() => peer.close());
 
     await waitFor(() =>
@@ -2038,7 +2038,7 @@ setTimeout(() => console.log("survived"), 500);
     const hub = new Node({ secret: "test", cluster: "drain-zero" });
     const peer = new Node({ secret: "test", cluster: "drain-zero" });
 
-    await hub.listen(url);
+    await hub.listen({ url });
 
     let entered!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -2053,7 +2053,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    await peer.connect(url);
+    await peer.connect({ url });
     t.after(() => peer.close());
 
     await waitFor(() =>
@@ -2078,7 +2078,7 @@ setTimeout(() => console.log("survived"), 500);
     const hub = new Node({ secret: "test", cluster: "drain-abort" });
     const peer = new Node({ secret: "test", cluster: "drain-abort" });
 
-    await hub.listen(url);
+    await hub.listen({ url });
 
     let entered!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -2095,7 +2095,7 @@ setTimeout(() => console.log("survived"), 500);
         }),
     });
 
-    await peer.connect(url);
+    await peer.connect({ url });
     t.after(() => peer.close());
 
     await waitFor(() =>
@@ -2201,8 +2201,8 @@ setTimeout(() => console.log("survived"), 500);
       peer.close();
     });
 
-    const address = await hub.listen("tcp://127.0.0.1:0");
-    await peer.connect(`tcp://127.0.0.1:${address.port}`);
+    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
+    await peer.connect({ url: `tcp://127.0.0.1:${address.port}` });
 
     await waitFor(() => hub.info().links.length === 1);
 
@@ -2260,13 +2260,13 @@ setTimeout(() => console.log("survived"), 500);
       peer.close();
     });
 
-    await hub.listen(`tcp://127.0.0.1:${port}`);
+    await hub.listen({ url: `tcp://127.0.0.1:${port}` });
 
     const down = new Promise<NodeLinkDown>((resolve) =>
       hub.events.on("link-down", resolve),
     );
 
-    await peer.connect(`tcp://127.0.0.1:${port}`);
+    await peer.connect({ url: `tcp://127.0.0.1:${port}` });
 
     assert.equal(await waitFor(() => hub.info().links.length === 1), true);
 
@@ -2356,12 +2356,12 @@ setTimeout(() => console.log("survived"), 500);
       peer.close();
     });
 
-    const address = await hub.listen("tcp://127.0.0.1:0");
+    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
     const reasons: string[] = [];
 
     peer.events.on("link-down", (link) => reasons.push(link.reason));
 
-    await peer.connect(`tcp://127.0.0.1:${address.port}`);
+    await peer.connect({ url: `tcp://127.0.0.1:${address.port}` });
 
     assert.equal(peer.info().links[0].peerId, hub.nodeId);
 
@@ -2386,12 +2386,10 @@ setTimeout(() => console.log("survived"), 500);
     hub.events.on("member-up", (member) => ups.push(member));
     hub.events.on("member-down", (member) => downs.push(member));
 
-    const address = await hub.listen("tcp://127.0.0.1:0");
-    const peerAddress = await peer.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
+    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
+    const peerAddress = await peer.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
 
-    await peer.connect(`tcp://127.0.0.1:${address.port}`);
+    await peer.connect({ url: `tcp://127.0.0.1:${address.port}` });
 
     assert.notEqual(peerAddress.port, 0);
     await waitFor(() =>
@@ -2650,12 +2648,10 @@ setTimeout(() => console.log("survived"), 500);
       peer.close();
     });
 
-    const address = await hub.listen("tcp://127.0.0.1:0");
+    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
 
-    await peer.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
-    await peer.connect(`tcp://127.0.0.1:${address.port}`);
+    await peer.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
+    await peer.connect({ url: `tcp://127.0.0.1:${address.port}` });
 
     await waitFor(
       () =>
@@ -2732,7 +2728,7 @@ setTimeout(() => console.log("survived"), 500);
       node.close();
     });
 
-    const address = await hub.listen("tcp://127.0.0.1:0");
+    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
 
     assert.deepEqual(node.info().seeds, []);
 
@@ -2883,9 +2879,9 @@ setTimeout(() => console.log("survived"), 500);
 
     serve(b, "math", { add: (_ctx, x: number, y: number) => x + y });
 
-    const address = await b.listen("tcp://127.0.0.1:0");
+    const address = await b.listen({ url: "tcp://127.0.0.1:0" });
 
-    await a.connect(`tcp://127.0.0.1:${address.port}`);
+    await a.connect({ url: `tcp://127.0.0.1:${address.port}` });
     await waitFor(() => a.info().services.length === 1);
 
     const started = Date.now();
@@ -3457,8 +3453,8 @@ for (const protocol of ["tcp", "ws"] as const) {
         const port = await freePort();
         const url = `${protocol}://127.0.0.1:${port}`;
 
-        await hub.listen(url);
-        await peer.connect(url);
+        await hub.listen({ url });
+        await peer.connect({ url });
         await up;
 
         assert.equal(await peer.call("core", "ping"), "core");
@@ -3586,7 +3582,7 @@ for (const protocol of ["tcp", "ws"] as const) {
 
         serve(hub, "core", { ping: () => "core" });
 
-        const address = await hub.listen(`${protocol}://127.0.0.1:0`);
+        const address = await hub.listen({ url: `${protocol}://127.0.0.1:0` });
 
         assert.equal(address.host, "127.0.0.1");
         assert.ok(address.port > 0);
@@ -3595,7 +3591,7 @@ for (const protocol of ["tcp", "ws"] as const) {
           peer.watch("core", resolve),
         );
 
-        await peer.connect(`${protocol}://127.0.0.1:${address.port}`);
+        await peer.connect({ url: `${protocol}://127.0.0.1:${address.port}` });
         await up;
 
         assert.equal(await peer.call("core", "ping"), "core");
@@ -3617,8 +3613,8 @@ for (const protocol of ["tcp", "ws"] as const) {
         hub.watch("math", resolve),
       );
 
-      await hub.listen(new URL(url));
-      await peer.connect(url);
+      await hub.listen({ url: new URL(url) });
+      await peer.connect({ url });
 
       serve(peer, "math", { add: () => 7 });
 
@@ -3632,7 +3628,7 @@ for (const protocol of ["tcp", "ws"] as const) {
       t.after(() => node.close());
 
       await assert.rejects(
-        node.listen("http://127.0.0.1:1234"),
+        node.listen({ url: "http://127.0.0.1:1234" }),
         (err: SwarmError) =>
           err.kind === "rejected" &&
           err.message === "invalid url: http://127.0.0.1:1234",
@@ -3649,7 +3645,7 @@ for (const protocol of ["tcp", "ws"] as const) {
         t.after(() => node.close());
 
         await assert.rejects(
-          node.connect(`${protocol}://127.0.0.1:${port}`),
+          node.connect({ url: `${protocol}://127.0.0.1:${port}` }),
           (err: SwarmError) => err.kind === "failed",
         );
       },
@@ -3727,7 +3723,7 @@ describe("Node transport and mesh", () => {
       t.after(() => node.close());
 
       await assert.rejects(
-        () => node.connect("wss://127.0.0.1:1", { reconnect: false }),
+        () => node.connect({ url: "wss://127.0.0.1:1", reconnect: false }),
         (err: SwarmError) => err.kind === "failed",
       );
     },
@@ -3740,14 +3736,14 @@ describe("Node transport and mesh", () => {
     t.after(() => node.close());
 
     await assert.rejects(
-      () => node.listen("tcp://127.0.0.1:1/swarm"),
+      () => node.listen({ url: "tcp://127.0.0.1:1/swarm" }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "tcp url does not support a path",
     );
 
     await assert.rejects(
-      () => node.listen("tcp://127.0.0.1:1", { ws: { server: http } }),
+      () => node.listen({ url: "tcp://127.0.0.1:1", ws: { server: http } }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "tcp listen does not support http",
@@ -3777,18 +3773,22 @@ describe("Node transport and mesh", () => {
       shared.close();
     });
 
-    await alpha.listen(url, { tcp: { server: shared } });
-    await beta.listen(url, { tcp: { server: shared } });
+    await alpha.listen({ url, tcp: { server: shared } });
+
+    const bound = await beta.listen({ tcp: { server: shared } });
+
+    assert.equal(bound.port, port);
+    assert.equal(bound.host, "127.0.0.1");
 
     await assert.rejects(
-      () => alpha.listen(url, { tcp: { server: shared } }),
+      () => alpha.listen({ url, tcp: { server: shared } }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "cluster is already listening on this port",
     );
 
-    await first.connect(url);
-    await second.connect(url);
+    await first.connect({ url });
+    await second.connect({ url });
 
     await waitFor(
       () => alpha.info().links.length === 1 && beta.info().links.length === 1,
@@ -3798,6 +3798,25 @@ describe("Node transport and mesh", () => {
     assert.equal(beta.info().links[0].peerId, second.nodeId);
   });
 
+  test("listen rejects when no url can be resolved", async (t) => {
+    const node = new Node({ secret: "test", cluster: "listen-url" });
+    const idle = createServer();
+
+    t.after(() => node.close());
+
+    await assert.rejects(
+      () => node.listen({}),
+      (err: SwarmError) =>
+        err.kind === "rejected" && err.message === "listen url is required",
+    );
+
+    await assert.rejects(
+      () => node.listen({ tcp: { server: idle } }),
+      (err: SwarmError) =>
+        err.kind === "rejected" && err.message === "tcp server is not listening",
+    );
+  });
+
   test("listen failure detaches from an attached http server", async (t) => {
     const node = new Node({ secret: "test", cluster: "attach-failure" });
     const http = createHttpServer();
@@ -3805,7 +3824,7 @@ describe("Node transport and mesh", () => {
     t.after(() => node.close());
 
     await assert.rejects(
-      () => node.listen("ws://127.0.0.1:0", { ws: { server: http } }),
+      () => node.listen({ url: "ws://127.0.0.1:0", ws: { server: http } }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "http server is not listening",
@@ -3820,7 +3839,7 @@ describe("Node transport and mesh", () => {
 
     t.after(() => node.close());
 
-    const listening = node.listen(`tcp://127.0.0.1:${port}`);
+    const listening = node.listen({ url: `tcp://127.0.0.1:${port}` });
 
     node.close();
 
@@ -3850,7 +3869,7 @@ describe("Node transport and mesh", () => {
 
   test("connect racing with close rejects without leaving a client", async (t) => {
     const peer = new Node({ secret: "test", cluster: "node" });
-    const { port } = await peer.listen("tcp://127.0.0.1:0");
+    const { port } = await peer.listen({ url: "tcp://127.0.0.1:0" });
     const node = new Node({ secret: "test", cluster: "node" });
 
     t.after(() => {
@@ -3858,7 +3877,7 @@ describe("Node transport and mesh", () => {
       node.close();
     });
 
-    const connecting = node.connect(`tcp://127.0.0.1:${port}`);
+    const connecting = node.connect({ url: `tcp://127.0.0.1:${port}` });
 
     node.close();
 
@@ -3890,13 +3909,13 @@ describe("Node transport and mesh", () => {
 
   test("closing an established link twice tears it down once", async (t) => {
     const a = new Node({ secret: "test", cluster: "node" });
-    const { port } = await a.listen("tcp://127.0.0.1:0");
+    const { port } = await a.listen({ url: "tcp://127.0.0.1:0" });
     const b = new Node({ secret: "test",
       cluster: "node",
       seeds: [`tcp://127.0.0.1:${port}`],
     });
 
-    await b.listen("tcp://127.0.0.1:0");
+    await b.listen({ url: "tcp://127.0.0.1:0" });
 
     t.after(() => {
       a.close();
@@ -3918,12 +3937,8 @@ describe("Node transport and mesh", () => {
 
     t.after(() => node.close());
 
-    const first = await node.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
-    const second = await node.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
+    const first = await node.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
+    const second = await node.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
 
     const self = node
       .info()
@@ -3968,9 +3983,9 @@ describe("Node transport and mesh", () => {
     serve(hub, "echo", { ping: () => 2 });
     serve(peer, "math", { add: () => 1 });
 
-    const address = await hub.listen("tcp://127.0.0.1:0");
+    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
 
-    await peer.connect(`tcp://127.0.0.1:${address.port}`);
+    await peer.connect({ url: `tcp://127.0.0.1:${address.port}` });
     await ready;
 
     const links = hub.info().links;
@@ -4023,9 +4038,9 @@ describe("Node transport and mesh", () => {
 
     serve(peer, "math", { add: () => 1 });
 
-    const address = await hub.listen("ws://127.0.0.1:0");
+    const address = await hub.listen({ url: "ws://127.0.0.1:0" });
 
-    await peer.connect(`ws://127.0.0.1:${address.port}`);
+    await peer.connect({ url: `ws://127.0.0.1:${address.port}` });
     await ready;
 
     const links = hub.info().links;
@@ -4040,7 +4055,7 @@ describe("Node transport and mesh", () => {
     const node = new Node({ secret: "test", cluster: "wss-no-tls" });
 
     await assert.rejects(
-      node.listen("wss://127.0.0.1:0"),
+      node.listen({ url: "wss://127.0.0.1:0" }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "wss listen requires tls options",
@@ -4054,10 +4069,8 @@ describe("Node transport and mesh", () => {
 
     t.after(() => node.close());
 
-    const { port } = await node.listen("wss://127.0.0.1:0", {
-      advertise: "wss://127.0.0.1:0",
-      ws: { tls: { key: tlsKey, cert: tlsCert } },
-    });
+    const { port } = await node.listen({ url: "wss://127.0.0.1:0", advertise: "wss://127.0.0.1:0",
+      ws: { tls: { key: tlsKey, cert: tlsCert } }, });
 
     const socket = new WebSocket(`wss://127.0.0.1:${port}`, {
       rejectUnauthorized: false,
@@ -4089,12 +4102,10 @@ describe("Node transport and mesh", () => {
       peer.watch("math", () => resolve()),
     );
 
-    const { port } = await hub.listen("wss://127.0.0.1:0", {
-      advertise: "wss://127.0.0.1:0",
-      ws: { tls: { key: tlsKey, cert: tlsCert } },
-    });
+    const { port } = await hub.listen({ url: "wss://127.0.0.1:0", advertise: "wss://127.0.0.1:0",
+      ws: { tls: { key: tlsKey, cert: tlsCert } }, });
 
-    await peer.connect(`wss://127.0.0.1:${port}`, { tls: { ca: tlsCert } });
+    await peer.connect({ url: `wss://127.0.0.1:${port}`, tls: { ca: tlsCert } });
     await ready;
 
     assert.equal(await peer.call("math", "add", [1, 2]), 3);
@@ -4169,11 +4180,9 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    const address = await host.listen("ws://127.0.0.1:0", {
-      advertise: "ws://127.0.0.1:0",
-    });
+    const address = await host.listen({ url: "ws://127.0.0.1:0", advertise: "ws://127.0.0.1:0", });
 
-    await peer.connect(`ws://127.0.0.1:${address.port}`);
+    await peer.connect({ url: `ws://127.0.0.1:${address.port}` });
 
     assert.equal(
       await waitFor(() =>
@@ -4207,15 +4216,15 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    await hub.listen(url);
+    await hub.listen({ url });
 
     hub.events.on("link-up", () => (ups += 1));
     hub.events.on("link-down", () => (downs += 1));
 
-    await peer.connect(url, { retryDelay: 20 });
+    await peer.connect({ url, retryDelay: 20 });
     await waitFor(() => ups === 1);
 
-    await peer.connect(url, { retryDelay: 20 });
+    await peer.connect({ url, retryDelay: 20 });
 
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
@@ -4235,7 +4244,7 @@ describe("Node transport and mesh", () => {
 
     t.after(() => node.close());
 
-    const address = await node.listen("tcp://127.0.0.1:0");
+    const address = await node.listen({ url: "tcp://127.0.0.1:0" });
 
     node.events.on("link-up", () => (ups += 1));
     target.attachLink = (...args: unknown[]) => {
@@ -4308,12 +4317,12 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    await hub.listen(url);
+    await hub.listen({ url });
 
     hub.events.on("link-up", () => (ups += 1));
     peer.events.on("link-down", (link) => messages.push(link.message));
 
-    await peer.connect(url, { retryDelay: 20 });
+    await peer.connect({ url, retryDelay: 20 });
     await waitFor(() => ups === 1);
 
     peer.leave(hub.nodeId);
@@ -4344,7 +4353,7 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    await peer.listen(url);
+    await peer.listen({ url });
 
     hub.events.on("link-up", () => (ups += 1));
 
@@ -4354,7 +4363,7 @@ describe("Node transport and mesh", () => {
     hub.leave(peer.nodeId);
     await waitFor(() => hub.info().links.length === 0);
 
-    await hub.listen("tcp://127.0.0.1:0");
+    await hub.listen({ url: "tcp://127.0.0.1:0" });
 
     assert.equal(await waitFor(() => ups === 2), true);
     assert.equal(hub.info().links.length, 1);
@@ -4371,7 +4380,7 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    await peer.listen(url);
+    await peer.listen({ url });
 
     hub.addSeed(url);
     await waitFor(() => hub.info().links.length === 1);
@@ -4392,15 +4401,15 @@ describe("Node transport and mesh", () => {
     t.after(() => node.close());
 
     await assert.rejects(
-      () => node.connect("ws://127.0.0.1", { reconnect: false }),
+      () => node.connect({ url: "ws://127.0.0.1", reconnect: false }),
       (err: SwarmError) => err.kind === "failed",
     );
     await assert.rejects(
-      () => node.connect("wss://127.0.0.1", { reconnect: false }),
+      () => node.connect({ url: "wss://127.0.0.1", reconnect: false }),
       (err: SwarmError) => err.kind === "failed",
     );
     await assert.rejects(
-      () => node.connect("tcp://127.0.0.1"),
+      () => node.connect({ url: "tcp://127.0.0.1" }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "invalid url: tcp://127.0.0.1",
@@ -4642,8 +4651,8 @@ describe("Node transport and mesh", () => {
     const tcpPort = await freePort();
     const wsPort = await freePort();
 
-    await remote.listen(`tcp://127.0.0.1:${tcpPort}`);
-    await remote.listen(`ws://127.0.0.1:${wsPort}`);
+    await remote.listen({ url: `tcp://127.0.0.1:${tcpPort}` });
+    await remote.listen({ url: `ws://127.0.0.1:${wsPort}` });
 
     const up = new Promise<void>((resolve) =>
       local.watch("math", (event) => {
@@ -4653,8 +4662,8 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    await local.connect(`tcp://127.0.0.1:${tcpPort}`);
-    await local.connect(`ws://127.0.0.1:${wsPort}`);
+    await local.connect({ url: `tcp://127.0.0.1:${tcpPort}` });
+    await local.connect({ url: `ws://127.0.0.1:${wsPort}` });
     await up;
 
     const results = await local.callAll("math", "add", [1, 2]);
@@ -4684,10 +4693,8 @@ describe("Node transport and mesh", () => {
       add: async (_ctx, a: number, b: number) => a + b,
     });
 
-    const listening = await provider.listen(`ws://127.0.0.1:${port}/swarm`, {
-      advertise: `ws://127.0.0.1:${port}`,
-      ws: { server: http },
-    });
+    const listening = await provider.listen({ url: `ws://127.0.0.1:${port}/swarm`, advertise: `ws://127.0.0.1:${port}`,
+      ws: { server: http }, });
 
     const advertised = provider.info().members[0];
 
@@ -4703,11 +4710,11 @@ describe("Node transport and mesh", () => {
     );
 
     await assert.rejects(
-      () => consumer.connect(`ws://127.0.0.1:${port}`, { reconnect: false }),
+      () => consumer.connect({ url: `ws://127.0.0.1:${port}`, reconnect: false }),
       (err: SwarmError) => err.kind === "failed",
     );
 
-    await consumer.connect(`ws://127.0.0.1:${port}/swarm`);
+    await consumer.connect({ url: `ws://127.0.0.1:${port}/swarm` });
     await up;
 
     assert.equal(await consumer.call("math", "add", [1, 2]), 3);
@@ -4737,7 +4744,7 @@ describe("Node transport and mesh", () => {
 
     serve(seed, "math", { add: async (_ctx, a: number, b: number) => a + b });
 
-    await seed.listen(`tcp://127.0.0.1:${port}`);
+    await seed.listen({ url: `tcp://127.0.0.1:${port}` });
 
     const node = new Node({ secret: "test",
       cluster: "seed-client",
@@ -4794,13 +4801,9 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    await seed.listen(`tcp://0.0.0.0:${seedPort}`);
-    await left.listen(`tcp://0.0.0.0:${leftPort}`, {
-      advertise: `tcp://127.0.0.1:${leftPort}`,
-    });
-    await right.listen(`tcp://0.0.0.0:${rightPort}`, {
-      advertise: `tcp://127.0.0.1:${rightPort}`,
-    });
+    await seed.listen({ url: `tcp://0.0.0.0:${seedPort}` });
+    await left.listen({ url: `tcp://0.0.0.0:${leftPort}`, advertise: `tcp://127.0.0.1:${leftPort}`, });
+    await right.listen({ url: `tcp://0.0.0.0:${rightPort}`, advertise: `tcp://127.0.0.1:${rightPort}`, });
     await up;
 
     assert.equal(await left.call("math", "add", [1, 2]), 3);
@@ -4828,12 +4831,8 @@ describe("Node transport and mesh", () => {
     });
     right.events.on("link-down", (link) => reasons.push(link.reason));
 
-    await left.listen(`tcp://0.0.0.0:${leftPort}`, {
-      advertise: `tcp://127.0.0.1:${leftPort}`,
-    });
-    await right.listen(`tcp://0.0.0.0:${rightPort}`, {
-      advertise: `tcp://127.0.0.1:${rightPort}`,
-    });
+    await left.listen({ url: `tcp://0.0.0.0:${leftPort}`, advertise: `tcp://127.0.0.1:${leftPort}`, });
+    await right.listen({ url: `tcp://0.0.0.0:${rightPort}`, advertise: `tcp://127.0.0.1:${rightPort}`, });
 
     left.addSeed(`tcp://127.0.0.1:${rightPort}`);
     right.addSeed(`tcp://127.0.0.1:${leftPort}`);
@@ -4870,9 +4869,7 @@ describe("Node transport and mesh", () => {
       return rm(dir, { recursive: true, force: true });
     });
 
-    await a.listen(`tcp://0.0.0.0:${port}`, {
-      advertise: `tcp://127.0.0.1:${port}`,
-    });
+    await a.listen({ url: `tcp://0.0.0.0:${port}`, advertise: `tcp://127.0.0.1:${port}`, });
 
     b.addSeed(`tcp://127.0.0.1:${port}`);
 
@@ -4918,9 +4915,7 @@ describe("Node transport and mesh", () => {
     );
 
     await waitFor(() => provider.info().multicast);
-    await provider.listen(`tcp://127.0.0.1:${providerPort}`, {
-      advertise: `tcp://127.0.0.1:${providerPort}`,
-    });
+    await provider.listen({ url: `tcp://127.0.0.1:${providerPort}`, advertise: `tcp://127.0.0.1:${providerPort}`, });
 
     if ((await within(up, 2000)) === undefined) {
       t.skip("multicast packets are not delivered");
@@ -4948,10 +4943,8 @@ describe("Node transport and mesh", () => {
       http.close();
     });
 
-    await provider.listen(`ws://127.0.0.1:${port}/swarm`, {
-      advertise: `tcp://127.0.0.1:0`,
-      ws: { server: http },
-    });
+    await provider.listen({ url: `ws://127.0.0.1:${port}/swarm`, advertise: `tcp://127.0.0.1:0`,
+      ws: { server: http }, });
 
     const advertised = provider.info().members[0];
 
@@ -4969,9 +4962,10 @@ describe("Node transport and mesh", () => {
       port2.close();
     });
 
-    await node.listen(`tcp://0.0.0.0:${port}`, {
-      backlog: 10,
+    await node.listen({
+      url: `tcp://0.0.0.0:${port}`,
       advertise: `tcp://127.0.0.1:${port}`,
+      tcp: { backlog: 10 },
     });
 
     const learned = new Promise<
@@ -5027,7 +5021,7 @@ describe("Node transport and mesh", () => {
       "tcp://[::ffff:0.0.0.0]:1",
     ]) {
       await assert.rejects(
-        node.listen("tcp://127.0.0.1:0", { advertise }),
+        node.listen({ url: "tcp://127.0.0.1:0", advertise }),
         (err: SwarmError) =>
           err.kind === "rejected" &&
           err.message.startsWith("invalid advertise"),
@@ -5056,9 +5050,7 @@ describe("Node transport and mesh", () => {
       const { port1, port2 } = new MessageChannel();
 
       try {
-        const bound = await node.listen(item.listen, {
-          advertise: item.advertise,
-        });
+        const bound = await node.listen({ url: item.listen, advertise: item.advertise, });
 
         const learned = new Promise<
           Array<{ id: string; addr: string; startup: number }>
@@ -5118,7 +5110,7 @@ describe("Node transport and mesh", () => {
       port2.close();
     });
 
-    await node.listen("tcp://0.0.0.0:0");
+    await node.listen({ url: "tcp://0.0.0.0:0" });
 
     const learned = new Promise<unknown[]>((resolve) => {
       port2.addEventListener("message", (event) => {
@@ -5160,16 +5152,12 @@ describe("Node transport and mesh", () => {
     serve(target, "idle", { ping: () => 1 });
     serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
 
-    const targetAddr = await target.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
-    const hubAddr = await hub.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
+    const targetAddr = await target.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
+    const hubAddr = await hub.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
 
-    await hub.connect(`tcp://127.0.0.1:${targetAddr.port}`);
-    await passive.connect(`tcp://127.0.0.1:${hubAddr.port}`);
-    await active.connect(`tcp://127.0.0.1:${hubAddr.port}`);
+    await hub.connect({ url: `tcp://127.0.0.1:${targetAddr.port}` });
+    await passive.connect({ url: `tcp://127.0.0.1:${hubAddr.port}` });
+    await active.connect({ url: `tcp://127.0.0.1:${hubAddr.port}` });
 
     await waitFor(() =>
       target.info().links.some((link) => link.peerId === active.nodeId),
@@ -5193,11 +5181,9 @@ describe("Node transport and mesh", () => {
     serve(passive, "svc", { ping: () => "pong" });
     serve(caller, "other", { ping: () => "pong" });
 
-    const addr = await passive.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
+    const addr = await passive.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
 
-    await caller.connect(`tcp://127.0.0.1:${addr.port}`);
+    await caller.connect({ url: `tcp://127.0.0.1:${addr.port}` });
 
     assert.equal(
       await waitFor(() =>
@@ -5241,9 +5227,9 @@ describe("Node transport and mesh", () => {
         passive.callTo(ctx.from, "sink", "log", [payload]),
     });
 
-    const addr = await passive.listen("tcp://127.0.0.1:0");
+    const addr = await passive.listen({ url: "tcp://127.0.0.1:0" });
 
-    await caller.connect(`tcp://127.0.0.1:${addr.port}`);
+    await caller.connect({ url: `tcp://127.0.0.1:${addr.port}` });
 
     assert.equal(
       await waitFor(() =>
@@ -5351,14 +5337,10 @@ describe("Node transport and mesh", () => {
     serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
     serve(other, "idle", { ping: () => "pong" });
 
-    const hubAddr = await hub.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
-    await other.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
-    await other.connect(`tcp://127.0.0.1:${hubAddr.port}`);
-    await ghost.connect(`tcp://127.0.0.1:${hubAddr.port}`);
+    const hubAddr = await hub.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
+    await other.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
+    await other.connect({ url: `tcp://127.0.0.1:${hubAddr.port}` });
+    await ghost.connect({ url: `tcp://127.0.0.1:${hubAddr.port}` });
 
     assert.equal(
       await waitFor(() =>
@@ -5392,9 +5374,7 @@ describe("Node transport and mesh", () => {
 
     t.after(() => ghost.close());
 
-    await ghost.listen("tcp://127.0.0.1:0", {
-      advertise: "tcp://127.0.0.1:0",
-    });
+    await ghost.listen({ url: "tcp://127.0.0.1:0", advertise: "tcp://127.0.0.1:0", });
 
     assert.equal(
       ghost.info().members.find((member) => member.id === ghost.nodeId)
@@ -5488,10 +5468,10 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    await consumer.listen(`tcp://127.0.0.1:${consumerPort}`);
-    await provider.listen(`tcp://127.0.0.1:${providerPort}`);
-    await relay.connect(`tcp://127.0.0.1:${consumerPort}`);
-    await relay.connect(`tcp://127.0.0.1:${providerPort}`);
+    await consumer.listen({ url: `tcp://127.0.0.1:${consumerPort}` });
+    await provider.listen({ url: `tcp://127.0.0.1:${providerPort}` });
+    await relay.connect({ url: `tcp://127.0.0.1:${consumerPort}` });
+    await relay.connect({ url: `tcp://127.0.0.1:${providerPort}` });
     await up;
 
     assert.equal(await consumer.call("math", "add", [1, 2]), 3);
@@ -5578,7 +5558,7 @@ describe("Node transport and mesh", () => {
     serve(target, "math", { add: (_ctx, x: number, y: number) => x + y });
     serve(node, "pingpong", { ping: () => "pong" });
 
-    const bound = await target.listen("tcp://127.0.0.1:0");
+    const bound = await target.listen({ url: "tcp://127.0.0.1:0" });
 
     const up = new Promise<WatchEvent>((resolve) =>
       target.watch("pingpong", resolve),
@@ -5636,7 +5616,7 @@ describe("Node transport and mesh", () => {
       b.close();
     });
 
-    const address = await a.listen("tcp://127.0.0.1:0");
+    const address = await a.listen({ url: "tcp://127.0.0.1:0" });
 
     internals.membership.learn(
       [{ id: a.nodeId, addr: `tcp://127.0.0.1:${address.port}` }],
@@ -5669,7 +5649,7 @@ describe("Node transport and mesh", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    await a.listen(`tcp://127.0.0.1:${address.port}`);
+    await a.listen({ url: `tcp://127.0.0.1:${address.port}` });
 
     const restored = await within(
       new Promise<boolean>((resolve) => {
@@ -5932,7 +5912,8 @@ const node = new Node({ secret: "test",
   multicast: { group: "not-an-ip" },
 });
 
-await node.listen("tcp://127.0.0.1:0", {
+await node.listen({
+  url: "tcp://127.0.0.1:0",
   advertise: "tcp://127.0.0.1:0",
 });
 
@@ -5960,7 +5941,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => node.close());
 
     await assert.rejects(
-      node.connect("ws://127.0.0.1:1/swarm#frag"),
+      node.connect({ url: "ws://127.0.0.1:1/swarm#frag" }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "url does not support a fragment",
@@ -5970,7 +5951,7 @@ setTimeout(() => console.log("survived"), 500);
   test("connect resolves only after the peer has authenticated", async (t) => {
     const host = new Node({ secret: "test", cluster: "connect-ready" });
     const peer = new Node({ secret: "test", cluster: "connect-ready" });
-    const { port } = await host.listen("tcp://127.0.0.1:0");
+    const { port } = await host.listen({ url: "tcp://127.0.0.1:0" });
 
     const received = new Promise<unknown>((resolve) =>
       host.subscribe("news", resolve),
@@ -5981,7 +5962,7 @@ setTimeout(() => console.log("survived"), 500);
       peer.close();
     });
 
-    await peer.connect(`tcp://127.0.0.1:${port}`);
+    await peer.connect({ url: `tcp://127.0.0.1:${port}` });
 
     assert.equal(
       peer.info().links.some((link) => link.peerId === host.nodeId),
@@ -6009,7 +5990,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     await assert.rejects(
-      node.connect(`tcp://127.0.0.1:${port}`),
+      node.connect({ url: `tcp://127.0.0.1:${port}` }),
       (err: SwarmError) =>
         err.kind === "timeout" && err.code === "HANDSHAKE_TIMEOUT",
     );
@@ -6036,7 +6017,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     await assert.rejects(
-      node.connect(`tcp://127.0.0.1:${port}`, { retryDelay: 50 }),
+      node.connect({ url: `tcp://127.0.0.1:${port}`, retryDelay: 50 }),
       (err: SwarmError) => err.code === "HANDSHAKE_TIMEOUT",
     );
 
@@ -6067,8 +6048,8 @@ setTimeout(() => console.log("survived"), 500);
       server.close();
     });
 
-    await assert.rejects(node.connect(url), timedOut);
-    await assert.rejects(node.connect(url), timedOut);
+    await assert.rejects(node.connect({ url }), timedOut);
+    await assert.rejects(node.connect({ url }), timedOut);
 
     assert.equal(connections, 2);
   });

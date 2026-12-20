@@ -220,8 +220,8 @@ describe("Service", () => {
       peer.close();
     });
 
-    await hub.listen(`tcp://127.0.0.1:${port}`);
-    await peer.connect(`tcp://127.0.0.1:${port}`);
+    await hub.listen({ url: `tcp://127.0.0.1:${port}` });
+    await peer.connect({ url: `tcp://127.0.0.1:${port}` });
 
     const db = await createService(hub, {
       name: "db",
@@ -625,8 +625,8 @@ async function pair(cluster: string, passive?: PassiveMode) {
   );
   const addr = `tcp://127.0.0.1:${await freePort()}`;
 
-  await a.listen(addr);
-  await b.connect(addr);
+  await a.listen({ url: addr });
+  await b.connect({ url: addr });
 
   return { a, b };
 }
@@ -636,13 +636,13 @@ describe("defineService", () => {
     const first = new Node({ secret: "test", cluster });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
-    await first.listen(addr);
+    await first.listen({ url: addr });
 
     await new Promise((resolve) => setTimeout(resolve, 2));
 
     const second = new Node({ secret: "test", cluster });
 
-    await second.connect(addr);
+    await second.connect({ url: addr });
 
     return { first, second };
   };
@@ -2294,11 +2294,11 @@ describe("defineService", () => {
       }
     });
 
-    await nodes[0].listen(first);
-    await nodes[1].listen(second);
-    await nodes[1].connect(first);
-    await nodes[2].connect(first);
-    await nodes[2].connect(second);
+    await nodes[0].listen({ url: first });
+    await nodes[1].listen({ url: second });
+    await nodes[1].connect({ url: first });
+    await nodes[2].connect({ url: first });
+    await nodes[2].connect({ url: second });
 
     const errors: Error[] = [];
 
@@ -2602,8 +2602,8 @@ describe("defineService", () => {
       b.close();
     });
 
-    await a.listen(addr);
-    await b.connect(addr);
+    await a.listen({ url: addr });
+    await b.connect({ url: addr });
 
     assert.ok(b.startup < a.startup);
 
@@ -2648,14 +2648,14 @@ describe("defineService", () => {
     const a = new Node({ secret: "test", cluster });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
-    await a.listen(addr);
+    await a.listen({ url: addr });
 
     const spawn = async () => {
       await new Promise((resolve) => setTimeout(resolve, 2));
 
       const node = new Node({ secret: "test", cluster });
 
-      await node.connect(addr);
+      await node.connect({ url: addr });
 
       return node;
     };

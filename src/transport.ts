@@ -28,18 +28,38 @@ import type { NodeLink } from "./nodelink.ts";
 import type { WsServerOptions } from "./wsserver.ts";
 import type { Epoch } from "./epoch.ts";
 
-export type WsListenOptions = Omit<WsServerOptions, "backlog">;
+export type WsListenOptions = WsServerOptions;
 
 export type TcpListenOptions = {
+  backlog?: number;
   server?: NetServer;
 };
 
 export type ListenOptions = {
-  backlog?: number;
+  url?: string | URL;
   advertise?: string | URL;
   ws?: WsListenOptions;
   tcp?: TcpListenOptions;
 };
+
+export type ConnectOptions = { url: string | URL } & WsClientOptions;
+
+function listenUrl(server: NetServer | undefined) {
+  if (server === undefined) {
+    throw new SwarmError("rejected", "REJECTED", "listen url is required");
+  }
+
+  const address = server.address();
+
+  if (address === null || typeof address === "string") {
+    throw new SwarmError("rejected", "REJECTED", "tcp server is not listening");
+  }
+
+  const host =
+    address.family === "IPv6" ? `[${address.address}]` : address.address;
+
+  return `tcp://${host}:${address.port}`;
+}
 
 export type TransportOptions = {
   nodeId: string;
@@ -139,12 +159,12 @@ export class Transport {
     return this.dials.has(addr);
   }
 
-  async open(url: string | URL, options: ListenOptions = {}) {
+  async open(options: ListenOptions) {
     if (!this.epoch.live) {
       throw new SwarmError("rejected", "CLOSED", "node is closed", false);
     }
 
-    const server = await this.createServer(url, options);
+    const server = await this.createServer(options);
 
     if (!this.epoch.live) {
       server.close();
@@ -173,7 +193,8 @@ export class Transport {
     server.close();
   }
 
-  async connect(url: string | URL, options: WsClientOptions = {}) {
+  async connect(options: ConnectOptions) {
+    const { url } = options;
     const addr = String(url);
     const existing = this.dials.get(addr);
 
@@ -397,13 +418,10 @@ export class Transport {
     });
   }
 
-  private async createServer(
-    url: string | URL,
-    options: ListenOptions,
-  ): Promise<Server> {
+  private async createServer(options: ListenOptions): Promise<Server> {
+    const url = options.url ?? listenUrl(options.tcp?.server);
     const { protocol, secure, host, port, path } = parseUrl(url);
     const ws = options.ws;
-    const backlog = options.backlog;
     const tls = ws?.tls;
     const server = ws?.server;
     const listenPath =
@@ -429,7 +447,7 @@ export class Transport {
       const { TcpServer } = await import("./tcpserver.ts");
       const netServer = options.tcp?.server;
       const tcpServer = new TcpServer(host, port, this.epoch.child(), {
-        backlog,
+        backlog: options.tcp?.backlog,
         listener:
           netServer === undefined
             ? undefined
@@ -470,7 +488,7 @@ export class Transport {
 
     const { WsServer } = await import("./wsserver.ts");
     const wsServer = new WsServer(host, port, this.epoch.child(), {
-      backlog,
+      backlog: ws?.backlog,
       path: listenPath,
       server,
       tls,

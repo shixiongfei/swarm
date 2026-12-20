@@ -30,7 +30,7 @@ test("calls across processes in both directions", async (t) => {
   const parent = createNode({ secret: "test", cluster, discovery: false });
   t.after(() => parent.close());
 
-  const { port } = await parent.listen("tcp://127.0.0.1:0");
+  const { port } = await parent.listen({ url: "tcp://127.0.0.1:0" });
   const url = `tcp://127.0.0.1:${port}`;
 
   serve(parent, "sum", { add: (_ctx, a: number, b: number) => a + b });
@@ -40,7 +40,7 @@ test("calls across processes in both directions", async (t) => {
       new Peer(`
 const node = createNode({ secret: "test", cluster: ${JSON.stringify(cluster)}, discovery: false });
 await defineService({ name: "echo", actions: () => ({ who: () => ${JSON.stringify(name)} }) }).serve(node);
-await node.connect(${JSON.stringify(url)});
+await node.connect({ url: ${JSON.stringify(url)} });
 const deadline = Date.now() + 5000;
 while (!node.registrations().some((instance) => instance.service === "sum")) {
   if (Date.now() > deadline) {
@@ -87,7 +87,7 @@ test("recovers after a peer is killed and restarted", async (t) => {
     new Peer(`
 const node = createNode({ secret: "test", cluster: ${JSON.stringify(cluster)}, discovery: false });
 await defineService({ name: "worker", actions: () => ({ tag: () => ${JSON.stringify(tag)} }) }).serve(node);
-const { port } = await node.listen(${JSON.stringify(listenAt)});
+const { port } = await node.listen({ url: ${JSON.stringify(listenAt)} });
 console.log(JSON.stringify({ tag: ${JSON.stringify(tag)}, url: "tcp://127.0.0.1:" + port }));
 `);
 
@@ -130,7 +130,7 @@ test("keeps calling while a peer blocks its event loop", async (t) => {
 
   t.after(() => parent.close());
 
-  const { port } = await parent.listen("tcp://127.0.0.1:0");
+  const { port } = await parent.listen({ url: "tcp://127.0.0.1:0" });
   const url = `tcp://127.0.0.1:${port}`;
 
   serve(parent, "local", { ping: () => "pong" });
@@ -151,7 +151,7 @@ await defineService({
     },
   }),
 }).serve(node);
-await node.connect(${JSON.stringify(url)});
+await node.connect({ url: ${JSON.stringify(url)} });
 console.log(JSON.stringify({ ready: true }));
 `);
 
@@ -191,7 +191,7 @@ console.log(JSON.stringify({ ready: true }));
 test("close releases every subsystem so the process can exit", async (t) => {
   const peer = new Peer(`
 const node = createNode({ secret: "test", cluster: "e2e-shutdown" });
-await node.listen("tcp://127.0.0.1:0");
+await node.listen({ url: "tcp://127.0.0.1:0" });
 await defineService({ name: "worker", actions: () => ({ tag: () => "x" }) }).serve(node);
 node.close();
 console.log(JSON.stringify({ closed: true }));

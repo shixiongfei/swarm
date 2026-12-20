@@ -35,6 +35,7 @@ export type {
 } from "./view.ts";
 export type { DiscoveryOptions } from "./discovery.ts";
 export type {
+  ConnectOptions,
   ListenOptions,
   TcpListenOptions,
   WsListenOptions,

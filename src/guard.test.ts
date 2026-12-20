@@ -178,8 +178,8 @@ describe("guard", () => {
     const b = new Node({ secret: "test", cluster: "guard-remote" });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
-    await a.listen(addr);
-    await b.connect(addr);
+    await a.listen({ url: addr });
+    await b.connect({ url: addr });
 
     t.after(() => {
       a.close();

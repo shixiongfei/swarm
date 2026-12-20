@@ -38,8 +38,7 @@ import type { WaitOptions } from "./timeout.ts";
 import type { LinkCloseReason, Provider } from "./nodelink.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { NodeMember } from "./membership.ts";
-import type { ListenOptions } from "./transport.ts";
-import type { WsClientOptions } from "./wsclient.ts";
+import type { ConnectOptions, ListenOptions } from "./transport.ts";
 import type { Link, LinkTransport } from "./link.ts";
 import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./nodelocal.ts";
@@ -58,8 +57,6 @@ export type CallOptions = {
   ttl?: number;
   signal?: AbortSignal;
 };
-
-export type ConnectOptions = WsClientOptions;
 
 export type NodeConfig = {
   cluster: string;
@@ -545,12 +542,8 @@ export class Node {
     return this;
   }
 
-  async listen(url: string | URL, options: ListenOptions = {}) {
+  async listen(options: ListenOptions) {
     this.checkOpen();
-
-    const { path } = parseUrl(url);
-    const ws = options.ws;
-    const listenPath = ws?.path !== undefined ? normalizePath(ws.path) : path;
 
     const advertised =
       options.advertise !== undefined ? parseUrl(options.advertise) : undefined;
@@ -563,7 +556,7 @@ export class Node {
       );
     }
 
-    const server = await this.transport.open(url, options);
+    const server = await this.transport.open(options);
 
     if (!this.isOpen) {
       this.transport.close(server);
@@ -579,6 +572,10 @@ export class Node {
       if (advertised.portOmitted || advertised.port === 0) {
         advertised.port = server.port;
       }
+
+      const path = options.url !== undefined ? parseUrl(options.url).path : "/";
+      const ws = options.ws;
+      const listenPath = ws?.path !== undefined ? normalizePath(ws.path) : path;
 
       const scheme = advertised.secure ? "wss:" : advertised.protocol;
       const name = advertised.host.includes(":")
@@ -603,10 +600,10 @@ export class Node {
     return { host: server.host, port: server.port };
   }
 
-  async connect(url: string | URL, options?: ConnectOptions) {
+  async connect(options: ConnectOptions) {
     this.checkOpen();
 
-    const nodeLink = await this.transport.connect(url, options);
+    const nodeLink = await this.transport.connect(options);
 
     if (nodeLink !== undefined) {
       try {

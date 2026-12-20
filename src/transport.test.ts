@@ -112,7 +112,7 @@ function closeLinks(...arrays: Link[][]) {
 describe("Transport", () => {
   test("open listens on tcp and dispose closes the server", async () => {
     const { transport } = makeTransport();
-    const server = await transport.open("tcp://127.0.0.1:0");
+    const server = await transport.open({ url: "tcp://127.0.0.1:0" });
 
     assert.equal(server.port > 0, true);
 
@@ -123,7 +123,7 @@ describe("Transport", () => {
 
   test("close closes a server and forgets it", async (t) => {
     const { transport } = makeTransport();
-    const server = await transport.open("tcp://127.0.0.1:0");
+    const server = await transport.open({ url: "tcp://127.0.0.1:0" });
     const port = server.port;
 
     t.after(() => transport.dispose());
@@ -133,7 +133,7 @@ describe("Transport", () => {
 
     await assert.rejects(server.listen());
 
-    const again = await transport.open(`tcp://127.0.0.1:${port}`);
+    const again = await transport.open({ url: `tcp://127.0.0.1:${port}` });
 
     assert.equal(again.port, port);
   });
@@ -160,8 +160,8 @@ describe("Transport", () => {
       transport.dispose();
     });
 
-    const tcp = await transport.open("tcp://127.0.0.1:0");
-    const ws = await transport.open("ws://127.0.0.1:0");
+    const tcp = await transport.open({ url: "tcp://127.0.0.1:0" });
+    const ws = await transport.open({ url: "ws://127.0.0.1:0" });
 
     for (const server of [tcp, ws]) {
       server.events.emit("error", new Error("boom"));
@@ -207,14 +207,14 @@ describe("Transport", () => {
       transport.dispose();
     });
 
-    const server = await transport.open("ws://127.0.0.1:0");
+    const server = await transport.open({ url: "ws://127.0.0.1:0" });
 
     await server.listen();
 
     sockets.push(new WebSocket(`ws://127.0.0.1:${server.port}`));
 
     await waitFor(() => joins.length === 1);
-    await transport.connect(`ws://127.0.0.1:${server.port}`);
+    await transport.connect({ url: `ws://127.0.0.1:${server.port}` });
 
     assert.equal(attaches.length, 1);
 
@@ -240,7 +240,7 @@ describe("Transport", () => {
     t.after(() => transport.dispose());
 
     await assert.rejects(
-      transport.open("tcp://127.0.0.1:0", { ws: {} }),
+      transport.open({ url: "tcp://127.0.0.1:0", ws: {} }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "tcp listen does not support http",
@@ -253,7 +253,7 @@ describe("Transport", () => {
     t.after(() => transport.dispose());
 
     await assert.rejects(
-      transport.open("wss://127.0.0.1:0"),
+      transport.open({ url: "wss://127.0.0.1:0" }),
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "wss listen requires tls options",
@@ -276,13 +276,13 @@ describe("Transport", () => {
       blocker.close();
     });
 
-    await assert.rejects(transport.open(`tcp://127.0.0.1:${port}`));
+    await assert.rejects(transport.open({ url: `tcp://127.0.0.1:${port}` }));
   });
 
   test("connect tracks a client and attaches it with the url", async (t) => {
     const hub = makeTransport();
     const peer = makeTransport();
-    const server = await hub.transport.open("tcp://127.0.0.1:0");
+    const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
 
     t.after(() => {
       closeLinks(
@@ -293,7 +293,7 @@ describe("Transport", () => {
       hub.transport.dispose();
     });
 
-    await peer.transport.connect(`tcp://127.0.0.1:${server.port}`);
+    await peer.transport.connect({ url: `tcp://127.0.0.1:${server.port}` });
 
     await waitFor(() => hub.joins.length === 1);
     assert.equal(peer.attaches.length, 1);
@@ -304,7 +304,7 @@ describe("Transport", () => {
   test("a client that was never adopted does not block connect", async (t) => {
     const hub = makeTransport();
     const peer = makeTransport();
-    const server = await hub.transport.open("tcp://127.0.0.1:0");
+    const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
     const url = `tcp://127.0.0.1:${server.port}`;
     const abandoned = await peer.transport.createClient(url);
 
@@ -319,7 +319,7 @@ describe("Transport", () => {
 
     abandoned.close();
 
-    await peer.transport.connect(url);
+    await peer.transport.connect({ url });
 
     assert.equal(peer.attaches.length, 1);
     await waitFor(() => hub.joins.length === 1);
@@ -328,7 +328,7 @@ describe("Transport", () => {
   test("concurrent connect calls share one client", async (t) => {
     const hub = makeTransport();
     const peer = makeTransport();
-    const server = await hub.transport.open("tcp://127.0.0.1:0");
+    const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
     const url = `tcp://127.0.0.1:${server.port}`;
 
     t.after(() => {
@@ -341,8 +341,8 @@ describe("Transport", () => {
     });
 
     await Promise.all([
-      peer.transport.connect(url),
-      peer.transport.connect(url),
+      peer.transport.connect({ url }),
+      peer.transport.connect({ url }),
     ]);
 
     assert.equal(peer.attaches.length, 1);
@@ -369,14 +369,14 @@ describe("Transport", () => {
       server.close();
     });
 
-    const first = peer.transport.connect(url).then(
+    const first = peer.transport.connect({ url }).then(
       () => "connected",
       (error: SwarmError) => error.kind,
     );
 
     const controller = new AbortController();
     const second = peer.transport
-      .connect(url, { signal: controller.signal })
+      .connect({ url, signal: controller.signal })
       .then(
         () => "connected",
         (error: SwarmError) => error.kind,
@@ -413,7 +413,7 @@ describe("Transport", () => {
 
     const early = new AbortController();
     const cancelled = before.transport
-      .connect(url, { signal: early.signal })
+      .connect({ url, signal: early.signal })
       .then(
         () => "connected",
         (error: SwarmError) => error.kind,
@@ -423,7 +423,7 @@ describe("Transport", () => {
 
     assert.equal(await cancelled, "cancelled");
 
-    const retried = await before.transport.connect(url).then(
+    const retried = await before.transport.connect({ url }).then(
       () => "connected",
       (error: SwarmError) => error.kind,
     );
@@ -436,10 +436,10 @@ describe("Transport", () => {
 
     const late = new AbortController();
 
-    await after.transport.connect(url, { signal: late.signal });
+    await after.transport.connect({ url, signal: late.signal });
     late.abort();
 
-    const resumed = await after.transport.connect(url).then(
+    const resumed = await after.transport.connect({ url }).then(
       () => "connected",
       (error: SwarmError) => error.kind,
     );
@@ -476,9 +476,7 @@ describe("Transport", () => {
       shared.close();
     });
 
-    await transport.open(`tcp://127.0.0.1:${port}`, {
-      tcp: { server: shared },
-    });
+    await transport.open({ url: `tcp://127.0.0.1:${port}`, tcp: { server: shared }, });
 
     const socket = createConnection({ host: "127.0.0.1", port });
 
@@ -503,7 +501,7 @@ describe("Transport", () => {
   test("createClient attaches with the expected peer id", async (t) => {
     const hub = makeTransport();
     const peer = makeTransport();
-    const server = await hub.transport.open("tcp://127.0.0.1:0");
+    const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
     const url = `tcp://127.0.0.1:${server.port}`;
     const client = await peer.transport.createClient(url, undefined, "peer-7");
 
