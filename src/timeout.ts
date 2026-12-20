@@ -78,8 +78,9 @@ export function withTimeout<T>(
   }
 
   const timeoutError =
-    hooks.timeoutError ??
-    (() => new SwarmError("timeout", "TIMEOUT", "wait timed out"));
+    hooks.timeoutError !== undefined
+      ? hooks.timeoutError
+      : () => new SwarmError("timeout", "TIMEOUT", "wait timed out");
 
   return new Promise<Awaited<T>>((resolve, reject) => {
     let settled = false;

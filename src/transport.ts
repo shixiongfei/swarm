@@ -88,7 +88,9 @@ export class Transport {
     this.attach = options.attach;
     this.onError = options.onError;
     this.epoch = options.epoch;
-    this.seedList = (options.seeds ?? []).map(readSeed);
+    this.seedList = (options.seeds !== undefined ? options.seeds : []).map(
+      readSeed,
+    );
   }
 
   addSeed(seed: string | URL) {

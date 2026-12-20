@@ -48,7 +48,8 @@ class EpochImpl implements Epoch {
   }
 
   get live(): boolean {
-    return !this.finished && (this.parent?.live ?? true);
+    const parentLive = this.parent?.live;
+    return !this.finished && (parentLive !== undefined ? parentLive : true);
   }
 
   get ended(): boolean {

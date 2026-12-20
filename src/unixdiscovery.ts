@@ -86,7 +86,8 @@ export class UnixDiscovery {
     this.interval =
       config.interval !== undefined ? config.interval : defaultInterval;
     this.staleAfter = Math.max(this.interval * staleTicks, minStaleAfter);
-    this.onError = config.onError ?? rethrowAsync;
+    this.onError =
+      config.onError !== undefined ? config.onError : rethrowAsync;
     this.epoch = config.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {

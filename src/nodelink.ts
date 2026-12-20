@@ -16,7 +16,7 @@ import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
 import type { Registry } from "./registry.ts";
 import { signToken, verifyToken } from "./token.ts";
-import { changesFrame, frame, upChange } from "./frame.ts";
+import { changeFrame, changesFrame, frame } from "./frame.ts";
 import { chunk, envelopeLimit } from "./chunk.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { Frame } from "./frame.ts";
@@ -804,7 +804,7 @@ export class NodeLink {
 
     for (const instance of this.provider.registrations()) {
       if (instance.nodeId !== this.peer) {
-        items.push(upChange(instance));
+        items.push(changeFrame("up", instance));
       }
     }
 

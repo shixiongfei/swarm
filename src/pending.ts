@@ -46,7 +46,8 @@ export class PendingCalls {
       this.entries.set(id, entry);
 
       try {
-        entry.abandon = send(id) ?? undefined;
+        const abandon = send(id);
+        entry.abandon = abandon !== undefined ? abandon : undefined;
       } catch (err) {
         this.entries.delete(id);
         reject(sendError(err));

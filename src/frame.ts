@@ -40,16 +40,13 @@ export function frame(message: Envelope, durable = false) {
   };
 }
 
-export function upChange(instance: Instance): UpEnvelope {
+export function changeFrame(type: "up", instance: Instance): UpEnvelope;
+export function changeFrame(type: "down", instance: Instance): DownEnvelope;
+export function changeFrame(type: "up" | "down", instance: Instance): Change;
+export function changeFrame(type: "up" | "down", instance: Instance): Change {
   const { nodeId, service, meta } = instance;
 
-  return { t: "up", from: nodeId, service, meta };
-}
-
-export function downChange(instance: Instance): DownEnvelope {
-  const { nodeId, service, meta } = instance;
-
-  return { t: "down", from: nodeId, service, meta };
+  return { t: type, from: nodeId, service, meta };
 }
 
 export function changesFrame(items: Change[]) {

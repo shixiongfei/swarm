@@ -26,11 +26,10 @@ import { Transport } from "./transport.ts";
 import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
 import {
+  changeFrame,
   changesFrame,
-  downChange,
   peersGoneFrame,
   peersFrame,
-  upChange,
 } from "./frame.ts";
 import { chunk, envelopeLimit } from "./chunk.ts";
 import { Registry, isInstanceMeta } from "./registry.ts";
@@ -866,11 +865,7 @@ export class Node {
   }
 
   private relay(event: WatchEvent) {
-    this.relayQueue.push(
-      event.type === "up"
-        ? upChange(event.instance)
-        : downChange(event.instance),
-    );
+    this.relayQueue.push(changeFrame(event.type, event.instance));
 
     if (this.relayScheduled) {
       return;
@@ -1088,7 +1083,8 @@ export class Node {
   }
 
   private reportDrop(error: SwarmError) {
-    this.drops.set(error.code, (this.drops.get(error.code) ?? 0) + 1);
+    const count = this.drops.get(error.code);
+    this.drops.set(error.code, (count !== undefined ? count : 0) + 1);
 
     if (this.events.listenerCount("error") > 0) {
       this.events.emit("error", error);

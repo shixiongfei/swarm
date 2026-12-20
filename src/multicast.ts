@@ -83,7 +83,8 @@ export class Multicast {
       config.interval !== undefined ? config.interval : defaultInterval;
     this.iface = config.interface;
     this.ttl = config.ttl !== undefined ? config.ttl : 1;
-    this.onError = config.onError ?? rethrowAsync;
+    this.onError =
+      config.onError !== undefined ? config.onError : rethrowAsync;
     this.epoch = config.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {

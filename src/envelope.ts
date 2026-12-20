@@ -286,7 +286,6 @@ function isHandshake(
     typeof message.from !== "string" ||
     typeof message.token !== "string" ||
     typeof message.cluster !== "string" ||
-    typeof message.version !== "number" ||
     !Number.isInteger(message.startup) ||
     (message.passive !== undefined && !isPassiveMode(message.passive)) ||
     !Number.isInteger(message.version) ||
@@ -298,15 +297,7 @@ function isHandshake(
   return message;
 }
 
-function isUp(message: UpEnvelope) {
-  return (
-    typeof message.from === "string" &&
-    typeof message.service === "string" &&
-    isInstanceMeta(message.meta)
-  );
-}
-
-function isDown(message: DownEnvelope) {
+function isUpDown(message: UpEnvelope | DownEnvelope) {
   return (
     typeof message.from === "string" &&
     typeof message.service === "string" &&
@@ -321,15 +312,11 @@ function isChange(value: unknown) {
 
   const change = value as Change;
 
-  if (change.t === "up") {
-    return isUp(change);
+  if (change.t !== "up" && change.t !== "down") {
+    return false;
   }
 
-  if (change.t === "down") {
-    return isDown(change);
-  }
-
-  return false;
+  return isUpDown(change);
 }
 
 function isChanges(
@@ -367,22 +354,8 @@ function isCall(
   return message;
 }
 
-function isCancel(
-  message: Extract<Envelope, { t: "cancel" }>,
-): Envelope | undefined {
-  if (
-    typeof message.id !== "string" ||
-    typeof message.from !== "string" ||
-    typeof message.to !== "string"
-  ) {
-    return undefined;
-  }
-
-  return message;
-}
-
-function isReply(
-  message: Extract<Envelope, { t: "reply" }>,
+function isIdMessage(
+  message: Extract<Envelope, { t: "cancel" | "reply" }>,
 ): Envelope | undefined {
   if (
     typeof message.id !== "string" ||
@@ -511,9 +484,8 @@ export function parseEnvelope(value: unknown): Envelope | undefined {
     case "call":
       return isCall(message);
     case "cancel":
-      return isCancel(message);
     case "reply":
-      return isReply(message);
+      return isIdMessage(message);
     case "error":
       return isError(message);
     case "pubs":
