@@ -126,6 +126,7 @@ function attachStub(
     secret: "",
     heartbeatInterval: 15000,
     heartbeatTimeout: 45000,
+    handshakeTimeout: 15000,
     maxInboundTimeout: options.maxInboundTimeout,
   });
 
@@ -156,6 +157,7 @@ describe("handshake helpers", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
       onError: (error) => reported.push(error),
     });
 
@@ -188,6 +190,7 @@ describe("handshake helpers", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     link.events.emit("envelope", {
@@ -221,6 +224,7 @@ describe("handshake helpers", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     link.events.emit("envelope", {
@@ -724,6 +728,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 10,
       heartbeatTimeout: 5000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -778,6 +783,7 @@ describe("NodeLink", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       },
     );
 
@@ -834,6 +840,7 @@ describe("NodeLink", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       },
     );
 
@@ -872,6 +879,7 @@ describe("NodeLink", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       },
     );
 
@@ -1311,6 +1319,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => nodeLink.close());
@@ -1492,6 +1501,7 @@ describe("NodeLink", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       },
     );
 
@@ -1557,6 +1567,7 @@ describe("NodeLink", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       },
     );
 
@@ -1881,6 +1892,7 @@ describe("NodeLink", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       },
     );
 
@@ -1920,6 +1932,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -1954,6 +1967,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -2003,6 +2017,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -2047,6 +2062,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 1000,
       heartbeatTimeout: 2000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -2085,6 +2101,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -2122,6 +2139,7 @@ describe("NodeLink", () => {
       secret: "",
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => {
@@ -2168,6 +2186,7 @@ describe("NodeLink", () => {
       passive: false,
       heartbeatInterval: 15000,
       heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
     });
 
     t.after(() => link.close());
@@ -2371,6 +2390,7 @@ describe("ready", () => {
         secret: "",
         heartbeatInterval: 15000,
         heartbeatTimeout: 45000,
+        handshakeTimeout: 15000,
       }),
     };
   };

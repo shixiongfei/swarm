@@ -3754,6 +3754,50 @@ describe("Node transport and mesh", () => {
     );
   });
 
+  test("nodes of different clusters share one tcp port", async (t) => {
+    const shared = createServer();
+    const alpha = new Node({ secret: "test", cluster: "shared-alpha" });
+    const beta = new Node({ secret: "test", cluster: "shared-beta" });
+    const first = new Node({ secret: "test", cluster: "shared-alpha" });
+    const second = new Node({ secret: "test", cluster: "shared-beta" });
+    const nodes = [alpha, beta, first, second];
+
+    await new Promise<void>((resolve) =>
+      shared.listen(0, "127.0.0.1", resolve),
+    );
+
+    const port = (shared.address() as { port: number }).port;
+    const url = `tcp://127.0.0.1:${port}`;
+
+    t.after(() => {
+      for (const node of nodes) {
+        node.close();
+      }
+
+      shared.close();
+    });
+
+    await alpha.listen(url, { tcp: { server: shared } });
+    await beta.listen(url, { tcp: { server: shared } });
+
+    await assert.rejects(
+      () => alpha.listen(url, { tcp: { server: shared } }),
+      (err: SwarmError) =>
+        err.kind === "rejected" &&
+        err.message === "cluster is already listening on this port",
+    );
+
+    await first.connect(url);
+    await second.connect(url);
+
+    await waitFor(
+      () => alpha.info().links.length === 1 && beta.info().links.length === 1,
+    );
+
+    assert.equal(alpha.info().links[0].peerId, first.nodeId);
+    assert.equal(beta.info().links[0].peerId, second.nodeId);
+  });
+
   test("listen failure detaches from an attached http server", async (t) => {
     const node = new Node({ secret: "test", cluster: "attach-failure" });
     const http = createHttpServer();

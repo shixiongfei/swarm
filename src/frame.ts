@@ -26,6 +26,18 @@ export type Frame = {
   bytes(): Uint8Array;
 };
 
+export const frameHeaderSize = 4;
+
+export function frameLength(bytes: Uint8Array, offset = 0) {
+  return (
+    ((bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3]) >>>
+    0
+  );
+}
+
 export function frame(message: Envelope, durable = false) {
   let payload: Uint8Array | undefined;
 

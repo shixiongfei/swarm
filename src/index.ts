@@ -34,7 +34,11 @@ export type {
   StatefulView,
 } from "./view.ts";
 export type { DiscoveryOptions } from "./discovery.ts";
-export type { ListenOptions, WsListenOptions } from "./transport.ts";
+export type {
+  ListenOptions,
+  TcpListenOptions,
+  WsListenOptions,
+} from "./transport.ts";
 export type { WsTlsOptions } from "./wsclient.ts";
 export type { LinkCloseReason } from "./nodelink.ts";
 export type { LinkTransport } from "./link.ts";

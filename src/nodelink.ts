@@ -39,7 +39,6 @@ type NodeLinkEvents = {
   close: () => void;
 };
 
-const defaultHandshakeTimeout = 15000;
 const defaultMaxInboundTimeout = 60000;
 const maxSendFailures = 3;
 
@@ -97,7 +96,7 @@ export type NodeLinkConfig = {
   passive: false | PassiveMode;
   heartbeatInterval: number;
   heartbeatTimeout: number;
-  handshakeTimeout?: number;
+  handshakeTimeout: number;
   maxInflight?: number;
   maxInbound?: number;
   maxInboundTimeout?: number;
@@ -405,10 +404,7 @@ export class NodeLink {
     this.passive = config.passive;
     this.heartbeatInterval = config.heartbeatInterval;
     this.heartbeatTimeout = config.heartbeatTimeout;
-    this.handshakeTimeout =
-      config.handshakeTimeout !== undefined
-        ? config.handshakeTimeout
-        : defaultHandshakeTimeout;
+    this.handshakeTimeout = config.handshakeTimeout;
     this.maxInflight = config.maxInflight;
     this.maxInbound = config.maxInbound;
     this.maxInboundTimeout =

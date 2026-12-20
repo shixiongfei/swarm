@@ -15,9 +15,11 @@ import { createConnection, createServer } from "node:net";
 import { WebSocket } from "ws";
 import { createEpoch } from "./epoch.ts";
 import { Transport } from "./transport.ts";
+import { LinkStream } from "./linkstream.ts";
 import { waitFor, within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { Client } from "./client.ts";
+import type { Envelope } from "./envelope.ts";
 import type { Link } from "./link.ts";
 import type { WsClientOptions } from "./wsclient.ts";
 import type { Socket, AddressInfo } from "node:net";
@@ -37,6 +39,8 @@ function makeTransport(seeds: Array<string | URL> = []) {
   const transport = new Transport({
     epoch: createEpoch(),
     nodeId: "node-1",
+    cluster: "test",
+    handshakeTimeout: 15000,
     seeds,
     join: (link) => joins.push(link),
     attach: (link, expected, addr, auto) => {
@@ -441,6 +445,59 @@ describe("Transport", () => {
     );
 
     assert.equal(resumed, "connected");
+  });
+
+  test("a shared tcp listener replays the routing frame to the link", async (t) => {
+    const shared = createServer();
+    const joins: Link[] = [];
+    const frames: Envelope[] = [];
+
+    await new Promise<void>((resolve) =>
+      shared.listen(0, "127.0.0.1", resolve),
+    );
+
+    const port = (shared.address() as AddressInfo).port;
+    const transport = new Transport({
+      epoch: createEpoch(),
+      nodeId: "node-1",
+      cluster: "alpha",
+      handshakeTimeout: 15000,
+      join: (link) => {
+        joins.push(link);
+        link.events.on("envelope", (message) => frames.push(message));
+      },
+      attach: () => {},
+      onError: () => {},
+    });
+
+    t.after(() => {
+      closeLinks(joins);
+      transport.dispose();
+      shared.close();
+    });
+
+    await transport.open(`tcp://127.0.0.1:${port}`, {
+      tcp: { server: shared },
+    });
+
+    const socket = createConnection({ host: "127.0.0.1", port });
+
+    socket.on("error", () => {});
+    await new Promise<void>((resolve) => socket.once("connect", resolve));
+
+    const peer = new LinkStream(socket, "peer-1", createEpoch(), true);
+
+    peer.hello(1, "token", "alpha");
+
+    await waitFor(() => joins.length === 1);
+
+    assert.equal(joins[0].nodeId, "node-1");
+    assert.deepEqual(
+      frames.map((message) => (message as { cluster: string }).cluster),
+      ["alpha"],
+    );
+
+    peer.close();
   });
 
   test("createClient attaches with the expected peer id", async (t) => {

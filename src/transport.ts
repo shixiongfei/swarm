@@ -19,6 +19,7 @@ import {
 } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
+import type { Server as NetServer } from "node:net";
 import type { Client } from "./client.ts";
 import type { WsClientOptions } from "./wsclient.ts";
 import type { Server } from "./server.ts";
@@ -29,14 +30,21 @@ import type { Epoch } from "./epoch.ts";
 
 export type WsListenOptions = Omit<WsServerOptions, "backlog">;
 
+export type TcpListenOptions = {
+  server?: NetServer;
+};
+
 export type ListenOptions = {
   backlog?: number;
   advertise?: string | URL;
   ws?: WsListenOptions;
+  tcp?: TcpListenOptions;
 };
 
 export type TransportOptions = {
   nodeId: string;
+  cluster: string;
+  handshakeTimeout: number;
   join: (nodeLink: Link) => void;
   attach: (
     nodeLink: Link,
@@ -73,6 +81,8 @@ type Dial = {
 
 export class Transport {
   private readonly nodeId: string;
+  private readonly cluster: string;
+  private readonly handshakeTimeout: number;
   private readonly join: TransportOptions["join"];
   private readonly attach: TransportOptions["attach"];
   private readonly onError: TransportOptions["onError"];
@@ -84,6 +94,8 @@ export class Transport {
 
   constructor(options: TransportOptions) {
     this.nodeId = options.nodeId;
+    this.cluster = options.cluster;
+    this.handshakeTimeout = options.handshakeTimeout;
     this.join = options.join;
     this.attach = options.attach;
     this.onError = options.onError;
@@ -392,8 +404,8 @@ export class Transport {
     const { protocol, secure, host, port, path } = parseUrl(url);
     const ws = options.ws;
     const backlog = options.backlog;
-    const tls = ws !== undefined ? ws.tls : undefined;
-    const server = ws !== undefined ? ws.server : undefined;
+    const tls = ws?.tls;
+    const server = ws?.server;
     const listenPath =
       ws !== undefined && ws.path !== undefined ? normalizePath(ws.path) : path;
 
@@ -415,7 +427,30 @@ export class Transport {
       }
 
       const { TcpServer } = await import("./tcpserver.ts");
-      const tcpServer = new TcpServer(host, port, this.epoch.child(), backlog);
+      const netServer = options.tcp?.server;
+      const tcpServer = new TcpServer(host, port, this.epoch.child(), {
+        backlog,
+        listener:
+          netServer === undefined
+            ? undefined
+            : {
+                server: netServer,
+                cluster: this.cluster,
+                handshakeTimeout: this.handshakeTimeout,
+                join: (socket, first) => {
+                  const link = new LinkStream(
+                    socket,
+                    this.nodeId,
+                    this.epoch.child(),
+                    undefined,
+                    this.onError,
+                  );
+
+                  this.join(link);
+                  link.events.emit("envelope", first);
+                },
+              },
+      });
 
       tcpServer.events.on("online", (socket) => {
         this.join(

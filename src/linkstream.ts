@@ -12,6 +12,7 @@
 import { Link } from "./link.ts";
 import { SwarmError } from "./errors.ts";
 import { isLoopback } from "./address.ts";
+import { frameHeaderSize, frameLength } from "./frame.ts";
 import { decode, maxEnvelopeSize } from "./codec.ts";
 import type { Socket } from "node:net";
 import type { Frame } from "./frame.ts";
@@ -19,10 +20,9 @@ import type { Epoch } from "./epoch.ts";
 
 const bulkTypes = new Set(["changes", "pubs", "peers", "bye"]);
 
-const headerSize = 4;
 const minBufferSize = 16;
 const shrinkBufferSize = 64 * 1024;
-const maxBufferSize = headerSize + maxEnvelopeSize;
+const maxBufferSize = frameHeaderSize + maxEnvelopeSize;
 const maxQueueSize = maxEnvelopeSize * 2;
 const closeDrainTimeout = 100;
 
@@ -141,14 +141,14 @@ export class LinkStream extends Link {
       );
     }
 
-    const packet = new Uint8Array(headerSize + payload.byteLength);
+    const packet = new Uint8Array(frameHeaderSize + payload.byteLength);
     const length = payload.byteLength;
 
     packet[0] = (length >>> 24) & 0xff;
     packet[1] = (length >>> 16) & 0xff;
     packet[2] = (length >>> 8) & 0xff;
     packet[3] = length & 0xff;
-    packet.set(payload, headerSize);
+    packet.set(payload, frameHeaderSize);
 
     if (this.writable === false) {
       if (this.queued + packet.byteLength > maxQueueSize) {
@@ -273,26 +273,21 @@ export class LinkStream extends Link {
     const buffer = this.buffer;
     let pendingFrame = false;
 
-    while (this.tail - this.head >= headerSize) {
+    while (this.tail - this.head >= frameHeaderSize) {
       const offset = this.head;
-      const length =
-        ((buffer[offset] << 24) |
-          (buffer[offset + 1] << 16) |
-          (buffer[offset + 2] << 8) |
-          buffer[offset + 3]) >>>
-        0;
+      const length = frameLength(buffer, offset);
 
       if (length > maxEnvelopeSize) {
         this.abort();
         return;
       }
 
-      if (this.tail - offset < headerSize + length) {
+      if (this.tail - offset < frameHeaderSize + length) {
         pendingFrame = true;
         break;
       }
 
-      const start = offset + headerSize;
+      const start = offset + frameHeaderSize;
       const message = decode(buffer.subarray(start, start + length));
 
       this.head = start + length;

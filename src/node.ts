@@ -128,6 +128,7 @@ export type NodeEvents = {
 
 const defaultMaxHops = 8;
 const gossipDelay = 50;
+const defaultHandshakeTimeout = 15000;
 const defaultHeartbeatInterval = 15000;
 const defaultHeartbeatTimeout = 45000;
 
@@ -199,7 +200,7 @@ export class Node {
   private readonly maxInbound: number | undefined;
   private readonly heartbeatInterval: number;
   private readonly heartbeatTimeout: number;
-  private readonly handshakeTimeout: number | undefined;
+  private readonly handshakeTimeout: number;
   private readonly maxInboundTimeout: number | undefined;
   private readonly settle = () => {
     this.inflight -= 1;
@@ -340,18 +341,18 @@ export class Node {
       );
     }
 
-    this.handshakeTimeout = config.handshakeTimeout;
+    this.handshakeTimeout = config.handshakeTimeout ?? defaultHandshakeTimeout;
     this.maxInboundTimeout = config.maxInboundTimeout;
 
-    if (this.handshakeTimeout !== undefined) {
-      assertTimeout(this.handshakeTimeout);
-    }
+    assertTimeout(this.handshakeTimeout);
 
     if (this.maxInboundTimeout !== undefined) {
       assertTimeout(this.maxInboundTimeout);
     }
 
     this.transport = new Transport({
+      cluster: this.cluster,
+      handshakeTimeout: this.handshakeTimeout,
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
       seeds: config.seeds ?? [],
@@ -549,8 +550,7 @@ export class Node {
 
     const { path } = parseUrl(url);
     const ws = options.ws;
-    const listenPath =
-      ws !== undefined && ws.path !== undefined ? normalizePath(ws.path) : path;
+    const listenPath = ws?.path !== undefined ? normalizePath(ws.path) : path;
 
     const advertised =
       options.advertise !== undefined ? parseUrl(options.advertise) : undefined;
@@ -849,9 +849,7 @@ export class Node {
     this.checkOpen();
 
     assertCall(service, method, args);
-    assertTimeout(
-      options.timeout ?? this.callTimeout,
-    );
+    assertTimeout(options.timeout ?? this.callTimeout);
 
     if (options.ttl !== undefined) {
       assertHops(options.ttl);

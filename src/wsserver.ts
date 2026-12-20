@@ -66,20 +66,15 @@ export class WsServer extends Server<WebSocket> {
   ) {
     super(epoch);
 
-    const attach = options !== undefined ? options.server : undefined;
-    const tls = options !== undefined ? options.tls : undefined;
+    const attach = options?.server;
+    const tls = options?.tls;
 
     this.binding = { host, port };
-    this.backlog = options !== undefined ? options.backlog : undefined;
-    this.path =
-      options !== undefined && options.path !== undefined ? options.path : "/";
+    this.backlog = options?.backlog;
+    this.path = options?.path ?? "/";
     this.owned = attach === undefined;
     this.http =
-      attach !== undefined
-        ? attach
-        : tls !== undefined
-          ? createHttpsServer(tls)
-          : createServer();
+      attach ?? (tls !== undefined ? createHttpsServer(tls) : createServer());
 
     let router = routers.get(this.http);
 
