@@ -14,9 +14,9 @@ import { describe, test } from "node:test";
 import { maxEnvelopeSize } from "./codec.ts";
 import { chunk } from "./chunk.ts";
 import { changesFrame } from "./frame.ts";
+import { instanceMeta } from "./testutil.ts";
 import type { Change } from "./envelope.ts";
 import type { SwarmError } from "./errors.ts";
-import { instanceMeta } from "./testutil.ts";
 
 const up = (service: string): Change => ({
   t: "up",

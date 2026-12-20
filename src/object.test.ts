@@ -9,8 +9,8 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { describe, test } from "node:test";
 import { hasOwn, isObject, isPlainObject, toArray } from "./object.ts";
 
 describe("object helpers", () => {

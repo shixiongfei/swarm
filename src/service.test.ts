@@ -18,7 +18,6 @@ import { createService, defineService } from "./service.ts";
 import { createFeed } from "./feed.ts";
 import { sharedTopic } from "./store.ts";
 import { isSnapshot, snapshotMethod } from "./store.ts";
-import type { CallResult } from "./router.ts";
 import {
   freePort,
   instanceMeta,
@@ -30,6 +29,7 @@ import { isRetriable, SwarmError } from "./errors.ts";
 import type { CallContext } from "./nodelocal.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { Registry } from "./registry.ts";
+import type { CallResult } from "./router.ts";
 
 describe("Service", () => {
   test("registers when it has no dependency", async (t) => {
@@ -459,9 +459,7 @@ describe("Service", () => {
       );
 
       assert.equal(
-        node
-          .registrations()
-          .some((instance) => instance.service === item.name),
+        node.registrations().some((instance) => instance.service === item.name),
         false,
       );
       assert.equal(node.events.listenerCount("close"), 0);
@@ -1699,9 +1697,7 @@ describe("defineService", () => {
     await worker.serve(b);
     await waitFor(
       () =>
-        a
-          .info()
-          .services.filter((instance) => instance.service === "worker")
+        a.info().services.filter((instance) => instance.service === "worker")
           .length === 2,
     );
 
@@ -1736,9 +1732,7 @@ describe("defineService", () => {
     await worker.serve(b);
     await waitFor(
       () =>
-        a
-          .info()
-          .services.filter((instance) => instance.service === "worker")
+        a.info().services.filter((instance) => instance.service === "worker")
           .length === 2,
     );
 

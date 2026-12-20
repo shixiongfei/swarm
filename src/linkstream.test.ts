@@ -9,10 +9,10 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { connect, createServer } from "node:net";
+import { createEpoch } from "./epoch.ts";
 import { LinkStream } from "./linkstream.ts";
 import { decode, encode, maxEnvelopeSize } from "./codec.ts";
 import { frame } from "./frame.ts";
@@ -59,7 +59,15 @@ function createPair() {
 const pubs = (data: unknown, from = "client-node") => ({
   t: "pubs" as const,
   items: [
-    { t: "pub" as const, id: "pub-1", ttl: 8, from, origin: from, topic: "news", data },
+    {
+      t: "pub" as const,
+      id: "pub-1",
+      ttl: 8,
+      from,
+      origin: from,
+      topic: "news",
+      data,
+    },
   ],
 });
 

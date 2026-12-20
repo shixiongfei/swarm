@@ -9,9 +9,9 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import { TcpClient } from "./tcpclient.ts";
 import { TcpServer } from "./tcpserver.ts";
@@ -26,7 +26,9 @@ describe("TcpClient", () => {
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, createEpoch(), { reconnect: false });
+    const client = new TcpClient(host, server.port, createEpoch(), {
+      reconnect: false,
+    });
     const online = new Promise<Socket>((resolve) => {
       client.events.once("online", resolve);
     });
@@ -96,7 +98,9 @@ describe("TcpClient", () => {
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, createEpoch(), { retryDelay: 10 });
+    const client = new TcpClient(host, server.port, createEpoch(), {
+      retryDelay: 10,
+    });
 
     await client.connect();
     await waitFor(() => accepted.length === 1);
@@ -127,7 +131,9 @@ describe("TcpClient", () => {
 
     server.close();
 
-    const client = new TcpClient(host, port, createEpoch(), { reconnect: false });
+    const client = new TcpClient(host, port, createEpoch(), {
+      reconnect: false,
+    });
 
     await assert.rejects(
       () => client.connect(),

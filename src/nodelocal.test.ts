@@ -9,9 +9,9 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { createEpoch } from "./epoch.ts";
 import { NodeLocal } from "./nodelocal.ts";
 import { Registry } from "./registry.ts";

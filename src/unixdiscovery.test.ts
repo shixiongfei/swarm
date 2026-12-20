@@ -9,7 +9,6 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
@@ -25,6 +24,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { createEpoch } from "./epoch.ts";
 import { UnixDiscovery } from "./unixdiscovery.ts";
 import { waitFor } from "./testutil.ts";
 import type { Socket } from "node:net";

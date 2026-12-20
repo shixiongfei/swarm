@@ -9,8 +9,8 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { describe, test } from "node:test";
 import { applyDelta, diffState, isDelta } from "./delta.ts";
 import { isObject, isPlainObject } from "./object.ts";
 import type { Delta } from "./delta.ts";
@@ -66,7 +66,10 @@ describe("delta helpers", () => {
 
   test("a delta keeps the references of untouched subtrees", () => {
     const base = { a: { x: 1, y: 2 }, b: { z: 3 } };
-    const result = applyDelta(base, frame(diffState(base, { ...base, a: { x: 9, y: 2 } })));
+    const result = applyDelta(
+      base,
+      frame(diffState(base, { ...base, a: { x: 9, y: 2 } })),
+    );
 
     assert.notEqual(result, base);
     assert.notEqual((result as typeof base).a, base.a);
@@ -114,10 +117,9 @@ describe("delta helpers", () => {
 
   test("a delta replaces the whole state at an empty path", () => {
     assert.equal(applyDelta(1, frame([["set", [], 2]])), 2);
-    assert.deepEqual(
-      applyDelta({ a: 1 }, frame([["set", [], { b: 2 }]])),
-      { b: 2 },
-    );
+    assert.deepEqual(applyDelta({ a: 1 }, frame([["set", [], { b: 2 }]])), {
+      b: 2,
+    });
     assert.deepEqual(applyDelta([1], frame([["push", [], [2]]])), [1, 2]);
     assert.deepEqual(applyDelta([1, 2], frame([["cut", [], 1]])), [1]);
   });
@@ -129,23 +131,29 @@ describe("delta helpers", () => {
       applyDelta(base, frame([["set", ["count", "deep"], 1]])),
       undefined,
     );
-    assert.equal(applyDelta(base, frame([["push", ["count"], [1]]])), undefined);
+    assert.equal(
+      applyDelta(base, frame([["push", ["count"], [1]]])),
+      undefined,
+    );
     assert.equal(applyDelta(base, frame([["cut", ["count"], 0]])), undefined);
     assert.equal(
       applyDelta(base, frame([["bogus", ["count"], 1] as never])),
       undefined,
     );
-    assert.equal(applyDelta(base, frame([["set", "count" as never, 1]])), undefined);
+    assert.equal(
+      applyDelta(base, frame([["set", "count" as never, 1]])),
+      undefined,
+    );
     assert.equal(applyDelta(1, frame([["set", ["a"], 1]])), undefined);
   });
 
   test("a delta creates a key that the state does not have yet", () => {
     const base = { count: 1 };
 
-    assert.deepEqual(
-      applyDelta(base, frame([["set", ["added"], 2]])),
-      { count: 1, added: 2 },
-    );
+    assert.deepEqual(applyDelta(base, frame([["set", ["added"], 2]])), {
+      count: 1,
+      added: 2,
+    });
     assert.deepEqual(base, { count: 1 });
   });
 
@@ -184,11 +192,17 @@ describe("delta helpers", () => {
 
     assert.equal(diffState(before, changed).length, 40);
     assert.deepEqual(diffState(before, trimmed), [["set", [], trimmed]]);
-    assert.deepEqual(applyDelta(before, frame(diffState(before, changed))), changed);
+    assert.deepEqual(
+      applyDelta(before, frame(diffState(before, changed))),
+      changed,
+    );
 
     const grown = { ...trimmed, ...extended };
     assert.deepEqual(diffState(before, grown), [["set", [], grown]]);
-    assert.deepEqual(applyDelta(before, frame(diffState(before, grown))), grown);
+    assert.deepEqual(
+      applyDelta(before, frame(diffState(before, grown))),
+      grown,
+    );
   });
 
   test("a delta round-trips randomly mutated states", () => {
@@ -229,7 +243,11 @@ describe("delta helpers", () => {
       return value;
     };
 
-    const mutate = (rnd: () => number, value: unknown, depth: number): unknown => {
+    const mutate = (
+      rnd: () => number,
+      value: unknown,
+      depth: number,
+    ): unknown => {
       if (rnd() < 0.25) {
         return makeValue(rnd, depth);
       }
@@ -274,7 +292,11 @@ describe("delta helpers", () => {
       const next = mutate(rnd, base, 4);
       const delta = frame(diffState(base, next));
 
-      assert.deepEqual(applyDelta(base, delta), next, `round ${round} diverged`);
+      assert.deepEqual(
+        applyDelta(base, delta),
+        next,
+        `round ${round} diverged`,
+      );
       assert.deepEqual(base, frozen, `round ${round} mutated its input`);
     }
   });

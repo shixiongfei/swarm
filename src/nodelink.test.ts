@@ -9,9 +9,9 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
+import { createEpoch } from "./epoch.ts";
 import { Node } from "./node.ts";
 import { NodeLink } from "./nodelink.ts";
 import { Registry } from "./registry.ts";
@@ -22,7 +22,14 @@ import { LinkPort } from "./linkport.ts";
 import { SwarmError } from "./errors.ts";
 import { protocolVersion } from "./envelope.ts";
 import { signToken } from "./token.ts";
-import { instanceMeta, register, unregister, serve, waitFor, within } from "./testutil.ts";
+import {
+  instanceMeta,
+  register,
+  unregister,
+  serve,
+  waitFor,
+  within,
+} from "./testutil.ts";
 import type { Frame } from "./frame.ts";
 import type { Envelope } from "./envelope.ts";
 import type { Provider } from "./nodelink.ts";
@@ -101,7 +108,10 @@ class LocalProvider implements Provider {
 
 function attachStub(
   local: NodeLocal,
-  options: { maxInboundTimeout?: number; passive?: false | "leaf" | "ghost" } = {},
+  options: {
+    maxInboundTimeout?: number;
+    passive?: false | "leaf" | "ghost";
+  } = {},
   provider: Provider = new LocalProvider(local),
   registry: Registry = new Registry(createEpoch()),
 ) {
@@ -137,7 +147,9 @@ describe("handshake helpers", () => {
     const nodeLink = new NodeLink(new StubLink(), {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
-      provider: new LocalProvider(new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()))),
+      provider: new LocalProvider(
+        new NodeLocal("local-node", createEpoch(), new Registry(createEpoch())),
+      ),
       cluster: "default",
       passive: false,
       startup: 1,
@@ -160,7 +172,11 @@ describe("handshake helpers", () => {
   });
 
   test("rejects a peer from another cluster", () => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
       epoch: createEpoch(),
@@ -189,7 +205,11 @@ describe("handshake helpers", () => {
   });
 
   test("carries the passive flag through the handshake", () => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
       epoch: createEpoch(),
@@ -222,7 +242,11 @@ describe("handshake helpers", () => {
   });
 
   test("disposes the link when the handshake reply fails", () => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
       epoch: createEpoch(),
@@ -330,7 +354,11 @@ describe("handshake helpers", () => {
   });
 
   test("does not leak an unhandled rejection when a failure reply is congested", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     const unhandled: unknown[] = [];
     const onUnhandled = (error: unknown) => unhandled.push(error);
@@ -367,7 +395,11 @@ describe("handshake helpers", () => {
   });
 
   test("reports a reply that cannot be encoded", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
 
     register(local, "echo", { run: () => 1 });
@@ -406,7 +438,11 @@ describe("handshake helpers", () => {
   });
 
   test("clamps the inbound timeout to the link configuration", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local, { maxInboundTimeout: 20 });
 
     register(local, "slow", {
@@ -440,7 +476,11 @@ describe("handshake helpers", () => {
   });
 
   test("applies the inbound timeout when a call carries no deadline", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local, { maxInboundTimeout: 20 });
 
     register(local, "slow", {
@@ -473,7 +513,11 @@ describe("handshake helpers", () => {
   });
 
   test("closes the link when a state change cannot be delivered", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     let closes = 0;
     const dropped: SwarmError[] = [];
@@ -497,7 +541,9 @@ describe("handshake helpers", () => {
     );
 
     nodeLink.notify(
-      changesFrame([{ t: "up", from: "other-node", service: "math", meta: instanceMeta }]),
+      changesFrame([
+        { t: "up", from: "other-node", service: "math", meta: instanceMeta },
+      ]),
     );
 
     await assert.rejects(
@@ -512,7 +558,11 @@ describe("handshake helpers", () => {
   });
 
   test("keeps the link when a pub frame is congested", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     const dropped: SwarmError[] = [];
 
@@ -551,7 +601,11 @@ describe("handshake helpers", () => {
   });
 
   test("drops a state update that cannot be encoded", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     const dropped: SwarmError[] = [];
 
@@ -571,7 +625,9 @@ describe("handshake helpers", () => {
     );
 
     nodeLink.notify(
-      changesFrame([{ t: "up", from: "other-node", service: "math", meta: instanceMeta }]),
+      changesFrame([
+        { t: "up", from: "other-node", service: "math", meta: instanceMeta },
+      ]),
     );
 
     assert.equal(link.closed, false);
@@ -581,7 +637,11 @@ describe("handshake helpers", () => {
   });
 
   test("closes the link after repeated send failures", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     const congested = new SwarmError(
       "failed",
@@ -648,7 +708,11 @@ describe("handshake helpers", () => {
 });
 describe("NodeLink", () => {
   test("answers a heartbeat and measures the round trip", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
       epoch: createEpoch(),
@@ -695,20 +759,27 @@ describe("NodeLink", () => {
   });
 
   test("emits bye and closes when the peer leaves", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { port1, port2 } = new MessageChannel();
     const events: string[] = [];
-    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
-      epoch: createEpoch(),
-      registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
-      cluster: "default",
-      passive: false,
-      startup: 1,
-      secret: "",
-      heartbeatInterval: 15000,
-      heartbeatTimeout: 45000,
-    });
+    const link = new NodeLink(
+      new LinkPort(port1, "local-node", createEpoch()),
+      {
+        epoch: createEpoch(),
+        registry: new Registry(createEpoch()),
+        provider: new LocalProvider(local),
+        cluster: "default",
+        passive: false,
+        startup: 1,
+        secret: "",
+        heartbeatInterval: 15000,
+        heartbeatTimeout: 45000,
+      },
+    );
 
     link.events.on("bye", () => events.push("bye"));
     link.events.on("close", () => events.push("close"));
@@ -743,21 +814,28 @@ describe("NodeLink", () => {
   });
 
   test("notifies its owner once when the link closes", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { port1, port2 } = new MessageChannel();
     let closed = 0;
 
-    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
-      epoch: createEpoch(),
-      registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
-      cluster: "default",
-      passive: false,
-      startup: 1,
-      secret: "",
-      heartbeatInterval: 15000,
-      heartbeatTimeout: 45000,
-    });
+    const link = new NodeLink(
+      new LinkPort(port1, "local-node", createEpoch()),
+      {
+        epoch: createEpoch(),
+        registry: new Registry(createEpoch()),
+        provider: new LocalProvider(local),
+        cluster: "default",
+        passive: false,
+        startup: 1,
+        secret: "",
+        heartbeatInterval: 15000,
+        heartbeatTimeout: 45000,
+      },
+    );
 
     link.events.on("close", () => {
       closed += 1;
@@ -776,19 +854,26 @@ describe("NodeLink", () => {
   });
 
   test("rejects a call after the link closes", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
-      epoch: createEpoch(),
-      registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
-      cluster: "default",
-      passive: false,
-      startup: 1,
-      secret: "",
-      heartbeatInterval: 15000,
-      heartbeatTimeout: 45000,
-    });
+    const link = new NodeLink(
+      new LinkPort(port1, "local-node", createEpoch()),
+      {
+        epoch: createEpoch(),
+        registry: new Registry(createEpoch()),
+        provider: new LocalProvider(local),
+        cluster: "default",
+        passive: false,
+        startup: 1,
+        secret: "",
+        heartbeatInterval: 15000,
+        heartbeatTimeout: 45000,
+      },
+    );
 
     t.after(() => {
       local.close();
@@ -1151,14 +1236,20 @@ describe("NodeLink", () => {
 
     port2.postMessage({
       t: "changes",
-      items: [{ t: "down", from: "origin", service: "fake", meta: instanceMeta }],
+      items: [
+        { t: "down", from: "origin", service: "fake", meta: instanceMeta },
+      ],
     });
 
     assert.equal((await down).instance.nodeId, "origin");
   });
 
   test("applies every item of a changes frame", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     const downs: string[] = [];
 
@@ -1183,7 +1274,11 @@ describe("NodeLink", () => {
   });
 
   test("a passive node keeps no registry of the peer's changes", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local, { passive: "leaf" });
 
     t.after(() => nodeLink.close());
@@ -1200,7 +1295,11 @@ describe("NodeLink", () => {
   });
 
   test("ignores a changes frame from an unauthenticated link", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const link = new StubLink();
     const nodeLink = new NodeLink(link, {
       epoch: createEpoch(),
@@ -1375,19 +1474,26 @@ describe("NodeLink", () => {
     assert.equal(calls, 1);
   });
   test("exposes the peer id and follows service changes", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
-      epoch: createEpoch(),
-      registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
-      cluster: "default",
-      passive: false,
-      startup: 1,
-      secret: "",
-      heartbeatInterval: 15000,
-      heartbeatTimeout: 45000,
-    });
+    const link = new NodeLink(
+      new LinkPort(port1, "local-node", createEpoch()),
+      {
+        epoch: createEpoch(),
+        registry: new Registry(createEpoch()),
+        provider: new LocalProvider(local),
+        cluster: "default",
+        passive: false,
+        startup: 1,
+        secret: "",
+        heartbeatInterval: 15000,
+        heartbeatTimeout: 45000,
+      },
+    );
 
     t.after(() => {
       link.close();
@@ -1408,7 +1514,9 @@ describe("NodeLink", () => {
     });
     port2.postMessage({
       t: "changes",
-      items: [{ t: "up", from: "peer-node", service: "math", meta: instanceMeta }],
+      items: [
+        { t: "up", from: "peer-node", service: "math", meta: instanceMeta },
+      ],
     });
 
     await waitFor(() => link.instances().length === 1);
@@ -1420,7 +1528,9 @@ describe("NodeLink", () => {
 
     port2.postMessage({
       t: "changes",
-      items: [{ t: "down", from: "peer-node", service: "math", meta: instanceMeta }],
+      items: [
+        { t: "down", from: "peer-node", service: "math", meta: instanceMeta },
+      ],
     });
 
     await waitFor(() => link.instances().length === 0);
@@ -1429,19 +1539,26 @@ describe("NodeLink", () => {
   });
 
   test("rejects a call whose arguments cannot be cloned", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
-      epoch: createEpoch(),
-      registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
-      cluster: "default",
-      passive: false,
-      startup: 1,
-      secret: "",
-      heartbeatInterval: 15000,
-      heartbeatTimeout: 45000,
-    });
+    const link = new NodeLink(
+      new LinkPort(port1, "local-node", createEpoch()),
+      {
+        epoch: createEpoch(),
+        registry: new Registry(createEpoch()),
+        provider: new LocalProvider(local),
+        cluster: "default",
+        passive: false,
+        startup: 1,
+        secret: "",
+        heartbeatInterval: 15000,
+        heartbeatTimeout: 45000,
+      },
+    );
 
     t.after(() => {
       link.close();
@@ -1457,7 +1574,11 @@ describe("NodeLink", () => {
   });
 
   test("sends a cancel frame when the caller aborts", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
     const controller = new AbortController();
 
@@ -1492,7 +1613,11 @@ describe("NodeLink", () => {
   });
 
   test("sends a cancel frame when the call times out", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { link, nodeLink } = attachStub(local);
 
     t.after(() => {
@@ -1512,7 +1637,11 @@ describe("NodeLink", () => {
   });
 
   test("passes the frame's arrival time so a relayed call keeps its budget", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const provider = new LocalProvider(local);
 
     register(local, "math", { add: () => 1 });
@@ -1544,7 +1673,11 @@ describe("NodeLink", () => {
   });
 
   test("rejects a second call that reuses an in-flight id", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     let calls = 0;
     let release: (() => void) | undefined;
 
@@ -1596,7 +1729,11 @@ describe("NodeLink", () => {
   });
 
   test("aborts the handler and skips the reply when the peer cancels", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     let seen: { from: string; signal: AbortSignal } | undefined;
 
     register(local, "slow", {
@@ -1641,7 +1778,9 @@ describe("NodeLink", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     assert.equal(
-      link.sent.some((message) => message.t === "reply" || message.t === "error"),
+      link.sent.some(
+        (message) => message.t === "reply" || message.t === "error",
+      ),
       false,
     );
 
@@ -1669,7 +1808,11 @@ describe("NodeLink", () => {
   });
 
   test("ignores a cancel that names another node", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     let signal: AbortSignal | undefined;
 
     register(local, "slow", {
@@ -1720,19 +1863,26 @@ describe("NodeLink", () => {
   });
 
   test("fails pending calls when the peer closes", async (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const { port1, port2 } = new MessageChannel();
-    const link = new NodeLink(new LinkPort(port1, "local-node", createEpoch()), {
-      epoch: createEpoch(),
-      registry: new Registry(createEpoch()),
-      provider: new LocalProvider(local),
-      cluster: "default",
-      passive: false,
-      startup: 1,
-      secret: "",
-      heartbeatInterval: 15000,
-      heartbeatTimeout: 45000,
-    });
+    const link = new NodeLink(
+      new LinkPort(port1, "local-node", createEpoch()),
+      {
+        epoch: createEpoch(),
+        registry: new Registry(createEpoch()),
+        provider: new LocalProvider(local),
+        cluster: "default",
+        passive: false,
+        startup: 1,
+        secret: "",
+        heartbeatInterval: 15000,
+        heartbeatTimeout: 45000,
+      },
+    );
 
     t.after(() => {
       link.close();
@@ -1754,7 +1904,11 @@ describe("NodeLink", () => {
   test("closes a link that never completes the handshake", (t) => {
     mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
 
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const stub = new StubLink();
     const link = new NodeLink(stub, {
       epoch: createEpoch(),
@@ -1784,7 +1938,11 @@ describe("NodeLink", () => {
     mock.timers.enable({ apis: ["setInterval", "Date"] });
     t.after(() => mock.timers.reset());
 
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const stub = new StubLink();
     const link = new NodeLink(stub, {
       epoch: createEpoch(),
@@ -1829,7 +1987,11 @@ describe("NodeLink", () => {
     mock.timers.enable({ apis: ["setInterval", "Date"] });
     t.after(() => mock.timers.reset());
 
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const stub = new StubLink();
     const link = new NodeLink(stub, {
       epoch: createEpoch(),
@@ -1869,7 +2031,11 @@ describe("NodeLink", () => {
     mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
     t.after(() => mock.timers.reset());
 
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const stub = new StubLink();
     const link = new NodeLink(stub, {
       epoch: createEpoch(),
@@ -1903,7 +2069,11 @@ describe("NodeLink", () => {
   });
 
   test("accepts a peer with the same major protocol version", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const stub = new StubLink();
     const link = new NodeLink(stub, {
       epoch: createEpoch(),
@@ -1936,7 +2106,11 @@ describe("NodeLink", () => {
   });
 
   test("closes a link from another major protocol version", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const stub = new StubLink();
     const link = new NodeLink(stub, {
       epoch: createEpoch(),
@@ -2044,17 +2218,38 @@ describe("NodeLink", () => {
 });
 
 describe("shared Registry across links", () => {
-  const changes = (items: Array<{ t: "up" | "down"; from: string; service: string; meta: typeof instanceMeta }>) => ({
+  const changes = (
+    items: Array<{
+      t: "up" | "down";
+      from: string;
+      service: string;
+      meta: typeof instanceMeta;
+    }>,
+  ) => ({
     t: "changes" as const,
     items,
   });
 
   test("a shared instance stays up until every link retracts or closes", (t) => {
     for (const release of ["down", "close"] as const) {
-      const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+      const local = new NodeLocal(
+        "local-node",
+        createEpoch(),
+        new Registry(createEpoch()),
+      );
       const registry = new Registry(createEpoch());
-      const { link: a, nodeLink: linkA } = attachStub(local, {}, undefined, registry);
-      const { link: b, nodeLink: linkB } = attachStub(local, {}, undefined, registry);
+      const { link: a, nodeLink: linkA } = attachStub(
+        local,
+        {},
+        undefined,
+        registry,
+      );
+      const { link: b, nodeLink: linkB } = attachStub(
+        local,
+        {},
+        undefined,
+        registry,
+      );
       const events: WatchEvent[] = [];
 
       t.after(() => {
@@ -2076,7 +2271,9 @@ describe("shared Registry across links", () => {
       if (release === "down") {
         a.events.emit(
           "envelope",
-          changes([{ t: "down", from: "origin", service: "math", meta: instanceMeta }]),
+          changes([
+            { t: "down", from: "origin", service: "math", meta: instanceMeta },
+          ]),
         );
       } else {
         linkA.close();
@@ -2090,7 +2287,9 @@ describe("shared Registry across links", () => {
       if (release === "down") {
         b.events.emit(
           "envelope",
-          changes([{ t: "down", from: "origin", service: "math", meta: instanceMeta }]),
+          changes([
+            { t: "down", from: "origin", service: "math", meta: instanceMeta },
+          ]),
         );
       } else {
         linkB.close();
@@ -2102,10 +2301,24 @@ describe("shared Registry across links", () => {
   });
 
   test("each link keeps its own meta while the global view follows the strongest", (t) => {
-    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
     const registry = new Registry(createEpoch());
-    const { link: a, nodeLink: linkA } = attachStub(local, {}, undefined, registry);
-    const { link: b, nodeLink: linkB } = attachStub(local, {}, undefined, registry);
+    const { link: a, nodeLink: linkA } = attachStub(
+      local,
+      {},
+      undefined,
+      registry,
+    );
+    const { link: b, nodeLink: linkB } = attachStub(
+      local,
+      {},
+      undefined,
+      registry,
+    );
     const candidate = { ...instanceMeta, phase: "candidate" as const };
 
     t.after(() => {
@@ -2119,7 +2332,9 @@ describe("shared Registry across links", () => {
     );
     b.events.emit(
       "envelope",
-      changes([{ t: "up", from: "origin", service: "math", meta: instanceMeta }]),
+      changes([
+        { t: "up", from: "origin", service: "math", meta: instanceMeta },
+      ]),
     );
 
     assert.deepEqual(linkA.instances(), [
@@ -2132,7 +2347,6 @@ describe("shared Registry across links", () => {
       { service: "math", nodeId: "origin", meta: instanceMeta },
     ]);
   });
-
 });
 
 describe("ready", () => {
@@ -2144,7 +2358,13 @@ describe("ready", () => {
       nodeLink: new NodeLink(link, {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
-        provider: new LocalProvider(new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()))),
+        provider: new LocalProvider(
+          new NodeLocal(
+            "local-node",
+            createEpoch(),
+            new Registry(createEpoch()),
+          ),
+        ),
         cluster: "default",
         passive: false,
         startup: 1,

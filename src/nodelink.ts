@@ -14,7 +14,6 @@ import { isRetriable, messageOf, SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
-import type { Registry } from "./registry.ts";
 import { signToken, verifyToken } from "./token.ts";
 import { changeFrame, changesFrame, frame } from "./frame.ts";
 import { chunk, envelopeLimit } from "./chunk.ts";
@@ -27,7 +26,7 @@ import type {
   PeerEntry,
   UpEnvelope,
 } from "./envelope.ts";
-import type { Instance } from "./registry.ts";
+import type { Instance, Registry } from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
 
 type NodeLinkEvents = {

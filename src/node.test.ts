@@ -18,7 +18,6 @@ import { join } from "node:path";
 import { connect, createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { Worker } from "node:worker_threads";
-import type { Transferable } from "node:worker_threads";
 import { WebSocket } from "ws";
 import { Node } from "./node.ts";
 import { createEpoch } from "./epoch.ts";
@@ -27,17 +26,22 @@ import { LinkPort } from "./linkport.ts";
 import { Link } from "./link.ts";
 import { protocolVersion } from "./envelope.ts";
 import { signToken } from "./token.ts";
-import { freePort, freeUdpPort, instanceMeta, unregister, serve, waitFor, within } from "./testutil.ts";
+import {
+  freePort,
+  freeUdpPort,
+  instanceMeta,
+  unregister,
+  serve,
+  waitFor,
+  within,
+} from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import { maxEnvelopeSize } from "./codec.ts";
+import type { Transferable } from "node:worker_threads";
 import type { Frame } from "./frame.ts";
 import type { LinkTransport } from "./link.ts";
 import type { NodeLinkDown } from "./node.ts";
-import type {
-  InstanceMeta,
-  WatchEvent,
-  WatchHandler,
-} from "./registry.ts";
+import type { InstanceMeta, WatchEvent, WatchHandler } from "./registry.ts";
 
 const tlsKey = `-----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCbnk+vu+HrTf2i
@@ -370,10 +374,7 @@ describe("Node", () => {
 
     const call = a.call("slow", "wait", []);
 
-    assert.equal(
-      await waitFor(() => b.info().links[0]?.inbound === 1),
-      true,
-    );
+    assert.equal(await waitFor(() => b.info().links[0]?.inbound === 1), true);
     assert.equal(a.info().health.inflight, 1);
     assert.equal(a.info().links[0]?.pending, 1);
     assert.equal(b.info().health.inflight, 1);
@@ -381,10 +382,7 @@ describe("Node", () => {
     gate.resolve();
 
     assert.equal(await call, undefined);
-    assert.equal(
-      await waitFor(() => a.info().links[0]?.pending === 0),
-      true,
-    );
+    assert.equal(await waitFor(() => a.info().links[0]?.pending === 0), true);
     assert.equal(a.info().health.inflight, 0);
     assert.equal(b.info().health.inflight, 0);
   });
@@ -416,10 +414,7 @@ describe("Node", () => {
 
     const first = a.call("slow", "wait", []);
 
-    assert.equal(
-      await waitFor(() => b.info().links[0]?.inbound === 1),
-      true,
-    );
+    assert.equal(await waitFor(() => b.info().links[0]?.inbound === 1), true);
 
     await assert.rejects(
       a.call("slow", "wait", []),
@@ -429,10 +424,7 @@ describe("Node", () => {
     gate.resolve();
 
     assert.equal(await first, undefined);
-    assert.equal(
-      await waitFor(() => b.info().links[0]?.inbound === 0),
-      true,
-    );
+    assert.equal(await waitFor(() => b.info().links[0]?.inbound === 0), true);
   });
 
   test("snapshot counts dropped frames by code", async (t) => {
@@ -453,9 +445,7 @@ describe("Node", () => {
     socket.write(Buffer.from([0, 0, 0, 1, 0xc1]));
 
     assert.equal(
-      await waitFor(
-        () => node.info().health.drops.FRAME_DROPPED !== undefined,
-      ),
+      await waitFor(() => node.info().health.drops.FRAME_DROPPED !== undefined),
       true,
     );
     assert.equal(node.info().health.drops.FRAME_DROPPED, 1);
@@ -1504,7 +1494,9 @@ setTimeout(() => console.log("survived"), 500);
     });
     links[0].events.emit("envelope", {
       t: "changes",
-      items: [{ t: "down", from: "peer-a", service: "math", meta: instanceMeta }],
+      items: [
+        { t: "down", from: "peer-a", service: "math", meta: instanceMeta },
+      ],
     });
 
     await runRelay();
@@ -1546,7 +1538,9 @@ setTimeout(() => console.log("survived"), 500);
     for (let i = 0; i < 100; i += 1) {
       links[0].events.emit("envelope", {
         t: "changes",
-        items: [{ t: "up", from: "edge-a", service: `svc-${i}`, meta: instanceMeta }],
+        items: [
+          { t: "up", from: "edge-a", service: `svc-${i}`, meta: instanceMeta },
+        ],
       });
     }
 
@@ -1566,7 +1560,14 @@ setTimeout(() => console.log("survived"), 500);
     for (let i = 0; i < 100; i += 1) {
       links[0].events.emit("envelope", {
         t: "changes",
-        items: [{ t: "down", from: "edge-a", service: `svc-${i}`, meta: instanceMeta }],
+        items: [
+          {
+            t: "down",
+            from: "edge-a",
+            service: `svc-${i}`,
+            meta: instanceMeta,
+          },
+        ],
       });
     }
 
@@ -1977,7 +1978,10 @@ setTimeout(() => console.log("survived"), 500);
     const closing = node.close({ drain: 2000 });
 
     await assert.rejects(opening, (err: SwarmError) => err.code === "CLOSED");
-    await assert.rejects(connecting, (err: SwarmError) => err.code === "CLOSED");
+    await assert.rejects(
+      connecting,
+      (err: SwarmError) => err.code === "CLOSED",
+    );
 
     await closing;
 
@@ -2284,7 +2288,10 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    internals.attachLink(new LinkPort(port1, node.nodeId, createEpoch()), "expected-peer");
+    internals.attachLink(
+      new LinkPort(port1, node.nodeId, createEpoch()),
+      "expected-peer",
+    );
 
     const link = internals.nodeLinks[0].link;
 
@@ -2653,9 +2660,7 @@ setTimeout(() => console.log("survived"), 500);
         hub.info().links.length > 0,
     );
 
-    const member = hub
-      .info()
-      .members.find((item) => item.id === peer.nodeId);
+    const member = hub.info().members.find((item) => item.id === peer.nodeId);
 
     assert.equal(
       member !== undefined ? member.startup : undefined,
@@ -3594,33 +3599,29 @@ for (const protocol of ["tcp", "ws"] as const) {
       },
     );
 
-    test(
-      "accepts a url object",
-      { timeout: 3000 },
-      async (t) => {
-        const hub = new Node({ cluster: `${protocol}-url-hub` });
-        const peer = new Node({ cluster: `${protocol}-url-hub` });
-        const port = await freePort();
-        const url = `${protocol}://127.0.0.1:${port}`;
+    test("accepts a url object", { timeout: 3000 }, async (t) => {
+      const hub = new Node({ cluster: `${protocol}-url-hub` });
+      const peer = new Node({ cluster: `${protocol}-url-hub` });
+      const port = await freePort();
+      const url = `${protocol}://127.0.0.1:${port}`;
 
-        t.after(() => {
-          hub.close();
-          peer.close();
-        });
+      t.after(() => {
+        hub.close();
+        peer.close();
+      });
 
-        const up = new Promise<WatchEvent>((resolve) =>
-          hub.watch("math", resolve),
-        );
+      const up = new Promise<WatchEvent>((resolve) =>
+        hub.watch("math", resolve),
+      );
 
-        await hub.listen(new URL(url));
-        await peer.connect(url);
+      await hub.listen(new URL(url));
+      await peer.connect(url);
 
-        serve(peer, "math", { add: () => 7 });
+      serve(peer, "math", { add: () => 7 });
 
-        await up;
-        assert.equal(await hub.call("math", "add"), 7);
-      },
-    );
+      await up;
+      assert.equal(await hub.call("math", "add"), 7);
+    });
 
     test("listen rejects a malformed url", async (t) => {
       const node = new Node({ cluster: `${protocol}-invalid-listen` });
@@ -4138,8 +4139,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(
-        () =>
-          !peer.info().members.some((member) => member.id === host.nodeId),
+        () => !peer.info().members.some((member) => member.id === host.nodeId),
       ),
       true,
     );
@@ -4219,11 +4219,7 @@ describe("Node transport and mesh", () => {
   test("dedupe closes dialed links with a duplicate link message", (t) => {
     const node = new Node({ cluster: "dedupe-message" });
     const internals = node as unknown as {
-      attachLink: (
-        link: LinkPort,
-        expected?: string,
-        addr?: string,
-      ) => void;
+      attachLink: (link: LinkPort, expected?: string, addr?: string) => void;
       dropDialed: (link: NodeLink) => void;
       dropOutbound: (link: NodeLink) => void;
       nodeLinks: Array<{ link: NodeLink }>;
@@ -4242,8 +4238,7 @@ describe("Node transport and mesh", () => {
         `tcp://127.0.0.1:${10000 + index}`,
       );
 
-      const link =
-        internals.nodeLinks[internals.nodeLinks.length - 1]?.link;
+      const link = internals.nodeLinks[internals.nodeLinks.length - 1]?.link;
 
       assert.notEqual(link, undefined);
       internals[method as "dropDialed" | "dropOutbound"](link);
@@ -4798,9 +4793,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(
-        () =>
-          left.info().links.length === 1 &&
-          right.info().links.length === 1,
+        () => left.info().links.length === 1 && right.info().links.length === 1,
       ),
       true,
     );
@@ -4838,8 +4831,7 @@ describe("Node transport and mesh", () => {
 
     assert.equal(
       await waitFor(
-        () =>
-          a.info().links.length === 1 && b.info().links.length === 1,
+        () => a.info().links.length === 1 && b.info().links.length === 1,
       ),
       true,
     );
@@ -5716,9 +5708,7 @@ describe("Node transport and mesh", () => {
     second.attach(port2);
 
     await waitFor(
-      () =>
-        first.info().links.length === 1 &&
-        second.info().links.length === 1,
+      () => first.info().links.length === 1 && second.info().links.length === 1,
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -5869,7 +5859,10 @@ describe("Node transport and mesh", () => {
 
     for (const key of ["handshakeTimeout", "maxInboundTimeout"] as const) {
       for (const value of [0, -1, NaN, Infinity]) {
-        assert.throws(() => new Node({ cluster: "node", [key]: value }), timeout);
+        assert.throws(
+          () => new Node({ cluster: "node", [key]: value }),
+          timeout,
+        );
       }
     }
 
@@ -6207,9 +6200,8 @@ setTimeout(() => console.log("survived"), 500);
 
   test("close closes the links it owns", async (t) => {
     const node = new Node({ cluster: "hub-own" });
-    const links = (
-      node as unknown as { nodeLinks: Array<{ link: NodeLink }> }
-    ).nodeLinks;
+    const links = (node as unknown as { nodeLinks: Array<{ link: NodeLink }> })
+      .nodeLinks;
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {

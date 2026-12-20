@@ -9,10 +9,10 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { describe, test } from "node:test";
+import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import { maxEnvelopeSize } from "./codec.ts";
 import { WsClient } from "./wsclient.ts";
@@ -197,7 +197,9 @@ describe("WsClient", () => {
 
     server.close();
 
-    const client = new WsClient(`ws://${host}:${port}`, createEpoch(), { reconnect: false });
+    const client = new WsClient(`ws://${host}:${port}`, createEpoch(), {
+      reconnect: false,
+    });
 
     await assert.rejects(
       () => client.connect(),

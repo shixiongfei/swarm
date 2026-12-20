@@ -9,8 +9,8 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { describe, test } from "node:test";
 import { createStore, isSnapshot, snapshotReply } from "./store.ts";
 
 describe("store helpers", () => {
@@ -97,10 +97,7 @@ describe("store helpers", () => {
     );
     assert.equal(broken.raw, undefined);
 
-    assert.equal(
-      broken.apply({ version: 7, value: { hp: 70 } }),
-      "applied",
-    );
+    assert.equal(broken.apply({ version: 7, value: { hp: 70 } }), "applied");
     assert.deepEqual(broken.raw, { hp: 70 });
   });
 
@@ -127,14 +124,20 @@ describe("store helpers", () => {
         ? undefined
         : { version: store.version, value: store.raw };
 
-    assert.deepEqual(snapshotReply(base(), { version: 5, value: current }, null), {
-      version: 5,
-      value: current,
-    });
+    assert.deepEqual(
+      snapshotReply(base(), { version: 5, value: current }, null),
+      {
+        version: 5,
+        value: current,
+      },
+    );
 
     store.apply({ version: 5, value: cached });
 
-    assert.equal(snapshotReply(base(), { version: 5, value: current }, 5), null);
+    assert.equal(
+      snapshotReply(base(), { version: 5, value: current }, 5),
+      null,
+    );
 
     assert.deepEqual(snapshotReply(base(), { version: 6, value: current }, 5), {
       version: 6,

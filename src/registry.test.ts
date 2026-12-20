@@ -9,9 +9,9 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { createEpoch } from "./epoch.ts";
 import { Registry, sameMeta } from "./registry.ts";
 import { instanceMeta } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
@@ -51,7 +51,11 @@ describe("Registry", () => {
     const events: WatchEvent[] = [];
     registry.watch("math", (event) => events.push(event));
 
-    const candidate = { ...instanceMeta, stateful: true, phase: "candidate" } as const;
+    const candidate = {
+      ...instanceMeta,
+      stateful: true,
+      phase: "candidate",
+    } as const;
     const instance = registry.assert(source, "math", "node-a", candidate);
     const owner = { ...instanceMeta, stateful: true, phase: "owner" } as const;
     const updated = registry.assert(source, "math", "node-a", owner);
@@ -76,7 +80,8 @@ describe("Registry", () => {
 
     assert.throws(
       () => registry.assert(source, "math", "node-b", instanceMeta),
-      (error: unknown) => error instanceof SwarmError && error.code === "CLOSED",
+      (error: unknown) =>
+        error instanceof SwarmError && error.code === "CLOSED",
     );
 
     const owner = registry.assert(source, "math", "node-a", instanceMeta);
@@ -420,12 +425,18 @@ describe("Registry sources", () => {
 
     registry.retract(a, "math", "node-x");
 
-    assert.equal(registry.instances("math").some((item) => item.nodeId === "node-x"), true);
+    assert.equal(
+      registry.instances("math").some((item) => item.nodeId === "node-x"),
+      true,
+    );
     assert.equal(events.filter((event) => event.type === "down").length, 0);
 
     registry.retract(b, "math", "node-x");
 
-    assert.equal(registry.instances("math").some((item) => item.nodeId === "node-x"), false);
+    assert.equal(
+      registry.instances("math").some((item) => item.nodeId === "node-x"),
+      false,
+    );
     assert.equal(events.filter((event) => event.type === "down").length, 1);
   });
 
@@ -487,9 +498,9 @@ describe("Registry sources", () => {
     });
 
     assert.equal(
-      registry.instances("math").some(
-        (instance) => instance.meta.phase === "owner",
-      ),
+      registry
+        .instances("math")
+        .some((instance) => instance.meta.phase === "owner"),
       false,
     );
     assert.equal(events.filter((event) => event.type === "up").length, 2);
@@ -528,8 +539,14 @@ describe("Registry sources", () => {
     registry.assert(b, "math", "node-x", instanceMeta);
 
     assert.deepEqual(events, [
-      { type: "up", instance: { service: "math", nodeId: "node-x", meta: candidate } },
-      { type: "up", instance: { service: "math", nodeId: "node-x", meta: instanceMeta } },
+      {
+        type: "up",
+        instance: { service: "math", nodeId: "node-x", meta: candidate },
+      },
+      {
+        type: "up",
+        instance: { service: "math", nodeId: "node-x", meta: instanceMeta },
+      },
     ]);
 
     registry.retract(b, "math", "node-x");
@@ -586,8 +603,17 @@ describe("Registry sources", () => {
 describe("sameMeta", () => {
   test("compares the three meta fields", () => {
     assert.equal(sameMeta(instanceMeta, { ...instanceMeta }), true);
-    assert.equal(sameMeta(instanceMeta, { ...instanceMeta, phase: "candidate" }), false);
-    assert.equal(sameMeta(instanceMeta, { ...instanceMeta, startup: 1 }), false);
-    assert.equal(sameMeta(instanceMeta, { ...instanceMeta, stateful: true }), false);
+    assert.equal(
+      sameMeta(instanceMeta, { ...instanceMeta, phase: "candidate" }),
+      false,
+    );
+    assert.equal(
+      sameMeta(instanceMeta, { ...instanceMeta, startup: 1 }),
+      false,
+    );
+    assert.equal(
+      sameMeta(instanceMeta, { ...instanceMeta, stateful: true }),
+      false,
+    );
   });
 });

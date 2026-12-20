@@ -13,9 +13,9 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { pack, Unpackr } from "msgpackr";
 import { decode, encode, maxEnvelopeSize } from "./codec.ts";
+import { instanceMeta } from "./testutil.ts";
 import type { SwarmError } from "./errors.ts";
 import type { Envelope } from "./envelope.ts";
-import { instanceMeta } from "./testutil.ts";
 
 const unpackr = new Unpackr({ useRecords: false });
 
@@ -91,11 +91,26 @@ describe("codec", () => {
   test("pins wire ids for every shape", () => {
     const wire: [Envelope, unknown[]][] = [
       [
-        { t: "hello", from: "f", version: 2, startup: 3, token: "t", cluster: "c" },
+        {
+          t: "hello",
+          from: "f",
+          version: 2,
+          startup: 3,
+          token: "t",
+          cluster: "c",
+        },
         [1, "f", 2, 3, "t", "c"],
       ],
       [
-        { t: "accept", from: "f", version: 2, startup: 3, token: "t", cluster: "c", passive: "leaf" },
+        {
+          t: "accept",
+          from: "f",
+          version: 2,
+          startup: 3,
+          token: "t",
+          cluster: "c",
+          passive: "leaf",
+        },
         [2, "f", 2, 3, "t", "c", [4, "leaf"]],
       ],
       [{ t: "bye", from: "f" }, [3, "f"]],
@@ -121,7 +136,10 @@ describe("codec", () => {
         { t: "cancel", id: "i", from: "f", to: "to", code: "TIMEOUT" },
         [7, "i", "f", "to", [5, "TIMEOUT"]],
       ],
-      [{ t: "reply", id: "i", from: "f", to: "to", value: { v: 1 } }, [8, "i", "f", "to", { v: 1 }]],
+      [
+        { t: "reply", id: "i", from: "f", to: "to", value: { v: 1 } },
+        [8, "i", "f", "to", { v: 1 }],
+      ],
       [
         {
           t: "error",
@@ -143,27 +161,50 @@ describe("codec", () => {
             { t: "down", from: "df", service: "ds", meta: instanceMeta },
           ],
         },
-        [10, [[13, "uf", "us", instanceMeta], [14, "df", "ds", instanceMeta]]],
+        [
+          10,
+          [
+            [13, "uf", "us", instanceMeta],
+            [14, "df", "ds", instanceMeta],
+          ],
+        ],
       ],
       [
         {
           t: "pubs",
-          items: [{ t: "pub", from: "pf", origin: "po", topic: "pt", id: "pi", ttl: 8, data: { d: 1 } }],
+          items: [
+            {
+              t: "pub",
+              from: "pf",
+              origin: "po",
+              topic: "pt",
+              id: "pi",
+              ttl: 8,
+              data: { d: 1 },
+            },
+          ],
         },
         [11, [[15, "pf", "po", "pt", "pi", 8, { d: 1 }]]],
       ],
       [
-        { t: "peers", from: "f", members: [{ id: "pid", addr: "tcp://a:1", startup: 1 }] },
+        {
+          t: "peers",
+          from: "f",
+          members: [{ id: "pid", addr: "tcp://a:1", startup: 1 }],
+        },
         [12, "f", [[16, "pid", "tcp://a:1", 1]]],
       ],
       [
-        { t: "peers", from: "f", members: [{ id: "pid", addr: "tcp://a:1", startup: 1, passive: "leaf" }] },
+        {
+          t: "peers",
+          from: "f",
+          members: [
+            { id: "pid", addr: "tcp://a:1", startup: 1, passive: "leaf" },
+          ],
+        },
         [12, "f", [[16, "pid", "tcp://a:1", 1, [4, "leaf"]]]],
       ],
-      [
-        { t: "peersGone", from: "f", ids: ["gone"] },
-        [17, "f", ["gone"]],
-      ],
+      [{ t: "peersGone", from: "f", ids: ["gone"] }, [17, "f", ["gone"]]],
     ];
 
     for (const [envelope, row] of wire) {
@@ -188,17 +229,38 @@ describe("codec", () => {
 
     const withTarget: Envelope = { ...base, target: "t" };
     assert.deepEqual(unpack(encode(withTarget)), [
-      6, "c", "a", "b", "s", "m", [], [1, "t"],
+      6,
+      "c",
+      "a",
+      "b",
+      "s",
+      "m",
+      [],
+      [1, "t"],
     ]);
 
     const withTimeout: Envelope = { ...base, timeout: 100 };
     assert.deepEqual(unpack(encode(withTimeout)), [
-      6, "c", "a", "b", "s", "m", [], [2, 100],
+      6,
+      "c",
+      "a",
+      "b",
+      "s",
+      "m",
+      [],
+      [2, 100],
     ]);
 
     const zeroTimeout: Envelope = { ...base, timeout: 0 };
     assert.deepEqual(unpack(encode(zeroTimeout)), [
-      6, "c", "a", "b", "s", "m", [], [2, 0],
+      6,
+      "c",
+      "a",
+      "b",
+      "s",
+      "m",
+      [],
+      [2, 0],
     ]);
 
     const badTimeout = encode({
@@ -206,7 +268,14 @@ describe("codec", () => {
       timeout: false,
     } as unknown as Envelope);
     assert.deepEqual(unpack(badTimeout), [
-      6, "c", "a", "b", "s", "m", [], [2, false],
+      6,
+      "c",
+      "a",
+      "b",
+      "s",
+      "m",
+      [],
+      [2, false],
     ]);
     assert.equal(decode(badTimeout), undefined);
 
@@ -218,7 +287,16 @@ describe("codec", () => {
   });
 
   test("ignores optional fields it has no id for", () => {
-    const wire = pack([6, "c", "a", "b", "s", "m", [], [99, "future", 1, "t", 9, "meta"]]);
+    const wire = pack([
+      6,
+      "c",
+      "a",
+      "b",
+      "s",
+      "m",
+      [],
+      [99, "future", 1, "t", 9, "meta"],
+    ]);
 
     assert.deepEqual(decode(wire), {
       t: "call",
@@ -300,7 +378,9 @@ describe("codec", () => {
   test("encodes to bytes", () => {
     const encoded = encode({
       t: "changes",
-      items: [{ t: "down", from: "node-a", service: "math", meta: instanceMeta }],
+      items: [
+        { t: "down", from: "node-a", service: "math", meta: instanceMeta },
+      ],
     });
 
     assert.ok(encoded instanceof Uint8Array);
@@ -394,7 +474,9 @@ describe("codec", () => {
 
     const encoded = encode({
       t: "changes",
-      items: [{ t: "down", from: "node-a", service: "math", meta: instanceMeta }],
+      items: [
+        { t: "down", from: "node-a", service: "math", meta: instanceMeta },
+      ],
     });
 
     for (const value of [
@@ -632,7 +714,11 @@ describe("codec", () => {
     for (const members of values) {
       assert.throws(
         () =>
-          encode({ t: "peers", from: "node-a", members } as unknown as Envelope),
+          encode({
+            t: "peers",
+            from: "node-a",
+            members,
+          } as unknown as Envelope),
         (err: SwarmError) =>
           err.kind === "failed" && err.code === "ENVELOPE_INVALID",
       );

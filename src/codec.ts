@@ -114,7 +114,7 @@ function encodeShape(value: Record<string, unknown>, shape: Shape): unknown[] {
       continue;
     }
 
-    opts ??= [];
+    opts = opts === undefined ? [] : opts;
     opts.push(fieldIds[field], encodeField(value, shape, field));
   }
 

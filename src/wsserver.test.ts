@@ -9,12 +9,12 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { describe, test } from "node:test";
 import { WebSocket } from "ws";
+import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import { WsServer } from "./wsserver.ts";
 import { waitFor, within } from "./testutil.ts";
@@ -61,7 +61,10 @@ describe("WsServer", () => {
     const port = await new Promise<number>((resolve) => {
       http.listen(0, host, () => resolve((http.address() as AddressInfo).port));
     });
-    const server = new WsServer(host, 0, createEpoch(), { server: http, path: "/swarm" });
+    const server = new WsServer(host, 0, createEpoch(), {
+      server: http,
+      path: "/swarm",
+    });
     const online = new Promise<WebSocket>((resolve) => {
       server.events.once("online", resolve);
     });
@@ -94,8 +97,14 @@ describe("WsServer", () => {
     const port = await new Promise<number>((resolve) => {
       http.listen(0, host, () => resolve((http.address() as AddressInfo).port));
     });
-    const alpha = new WsServer(host, 0, createEpoch(), { server: http, path: "/alpha" });
-    const beta = new WsServer(host, 0, createEpoch(), { server: http, path: "/beta" });
+    const alpha = new WsServer(host, 0, createEpoch(), {
+      server: http,
+      path: "/alpha",
+    });
+    const beta = new WsServer(host, 0, createEpoch(), {
+      server: http,
+      path: "/beta",
+    });
 
     t.after(() => {
       alpha.close();

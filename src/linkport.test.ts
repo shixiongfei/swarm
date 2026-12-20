@@ -9,9 +9,9 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { createEpoch } from "./epoch.ts";
 import { LinkPort } from "./linkport.ts";
 import { frame } from "./frame.ts";
 import { SwarmError } from "./errors.ts";
@@ -165,9 +165,7 @@ describe("LinkPort", () => {
 
     assert.deepEqual(
       received
-        .map((message) =>
-          message.t === "pubs" ? message.items[0].topic : "",
-        )
+        .map((message) => (message.t === "pubs" ? message.items[0].topic : ""))
         .sort(),
       ["a", "b"],
     );
@@ -254,7 +252,9 @@ describe("LinkPort", () => {
   test("a throwing drop listener reaches the configured onError", (t) => {
     const { port1, port2 } = new MessageChannel();
     const errors: unknown[] = [];
-    const link = new LinkPort(port1, "node-a", createEpoch(), (error) => errors.push(error));
+    const link = new LinkPort(port1, "node-a", createEpoch(), (error) =>
+      errors.push(error),
+    );
 
     t.after(() => {
       link.close();

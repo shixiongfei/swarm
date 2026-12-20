@@ -9,11 +9,11 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createConnection, createServer } from "node:net";
 import { WebSocket } from "ws";
+import { createEpoch } from "./epoch.ts";
 import { Transport } from "./transport.ts";
 import { waitFor, within } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";

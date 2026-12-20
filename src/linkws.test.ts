@@ -9,10 +9,10 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { createEpoch } from "./epoch.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { WebSocket as WsWebSocket, WebSocketServer } from "ws";
+import { createEpoch } from "./epoch.ts";
 import { LinkWs } from "./linkws.ts";
 import { encode, maxEnvelopeSize } from "./codec.ts";
 import { frame } from "./frame.ts";
@@ -103,7 +103,12 @@ describe("LinkWS", () => {
       createEpoch(),
       true,
     );
-    const remote = new LinkWs(peer as unknown as WebSocket, "peer-node", createEpoch(), true);
+    const remote = new LinkWs(
+      peer as unknown as WebSocket,
+      "peer-node",
+      createEpoch(),
+      true,
+    );
     const received: Envelope[] = [];
 
     remote.events.on("envelope", (message) => received.push(message));
