@@ -19,7 +19,7 @@ import type { CallContext, Methods } from "./nodelocal.ts";
 
 describe("serial", () => {
   test("runs the calls of one service one at a time in arrival order", async (t) => {
-    const node = new Node({ cluster: "serial-order" });
+    const node = new Node({ secret: "test", cluster: "serial-order" });
     const order: string[] = [];
 
     t.after(() => node.close());

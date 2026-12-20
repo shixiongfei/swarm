@@ -79,6 +79,19 @@ describe("WsServer", () => {
     assert.equal(server.port, port);
     assert.equal(server.host, host);
 
+    assert.throws(
+      () =>
+        new WsServer(host, 0, createEpoch(), {
+          server: http,
+          path: "/swarm",
+        }),
+      (error: unknown) =>
+        error instanceof SwarmError &&
+        error.kind === "rejected" &&
+        error.message === "websocket path is already registered",
+    );
+    assert.equal(http.listenerCount("upgrade"), 1);
+
     const client = await openSocket(port, "/swarm");
     const accepted = await online;
 

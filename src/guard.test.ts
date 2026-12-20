@@ -174,8 +174,8 @@ describe("guard", () => {
   });
 
   test("delivers the reason to the caller across nodes", async (t) => {
-    const a = new Node({ cluster: "guard-remote" });
-    const b = new Node({ cluster: "guard-remote" });
+    const a = new Node({ secret: "test", cluster: "guard-remote" });
+    const b = new Node({ secret: "test", cluster: "guard-remote" });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
     await a.listen(addr);

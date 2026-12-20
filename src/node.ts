@@ -243,7 +243,7 @@ export class Node {
 
   constructor(config: NodeConfig) {
     this.cluster = config.cluster;
-    this.secret = config.secret ?? "";
+    this.secret = config.secret ?? randomId();
 
     const passive = config.passive ?? false;
 

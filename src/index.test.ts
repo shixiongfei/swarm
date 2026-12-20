@@ -15,8 +15,8 @@ import { createNode } from "./index.ts";
 
 describe("createNode", () => {
   test("returns a fresh node for every call", (t) => {
-    const first = createNode({ cluster: "same-cluster" });
-    const second = createNode({ cluster: "same-cluster" });
+    const first = createNode({ secret: "test", cluster: "same-cluster" });
+    const second = createNode({ secret: "test", cluster: "same-cluster" });
 
     t.after(() => {
       first.close();
@@ -44,8 +44,8 @@ describe("createNode", () => {
   });
 
   test("closing one node does not close another", (t) => {
-    const first = createNode({ cluster: "shared-cluster" });
-    const second = createNode({ cluster: "shared-cluster" });
+    const first = createNode({ secret: "test", cluster: "shared-cluster" });
+    const second = createNode({ secret: "test", cluster: "shared-cluster" });
 
     t.after(() => second.close());
 

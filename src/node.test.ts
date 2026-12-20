@@ -119,7 +119,7 @@ function runRelay() {
 }
 
 function makeNode(callTimeout = 50) {
-  return new Node({ cluster: "test", callTimeout });
+  return new Node({ secret: "test", cluster: "test", callTimeout });
 }
 
 async function connectPair(protocol: "tcp" | "ws", hub: Node, peer: Node) {
@@ -146,7 +146,7 @@ const { parentPort, workerData } = require("node:worker_threads");
 
 (async () => {
   const { createNode, defineService } = await import(${JSON.stringify(workerSource)});
-  const node = createNode({ cluster: workerData.cluster });
+  const node = createNode({ secret: "test", cluster: workerData.cluster });
   const port = workerData.port;
 
   if (${JSON.stringify(role)} === "server") {
@@ -234,7 +234,7 @@ async function attachGhost(node: Node, service: string) {
     from: "ghost",
     version: protocolVersion,
     startup: 1,
-    token: signToken("", "ghost"),
+    token: signToken("test", "ghost"),
   });
   port2.postMessage({
     t: "changes",
@@ -257,7 +257,7 @@ async function attachGhost(node: Node, service: string) {
 
 describe("Node", () => {
   test("rejects a peer that announces another cluster", async (t) => {
-    const node = new Node({ cluster: "local-cluster" });
+    const node = new Node({ secret: "test", cluster: "local-cluster" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -273,7 +273,7 @@ describe("Node", () => {
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
 
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -286,7 +286,7 @@ describe("Node", () => {
   });
 
   test("rejects a cluster mismatch on the join path", async (t) => {
-    const node = new Node({ cluster: "join-cluster" });
+    const node = new Node({ secret: "test", cluster: "join-cluster" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -302,7 +302,7 @@ describe("Node", () => {
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
 
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -311,8 +311,8 @@ describe("Node", () => {
   });
 
   test("rejects a cluster mismatch when dialing", async (t) => {
-    const hub = new Node({ cluster: "dial-hub" });
-    const peer = new Node({ cluster: "dial-peer" });
+    const hub = new Node({ secret: "test", cluster: "dial-hub" });
+    const peer = new Node({ secret: "test", cluster: "dial-peer" });
 
     t.after(() => {
       hub.close();
@@ -353,8 +353,8 @@ describe("Node", () => {
 
   test("snapshot reports in-flight calls and per-link counters", async (t) => {
     const { port1, port2 } = new MessageChannel();
-    const a = new Node({ cluster: "health", callTimeout: 5000 });
-    const b = new Node({ cluster: "health", callTimeout: 5000 });
+    const a = new Node({ secret: "test", cluster: "health", callTimeout: 5000 });
+    const b = new Node({ secret: "test", cluster: "health", callTimeout: 5000 });
     const gate = Promise.withResolvers<void>();
 
     t.after(() => {
@@ -389,8 +389,8 @@ describe("Node", () => {
 
   test("rejects inbound calls above maxInbound", async (t) => {
     const { port1, port2 } = new MessageChannel();
-    const a = new Node({ cluster: "inbound", callTimeout: 5000 });
-    const b = new Node({
+    const a = new Node({ secret: "test", cluster: "inbound", callTimeout: 5000 });
+    const b = new Node({ secret: "test",
       cluster: "inbound",
       callTimeout: 5000,
       maxInbound: 1,
@@ -428,7 +428,7 @@ describe("Node", () => {
   });
 
   test("snapshot counts dropped frames by code", async (t) => {
-    const node = new Node({ cluster: "malformed" });
+    const node = new Node({ secret: "test", cluster: "malformed" });
     const { port } = await node.listen("tcp://127.0.0.1:0");
     const socket = connect(port, "127.0.0.1");
 
@@ -511,16 +511,19 @@ describe("Node", () => {
     assert.equal(seen?.aborted, true);
   });
 
-  test("secret defaults to an empty string", (t) => {
-    const node = makeNode();
+  test("secret defaults to a random value", (t) => {
+    const first = new Node({ cluster: "test" });
+    const second = new Node({ cluster: "test" });
     const secured = new Node({ cluster: "test", secret: "s3cret" });
 
     t.after(() => {
-      node.close();
+      first.close();
+      second.close();
       secured.close();
     });
 
-    assert.equal(node.secret, "");
+    assert.notEqual(first.secret, "");
+    assert.notEqual(first.secret, second.secret);
     assert.equal(secured.secret, "s3cret");
   });
 
@@ -744,7 +747,7 @@ describe("Node", () => {
   });
 
   test("reports a frame that fails to decode", async (t) => {
-    const node = new Node({ cluster: "malformed" });
+    const node = new Node({ secret: "test", cluster: "malformed" });
     const { port } = await node.listen("tcp://127.0.0.1:0");
     const socket = connect(port, "127.0.0.1");
     const dropped: SwarmError[] = [];
@@ -779,7 +782,7 @@ import { Node } from "./node.ts";
 import { protocolVersion } from "./envelope.ts";
 import { signToken } from "./token.ts";
 
-const node = new Node({ cluster: "test" });
+const node = new Node({ secret: "test", cluster: "test" });
 const { port1, port2 } = new MessageChannel();
 
 node.events.on("link-up", () => {
@@ -794,7 +797,7 @@ port2.postMessage({
   from: "ghost",
   version: protocolVersion,
   startup: 1,
-  token: signToken("", "ghost"),
+  token: signToken("test", "ghost"),
 });
 
 setTimeout(() => console.log("survived"), 500);
@@ -864,7 +867,7 @@ setTimeout(() => console.log("survived"), 500);
     const script = `
 import { Node } from "./node.ts";
 
-const node = new Node({ cluster: "test" });
+const node = new Node({ secret: "test", cluster: "test" });
 
 node.subscribe("topic", () => {
   throw new Error("boom-topic");
@@ -891,8 +894,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("a phase transition propagates as up", async (t) => {
-    const a = new Node({ cluster: "meta-a" });
-    const b = new Node({ cluster: "meta-a" });
+    const a = new Node({ secret: "test", cluster: "meta-a" });
+    const b = new Node({ secret: "test", cluster: "meta-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -942,9 +945,9 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("unregister propagates through a triangle where peers know the owner", async (t) => {
-    const a = new Node({ cluster: "echo-tri-a" });
-    const b = new Node({ cluster: "echo-tri-a" });
-    const c = new Node({ cluster: "echo-tri-a" });
+    const a = new Node({ secret: "test", cluster: "echo-tri-a" });
+    const b = new Node({ secret: "test", cluster: "echo-tri-a" });
+    const c = new Node({ secret: "test", cluster: "echo-tri-a" });
     const ac = new MessageChannel();
     const cb = new MessageChannel();
     const ba = new MessageChannel();
@@ -990,10 +993,10 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("unregister converges across a diamond where both paths relay the owner", async (t) => {
-    const a = new Node({ cluster: "echo-diamond-a" });
-    const b = new Node({ cluster: "echo-diamond-a" });
-    const c = new Node({ cluster: "echo-diamond-a" });
-    const d = new Node({ cluster: "echo-diamond-a" });
+    const a = new Node({ secret: "test", cluster: "echo-diamond-a" });
+    const b = new Node({ secret: "test", cluster: "echo-diamond-a" });
+    const c = new Node({ secret: "test", cluster: "echo-diamond-a" });
+    const d = new Node({ secret: "test", cluster: "echo-diamond-a" });
     const nodes = [a, b, c, d];
 
     t.after(() => {
@@ -1035,7 +1038,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("encodes a broadcast once for every link", async (t) => {
-    const node = new Node({ cluster: "frame-share" });
+    const node = new Node({ secret: "test", cluster: "frame-share" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       broadcastPeers: (ups: unknown[], downs: string[]) => void;
@@ -1051,7 +1054,7 @@ setTimeout(() => console.log("survived"), 500);
         from: peerId,
         version: protocolVersion,
         startup: 1,
-        token: signToken("", peerId),
+        token: signToken("test", peerId),
       });
 
       return link;
@@ -1087,7 +1090,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("coalesces peer announcements inside the gossip window", async (t) => {
-    const node = new Node({ cluster: "gossip-coalesce" });
+    const node = new Node({ secret: "test", cluster: "gossip-coalesce" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: {
@@ -1110,7 +1113,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     link.frames.length = 0;
@@ -1131,7 +1134,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("announces a member change as a delta", async (t) => {
-    const node = new Node({ cluster: "peer-delta" });
+    const node = new Node({ secret: "test", cluster: "peer-delta" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: {
@@ -1150,7 +1153,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     internals.membership.learn(
@@ -1194,7 +1197,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("removes members announced as departed", async (t) => {
-    const node = new Node({ cluster: "peer-departed" });
+    const node = new Node({ secret: "test", cluster: "peer-departed" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: { learn: (members: unknown[], local: boolean) => void };
@@ -1210,7 +1213,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     internals.membership.learn(
@@ -1235,7 +1238,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("ignores peersGone that names the node itself", async (t) => {
-    const node = new Node({ cluster: "peer-self" });
+    const node = new Node({ secret: "test", cluster: "peer-self" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: {
@@ -1255,7 +1258,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     internals.membership.upsertSelf({
@@ -1275,7 +1278,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("ignores peersGone for a node it is still linked to", async (t) => {
-    const node = new Node({ cluster: "peer-linked" });
+    const node = new Node({ secret: "test", cluster: "peer-linked" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: { learn: (members: unknown[], local: boolean) => void };
@@ -1291,7 +1294,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     internals.membership.learn(
@@ -1312,7 +1315,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("lets a member rejoin once the tombstone expires", async (t) => {
-    const node = new Node({ cluster: "tombstone", memberTtl: 40 });
+    const node = new Node({ secret: "test", cluster: "tombstone", memberTtl: 40 });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: { learn: (members: unknown[], local: boolean) => void };
@@ -1328,7 +1331,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     const peerX = [{ id: "peer-x", addr: "tcp://10.0.0.9:1", startup: 1 }];
@@ -1355,7 +1358,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("splits peer announcements that would exceed the frame limit", async (t) => {
-    const node = new Node({ cluster: "peer-split" });
+    const node = new Node({ secret: "test", cluster: "peer-split" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
       membership: {
@@ -1382,7 +1385,7 @@ setTimeout(() => console.log("survived"), 500);
         from: `peer-${index}`,
         version: protocolVersion,
         startup: 1,
-        token: signToken("", `peer-${index}`),
+        token: signToken("test", `peer-${index}`),
       });
     }
 
@@ -1429,7 +1432,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("splits relayed changes that would exceed the frame limit", async (t) => {
-    const node = new Node({ cluster: "frame-split" });
+    const node = new Node({ secret: "test", cluster: "frame-split" });
 
     t.after(() => node.close());
 
@@ -1445,7 +1448,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "peer-a",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer-a"),
+      token: signToken("test", "peer-a"),
     });
 
     for (let i = 0; i < 4; i += 1) {
@@ -1468,7 +1471,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("does not echo a down frame back to its source", async (t) => {
-    const node = new Node({ cluster: "frame-echo" });
+    const node = new Node({ secret: "test", cluster: "frame-echo" });
     const internals = node as unknown as { attachLink: (link: Link) => void };
     const links = ["peer-a", "peer-b", "peer-c"].map((peerId) => {
       const link = new FrameLink(node.nodeId);
@@ -1480,7 +1483,7 @@ setTimeout(() => console.log("survived"), 500);
         from: peerId,
         version: protocolVersion,
         startup: 1,
-        token: signToken("", peerId),
+        token: signToken("test", peerId),
       });
 
       return link;
@@ -1512,7 +1515,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("coalesces a burst of relayed updates into one frame per link", async (t) => {
-    const node = new Node({ cluster: "frame-batch" });
+    const node = new Node({ secret: "test", cluster: "frame-batch" });
     const internals = node as unknown as { attachLink: (link: Link) => void };
     const links = ["edge-a", "edge-b", "edge-c"].map((peerId) => {
       const link = new FrameLink(node.nodeId);
@@ -1524,7 +1527,7 @@ setTimeout(() => console.log("survived"), 500);
         from: peerId,
         version: protocolVersion,
         startup: 1,
-        token: signToken("", peerId),
+        token: signToken("test", peerId),
       });
 
       return link;
@@ -1584,10 +1587,10 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("a broken path keeps an instance reachable through another peer", async (t) => {
-    const a = new Node({ cluster: "echo-path-a" });
-    const b = new Node({ cluster: "echo-path-a" });
-    const c = new Node({ cluster: "echo-path-a" });
-    const d = new Node({ cluster: "echo-path-a" });
+    const a = new Node({ secret: "test", cluster: "echo-path-a" });
+    const b = new Node({ secret: "test", cluster: "echo-path-a" });
+    const c = new Node({ secret: "test", cluster: "echo-path-a" });
+    const d = new Node({ secret: "test", cluster: "echo-path-a" });
     const nodes = [a, b, c, d];
 
     t.after(() => {
@@ -1635,7 +1638,7 @@ setTimeout(() => console.log("survived"), 500);
   test("a direct down clears every path while closing one path only forgets its own", (t) => {
     for (const release of ["down", "close"] as const) {
       const cluster = `forget-${release}`;
-      const node = new Node({ cluster });
+      const node = new Node({ secret: "test", cluster });
       const internals = node as unknown as {
         attachLink: (link: Link) => NodeLink;
       };
@@ -1658,7 +1661,7 @@ setTimeout(() => console.log("survived"), 500);
           from: peerId,
           version: protocolVersion,
           startup: 1,
-          token: signToken("", peerId),
+          token: signToken("test", peerId),
         });
       }
 
@@ -1717,8 +1720,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("unregister propagates across duplicate links to the same peer", async (t) => {
-    const a = new Node({ cluster: "echo-dup-a" });
-    const b = new Node({ cluster: "echo-dup-a" });
+    const a = new Node({ secret: "test", cluster: "echo-dup-a" });
+    const b = new Node({ secret: "test", cluster: "echo-dup-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
 
@@ -1879,8 +1882,8 @@ setTimeout(() => console.log("survived"), 500);
   test("close waits for in-flight calls when draining", async (t) => {
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
-    const hub = new Node({ cluster: "drain" });
-    const peer = new Node({ cluster: "drain" });
+    const hub = new Node({ secret: "test", cluster: "drain" });
+    const peer = new Node({ secret: "test", cluster: "drain" });
 
     await hub.listen(url);
 
@@ -1937,9 +1940,9 @@ setTimeout(() => console.log("survived"), 500);
     const slowPort = await freePort();
     const targetPort = await freePort();
     const listenPort = await freePort();
-    const slow = new Node({ cluster: "drain-started" });
-    const target = new Node({ cluster: "drain-started" });
-    const node = new Node({ cluster: "drain-started" });
+    const slow = new Node({ secret: "test", cluster: "drain-started" });
+    const target = new Node({ secret: "test", cluster: "drain-started" });
+    const node = new Node({ secret: "test", cluster: "drain-started" });
 
     t.after(() => {
       slow.close();
@@ -1992,8 +1995,8 @@ setTimeout(() => console.log("survived"), 500);
   test("close stops waiting when the drain window expires", async (t) => {
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
-    const hub = new Node({ cluster: "drain-timeout" });
-    const peer = new Node({ cluster: "drain-timeout" });
+    const hub = new Node({ secret: "test", cluster: "drain-timeout" });
+    const peer = new Node({ secret: "test", cluster: "drain-timeout" });
 
     await hub.listen(url);
 
@@ -2032,8 +2035,8 @@ setTimeout(() => console.log("survived"), 500);
   test("close with a zero drain window closes at once", async (t) => {
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
-    const hub = new Node({ cluster: "drain-zero" });
-    const peer = new Node({ cluster: "drain-zero" });
+    const hub = new Node({ secret: "test", cluster: "drain-zero" });
+    const peer = new Node({ secret: "test", cluster: "drain-zero" });
 
     await hub.listen(url);
 
@@ -2072,8 +2075,8 @@ setTimeout(() => console.log("survived"), 500);
   test("draining aborts in-flight handlers", async (t) => {
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
-    const hub = new Node({ cluster: "drain-abort" });
-    const peer = new Node({ cluster: "drain-abort" });
+    const hub = new Node({ secret: "test", cluster: "drain-abort" });
+    const peer = new Node({ secret: "test", cluster: "drain-abort" });
 
     await hub.listen(url);
 
@@ -2171,7 +2174,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("snapshot exposes seeds and discovery state", (t) => {
-    const node = new Node({
+    const node = new Node({ secret: "test",
       cluster: "obs-snapshot",
       seeds: ["tcp://127.0.0.1:1234", new URL("ws://127.0.0.1:5678")],
     });
@@ -2190,8 +2193,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("snapshot reports connected links", async (t) => {
-    const hub = new Node({ cluster: "obs-link-info" });
-    const peer = new Node({ cluster: "obs-link-info" });
+    const hub = new Node({ secret: "test", cluster: "obs-link-info" });
+    const peer = new Node({ secret: "test", cluster: "obs-link-info" });
 
     t.after(() => {
       hub.close();
@@ -2211,7 +2214,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("emits link-up and link-down events", async (t) => {
-    const node = new Node({ cluster: "obs-link-events" });
+    const node = new Node({ secret: "test", cluster: "obs-link-events" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -2233,7 +2236,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
 
     await waitFor(() => ups.length === 1);
@@ -2248,8 +2251,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("emits link-down with a bye reason when the peer closes", async (t) => {
-    const hub = new Node({ cluster: "bye-reason" });
-    const peer = new Node({ cluster: "bye-reason" });
+    const hub = new Node({ secret: "test", cluster: "bye-reason" });
+    const peer = new Node({ secret: "test", cluster: "bye-reason" });
     const port = await freePort();
 
     t.after(() => {
@@ -2276,7 +2279,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("closes an outbound link with a peer id mismatch message", async (t) => {
-    const node = new Node({ cluster: "peer-id-mismatch" });
+    const node = new Node({ secret: "test", cluster: "peer-id-mismatch" });
     const { port1, port2 } = new MessageChannel();
     const internals = node as unknown as {
       attachLink: (link: LinkPort, expected?: string) => void;
@@ -2302,7 +2305,7 @@ setTimeout(() => console.log("survived"), 500);
       from: "other-peer",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "other-peer"),
+      token: signToken("test", "other-peer"),
     });
 
     assert.equal(
@@ -2312,7 +2315,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("reports a failed hello as a handshake failure", (t) => {
-    const node = new Node({ cluster: "hello-failure" });
+    const node = new Node({ secret: "test", cluster: "hello-failure" });
     const { port1, port2 } = new MessageChannel();
     const hello = NodeLink.prototype.hello;
     const close = NodeLink.prototype.close;
@@ -2345,8 +2348,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("close emits link-down for an outbound link", async (t) => {
-    const hub = new Node({ cluster: "close-outbound-hub" });
-    const peer = new Node({ cluster: "close-outbound-hub" });
+    const hub = new Node({ secret: "test", cluster: "close-outbound-hub" });
+    const peer = new Node({ secret: "test", cluster: "close-outbound-hub" });
 
     t.after(() => {
       hub.close();
@@ -2369,8 +2372,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("emits member-up and member-down events", async (t) => {
-    const hub = new Node({ cluster: "obs-member-events" });
-    const peer = new Node({ cluster: "obs-member-events" });
+    const hub = new Node({ secret: "test", cluster: "obs-member-events" });
+    const peer = new Node({ secret: "test", cluster: "obs-member-events" });
 
     t.after(() => {
       hub.close();
@@ -2416,7 +2419,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("call rejects with cancelled when the signal aborts", async (t) => {
-    const node = new Node({ cluster: "cancel-call" });
+    const node = new Node({ secret: "test", cluster: "cancel-call" });
 
     t.after(() => node.close());
 
@@ -2439,8 +2442,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("propagates cancellation to the remote handler", async (t) => {
-    const a = new Node({ cluster: "cancel-remote-a" });
-    const b = new Node({ cluster: "cancel-remote-a" });
+    const a = new Node({ secret: "test", cluster: "cancel-remote-a" });
+    const b = new Node({ secret: "test", cluster: "cancel-remote-a" });
     const { port1, port2 } = new MessageChannel();
     let seen: { from: string; signal: AbortSignal } | undefined;
 
@@ -2483,8 +2486,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("aborts the handler signal when the inbound call times out", async (t) => {
-    const a = new Node({ cluster: "inbound-timeout" });
-    const b = new Node({ cluster: "inbound-timeout" });
+    const a = new Node({ secret: "test", cluster: "inbound-timeout" });
+    const b = new Node({ secret: "test", cluster: "inbound-timeout" });
     const { port1, port2 } = new MessageChannel();
     let seen: AbortSignal | undefined;
 
@@ -2520,8 +2523,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("starts inbound handlers in arrival order and runs them concurrently", async (t) => {
-    const a = new Node({ cluster: "inbound-order" });
-    const b = new Node({ cluster: "inbound-order" });
+    const a = new Node({ secret: "test", cluster: "inbound-order" });
+    const b = new Node({ secret: "test", cluster: "inbound-order" });
     const { port1, port2 } = new MessageChannel();
     const order: string[] = [];
     let release!: () => void;
@@ -2568,8 +2571,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("does not abort the handler signal after a successful return", async (t) => {
-    const a = new Node({ cluster: "inbound-signal" });
-    const b = new Node({ cluster: "inbound-signal" });
+    const a = new Node({ secret: "test", cluster: "inbound-signal" });
+    const b = new Node({ secret: "test", cluster: "inbound-signal" });
     const { port1, port2 } = new MessageChannel();
     let signal: AbortSignal | undefined;
     let aborts = 0;
@@ -2610,7 +2613,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("callAll rejects with cancelled when the signal aborts", async (t) => {
-    const node = new Node({ cluster: "cancel-call-all" });
+    const node = new Node({ secret: "test", cluster: "cancel-call-all" });
 
     t.after(() => node.close());
 
@@ -2639,8 +2642,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("leave removes a member and closes its link", async (t) => {
-    const hub = new Node({ cluster: "leave-hub" });
-    const peer = new Node({ cluster: "leave-hub" });
+    const hub = new Node({ secret: "test", cluster: "leave-hub" });
+    const peer = new Node({ secret: "test", cluster: "leave-hub" });
 
     t.after(() => {
       hub.close();
@@ -2677,8 +2680,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("rejects calls that exceed the per-link in-flight limit", async (t) => {
-    const a = new Node({ cluster: "bp-a", maxInflight: 1 });
-    const b = new Node({ cluster: "bp-a" });
+    const a = new Node({ secret: "test", cluster: "bp-a", maxInflight: 1 });
+    const b = new Node({ secret: "test", cluster: "bp-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -2721,8 +2724,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("addSeed dials the new seed and removeSeed forgets it", async (t) => {
-    const hub = new Node({ cluster: "seed-hub" });
-    const node = new Node({ cluster: "seed-hub" });
+    const hub = new Node({ secret: "test", cluster: "seed-hub" });
+    const node = new Node({ secret: "test", cluster: "seed-hub" });
 
     t.after(() => {
       hub.close();
@@ -2748,7 +2751,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("rejects invalid seeds and refuses removeSeed after close", (t) => {
-    const node = new Node({ cluster: "seed-validation" });
+    const node = new Node({ secret: "test", cluster: "seed-validation" });
 
     t.after(() => node.close());
 
@@ -2756,7 +2759,7 @@ setTimeout(() => console.log("survived"), 500);
       err.kind === "rejected" && err.code === "REJECTED";
 
     assert.throws(
-      () => new Node({ cluster: "seed-validation", seeds: ["not a url"] }),
+      () => new Node({ secret: "test", cluster: "seed-validation", seeds: ["not a url"] }),
       rejected,
     );
     assert.throws(() => node.addSeed("not a url"), rejected);
@@ -2771,8 +2774,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("keeps redundant explicit links to the same peer", async (t) => {
-    const a = new Node({ cluster: "redun-a" });
-    const b = new Node({ cluster: "redun-a" });
+    const a = new Node({ secret: "test", cluster: "redun-a" });
+    const b = new Node({ secret: "test", cluster: "redun-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
 
@@ -2800,8 +2803,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("passes the publisher nodeId to subscribers", async (t) => {
-    const a = new Node({ cluster: "from-a" });
-    const b = new Node({ cluster: "from-a" });
+    const a = new Node({ secret: "test", cluster: "from-a" });
+    const b = new Node({ secret: "test", cluster: "from-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -2823,8 +2826,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("delivers locally but not remotely when the payload is not encodable", async (t) => {
-    const a = new Node({ cluster: "publish-a" });
-    const b = new Node({ cluster: "publish-a" });
+    const a = new Node({ secret: "test", cluster: "publish-a" });
+    const b = new Node({ secret: "test", cluster: "publish-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -2870,8 +2873,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("call rejects arguments that cannot round-trip", async (t) => {
-    const a = new Node({ cluster: "codec-a" });
-    const b = new Node({ cluster: "codec-a" });
+    const a = new Node({ secret: "test", cluster: "codec-a" });
+    const b = new Node({ secret: "test", cluster: "codec-a" });
 
     t.after(() => {
       a.close();
@@ -2898,9 +2901,9 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("routes to another link after the first link closes", async (t) => {
-    const a = new Node({ cluster: "failover-a" });
-    const b = new Node({ cluster: "failover-a" });
-    const c = new Node({ cluster: "failover-a" });
+    const a = new Node({ secret: "test", cluster: "failover-a" });
+    const b = new Node({ secret: "test", cluster: "failover-a" });
+    const c = new Node({ secret: "test", cluster: "failover-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
 
@@ -2950,9 +2953,9 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("balances calls across links serving the same service", async (t) => {
-    const a = new Node({ cluster: "balance-a" });
-    const b = new Node({ cluster: "balance-a" });
-    const c = new Node({ cluster: "balance-a" });
+    const a = new Node({ secret: "test", cluster: "balance-a" });
+    const b = new Node({ secret: "test", cluster: "balance-a" });
+    const c = new Node({ secret: "test", cluster: "balance-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
 
@@ -3015,9 +3018,9 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("does not retry a sent call when the serving link closes", async (t) => {
-    const a = new Node({ cluster: "retry-a" });
-    const b = new Node({ cluster: "retry-a" });
-    const c = new Node({ cluster: "retry-a" });
+    const a = new Node({ secret: "test", cluster: "retry-a" });
+    const b = new Node({ secret: "test", cluster: "retry-a" });
+    const c = new Node({ secret: "test", cluster: "retry-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
     let cCalls = 0;
@@ -3072,9 +3075,9 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("does not retry on a service error", async (t) => {
-    const a = new Node({ cluster: "no-retry-a" });
-    const b = new Node({ cluster: "no-retry-a" });
-    const c = new Node({ cluster: "no-retry-a" });
+    const a = new Node({ secret: "test", cluster: "no-retry-a" });
+    const b = new Node({ secret: "test", cluster: "no-retry-a" });
+    const c = new Node({ secret: "test", cluster: "no-retry-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
 
@@ -3129,8 +3132,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("keeps an instance while another link to the same node is open", async (t) => {
-    const a = new Node({ cluster: "union-a" });
-    const b = new Node({ cluster: "union-a" });
+    const a = new Node({ secret: "test", cluster: "union-a" });
+    const b = new Node({ secret: "test", cluster: "union-a" });
     const first = new MessageChannel();
     const second = new MessageChannel();
 
@@ -3173,8 +3176,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("watch unsubscribe stops delivery", async (t) => {
-    const a = new Node({ cluster: "watch-unsubscribe-a" });
-    const b = new Node({ cluster: "watch-unsubscribe-a" });
+    const a = new Node({ secret: "test", cluster: "watch-unsubscribe-a" });
+    const b = new Node({ secret: "test", cluster: "watch-unsubscribe-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -3213,8 +3216,8 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(observed, 0);
   });
   test("registers a service after attach", { timeout: 1000 }, async (t) => {
-    const a = new Node({ cluster: "late-register-a" });
-    const b = new Node({ cluster: "late-register-a" });
+    const a = new Node({ secret: "test", cluster: "late-register-a" });
+    const b = new Node({ secret: "test", cluster: "late-register-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -3236,8 +3239,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("publishes after attach", { timeout: 1000 }, async (t) => {
-    const a = new Node({ cluster: "late-publish-a" });
-    const b = new Node({ cluster: "late-publish-a" });
+    const a = new Node({ secret: "test", cluster: "late-publish-a" });
+    const b = new Node({ secret: "test", cluster: "late-publish-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -3268,8 +3271,8 @@ setTimeout(() => console.log("survived"), 500);
     ] as const;
 
     for (const [first, second] of pairs) {
-      const a = new Node({ cluster: `duplicate-${first}-a` });
-      const b = new Node({ cluster: `duplicate-${first}-a` });
+      const a = new Node({ secret: "test", cluster: `duplicate-${first}-a` });
+      const b = new Node({ secret: "test", cluster: `duplicate-${first}-a` });
       const { port1, port2 } = new MessageChannel();
 
       t.after(() => {
@@ -3295,7 +3298,7 @@ setTimeout(() => console.log("survived"), 500);
       timeout: 1000,
     },
     async (t) => {
-      const node = new Node({ cluster: "closed-port-cleanup" });
+      const node = new Node({ secret: "test", cluster: "closed-port-cleanup" });
       const { port1, port2 } = new MessageChannel();
 
       t.after(() => {
@@ -3313,7 +3316,7 @@ setTimeout(() => console.log("survived"), 500);
   );
 
   test("attach cleans up when the initial hello fails", (t) => {
-    const node = new Node({ cluster: "hello-fail-cleanup" });
+    const node = new Node({ secret: "test", cluster: "hello-fail-cleanup" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -3351,8 +3354,8 @@ setTimeout(() => console.log("survived"), 500);
 for (const protocol of ["tcp", "ws"] as const) {
   describe(`Node ${protocol.toUpperCase()}`, () => {
     test("listen and connect return the node", async (t) => {
-      const hub = new Node({ cluster: `${protocol}-return-hub` });
-      const peer = new Node({ cluster: `${protocol}-return-hub` });
+      const hub = new Node({ secret: "test", cluster: `${protocol}-return-hub` });
+      const peer = new Node({ secret: "test", cluster: `${protocol}-return-hub` });
 
       t.after(() => {
         hub.close();
@@ -3366,8 +3369,8 @@ for (const protocol of ["tcp", "ws"] as const) {
       "calls a service registered on the connected peer",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-call-hub` });
-        const peer = new Node({ cluster: `${protocol}-call-hub` });
+        const hub = new Node({ secret: "test", cluster: `${protocol}-call-hub` });
+        const peer = new Node({ secret: "test", cluster: `${protocol}-call-hub` });
 
         t.after(() => {
           hub.close();
@@ -3391,11 +3394,11 @@ for (const protocol of ["tcp", "ws"] as const) {
       "calls a service registered on the listening node",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({
+        const hub = new Node({ secret: "test",
           cluster: `${protocol}-host-hub`,
           callTimeout: 500,
         });
-        const peer = new Node({
+        const peer = new Node({ secret: "test",
           cluster: `${protocol}-host-hub`,
           callTimeout: 500,
         });
@@ -3463,8 +3466,8 @@ for (const protocol of ["tcp", "ws"] as const) {
     );
 
     test("publishes from the peer to the hub", { timeout: 3000 }, async (t) => {
-      const hub = new Node({ cluster: `${protocol}-publish-hub` });
-      const peer = new Node({ cluster: `${protocol}-publish-hub` });
+      const hub = new Node({ secret: "test", cluster: `${protocol}-publish-hub` });
+      const peer = new Node({ secret: "test", cluster: `${protocol}-publish-hub` });
 
       t.after(() => {
         hub.close();
@@ -3492,8 +3495,8 @@ for (const protocol of ["tcp", "ws"] as const) {
       "delivers locally but not remotely when the payload is not encodable",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-circular-hub` });
-        const peer = new Node({ cluster: `${protocol}-circular-hub` });
+        const hub = new Node({ secret: "test", cluster: `${protocol}-circular-hub` });
+        const peer = new Node({ secret: "test", cluster: `${protocol}-circular-hub` });
 
         t.after(() => {
           hub.close();
@@ -3534,8 +3537,8 @@ for (const protocol of ["tcp", "ws"] as const) {
       "delivers locally but not remotely when the payload exceeds the envelope limit",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-oversize-hub` });
-        const peer = new Node({ cluster: `${protocol}-oversize-hub` });
+        const hub = new Node({ secret: "test", cluster: `${protocol}-oversize-hub` });
+        const peer = new Node({ secret: "test", cluster: `${protocol}-oversize-hub` });
 
         t.after(() => {
           hub.close();
@@ -3573,8 +3576,8 @@ for (const protocol of ["tcp", "ws"] as const) {
       "returns the bound address when listening on port 0",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-ephemeral` });
-        const peer = new Node({ cluster: `${protocol}-ephemeral` });
+        const hub = new Node({ secret: "test", cluster: `${protocol}-ephemeral` });
+        const peer = new Node({ secret: "test", cluster: `${protocol}-ephemeral` });
 
         t.after(() => {
           hub.close();
@@ -3600,8 +3603,8 @@ for (const protocol of ["tcp", "ws"] as const) {
     );
 
     test("accepts a url object", { timeout: 3000 }, async (t) => {
-      const hub = new Node({ cluster: `${protocol}-url-hub` });
-      const peer = new Node({ cluster: `${protocol}-url-hub` });
+      const hub = new Node({ secret: "test", cluster: `${protocol}-url-hub` });
+      const peer = new Node({ secret: "test", cluster: `${protocol}-url-hub` });
       const port = await freePort();
       const url = `${protocol}://127.0.0.1:${port}`;
 
@@ -3624,7 +3627,7 @@ for (const protocol of ["tcp", "ws"] as const) {
     });
 
     test("listen rejects a malformed url", async (t) => {
-      const node = new Node({ cluster: `${protocol}-invalid-listen` });
+      const node = new Node({ secret: "test", cluster: `${protocol}-invalid-listen` });
 
       t.after(() => node.close());
 
@@ -3640,7 +3643,7 @@ for (const protocol of ["tcp", "ws"] as const) {
       "connect rejects when nothing listens",
       { timeout: 3000 },
       async (t) => {
-        const node = new Node({ cluster: `${protocol}-refused` });
+        const node = new Node({ secret: "test", cluster: `${protocol}-refused` });
         const port = await freePort();
 
         t.after(() => node.close());
@@ -3656,8 +3659,8 @@ for (const protocol of ["tcp", "ws"] as const) {
       "close stops listening and rejects later calls",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-close-hub` });
-        const peer = new Node({ cluster: `${protocol}-close-hub` });
+        const hub = new Node({ secret: "test", cluster: `${protocol}-close-hub` });
+        const peer = new Node({ secret: "test", cluster: `${protocol}-close-hub` });
 
         t.after(() => peer.close());
 
@@ -3685,8 +3688,8 @@ for (const protocol of ["tcp", "ws"] as const) {
       "falls back to a remote method when the local one is missing",
       { timeout: 3000 },
       async (t) => {
-        const hub = new Node({ cluster: `${protocol}-fallback-hub` });
-        const peer = new Node({ cluster: `${protocol}-fallback-hub` });
+        const hub = new Node({ secret: "test", cluster: `${protocol}-fallback-hub` });
+        const peer = new Node({ secret: "test", cluster: `${protocol}-fallback-hub` });
 
         t.after(() => peer.close());
         t.after(() => hub.close());
@@ -3719,7 +3722,7 @@ describe("Node transport and mesh", () => {
     "connect turns a wss url into a websocket client",
     { timeout: 3000 },
     async (t) => {
-      const node = new Node({ cluster: "wss-client" });
+      const node = new Node({ secret: "test", cluster: "wss-client" });
 
       t.after(() => node.close());
 
@@ -3731,7 +3734,7 @@ describe("Node transport and mesh", () => {
   );
 
   test("tcp listen rejects paths and attached http servers", async (t) => {
-    const node = new Node({ cluster: "tcp-reject" });
+    const node = new Node({ secret: "test", cluster: "tcp-reject" });
     const http = createHttpServer();
 
     t.after(() => node.close());
@@ -3752,7 +3755,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("listen failure detaches from an attached http server", async (t) => {
-    const node = new Node({ cluster: "attach-failure" });
+    const node = new Node({ secret: "test", cluster: "attach-failure" });
     const http = createHttpServer();
 
     t.after(() => node.close());
@@ -3769,7 +3772,7 @@ describe("Node transport and mesh", () => {
 
   test("close during listen releases the bound server", async (t) => {
     const port = await freePort();
-    const node = new Node({ cluster: "listen-close" });
+    const node = new Node({ secret: "test", cluster: "listen-close" });
 
     t.after(() => node.close());
 
@@ -3802,9 +3805,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("connect racing with close rejects without leaving a client", async (t) => {
-    const peer = new Node({ cluster: "node" });
+    const peer = new Node({ secret: "test", cluster: "node" });
     const { port } = await peer.listen("tcp://127.0.0.1:0");
-    const node = new Node({ cluster: "node" });
+    const node = new Node({ secret: "test", cluster: "node" });
 
     t.after(() => {
       peer.close();
@@ -3828,7 +3831,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("registrations lists what the node provides", async (t) => {
-    const node = new Node({ cluster: "node" });
+    const node = new Node({ secret: "test", cluster: "node" });
 
     t.after(() => node.close());
 
@@ -3842,9 +3845,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("closing an established link twice tears it down once", async (t) => {
-    const a = new Node({ cluster: "node" });
+    const a = new Node({ secret: "test", cluster: "node" });
     const { port } = await a.listen("tcp://127.0.0.1:0");
-    const b = new Node({
+    const b = new Node({ secret: "test",
       cluster: "node",
       seeds: [`tcp://127.0.0.1:${port}`],
     });
@@ -3867,7 +3870,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("repeated advertise keeps a single self member", async (t) => {
-    const node = new Node({ cluster: "advertise-dedupe" });
+    const node = new Node({ secret: "test", cluster: "advertise-dedupe" });
 
     t.after(() => node.close());
 
@@ -3888,7 +3891,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("multicast failure emits an error without a listen", async (t) => {
-    const node = new Node({
+    const node = new Node({ secret: "test",
       cluster: "multicast-fail",
       multicast: { group: "not-an-ip" },
     });
@@ -3906,8 +3909,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("snapshot reports links and services", async (t) => {
-    const hub = new Node({ cluster: "snapshot-hub" });
-    const peer = new Node({ cluster: "snapshot-hub" });
+    const hub = new Node({ secret: "test", cluster: "snapshot-hub" });
+    const peer = new Node({ secret: "test", cluster: "snapshot-hub" });
 
     t.after(() => {
       hub.close();
@@ -3962,8 +3965,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("snapshot distinguishes websocket links", async (t) => {
-    const hub = new Node({ cluster: "snapshot-ws-hub" });
-    const peer = new Node({ cluster: "snapshot-ws-hub" });
+    const hub = new Node({ secret: "test", cluster: "snapshot-ws-hub" });
+    const peer = new Node({ secret: "test", cluster: "snapshot-ws-hub" });
 
     t.after(() => {
       hub.close();
@@ -3990,7 +3993,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("rejects wss listen without tls options", async () => {
-    const node = new Node({ cluster: "wss-no-tls" });
+    const node = new Node({ secret: "test", cluster: "wss-no-tls" });
 
     await assert.rejects(
       node.listen("wss://127.0.0.1:0"),
@@ -4003,7 +4006,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("listens on wss with tls options", async (t) => {
-    const node = new Node({ cluster: "wss-tls" });
+    const node = new Node({ secret: "test", cluster: "wss-tls" });
 
     t.after(() => node.close());
 
@@ -4028,8 +4031,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("connects to wss with a custom ca", async (t) => {
-    const hub = new Node({ cluster: "wss-ca-hub" });
-    const peer = new Node({ cluster: "wss-ca-hub" });
+    const hub = new Node({ secret: "test", cluster: "wss-ca-hub" });
+    const peer = new Node({ secret: "test", cluster: "wss-ca-hub" });
 
     t.after(() => {
       hub.close();
@@ -4055,9 +4058,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("delivers a publish once across a mesh", async (t) => {
-    const a = new Node({ cluster: "mesh" });
-    const b = new Node({ cluster: "mesh" });
-    const c = new Node({ cluster: "mesh" });
+    const a = new Node({ secret: "test", cluster: "mesh" });
+    const b = new Node({ secret: "test", cluster: "mesh" });
+    const c = new Node({ secret: "test", cluster: "mesh" });
     const ab = new MessageChannel();
     const bc = new MessageChannel();
     const ca = new MessageChannel();
@@ -4114,8 +4117,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("drops a member when the peer leaves", async (t) => {
-    const host = new Node({ cluster: "bye-host" });
-    const peer = new Node({ cluster: "bye-host" });
+    const host = new Node({ secret: "test", cluster: "bye-host" });
+    const peer = new Node({ secret: "test", cluster: "bye-host" });
 
     t.after(() => {
       host.close();
@@ -4148,8 +4151,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("connecting to the same address twice reuses one outbound client", async (t) => {
-    const hub = new Node({ cluster: "connect-twice" });
-    const peer = new Node({ cluster: "connect-twice" });
+    const hub = new Node({ secret: "test", cluster: "connect-twice" });
+    const peer = new Node({ secret: "test", cluster: "connect-twice" });
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
     let ups = 0;
@@ -4178,7 +4181,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("rejects a seed that points back at the node itself", async (t) => {
-    const node = new Node({ cluster: "self-seed" });
+    const node = new Node({ secret: "test", cluster: "self-seed" });
     let ups = 0;
     let attaches = 0;
     const target = node as unknown as {
@@ -4217,7 +4220,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("dedupe closes dialed links with a duplicate link message", (t) => {
-    const node = new Node({ cluster: "dedupe-message" });
+    const node = new Node({ secret: "test", cluster: "dedupe-message" });
     const internals = node as unknown as {
       attachLink: (link: LinkPort, expected?: string, addr?: string) => void;
       dropDialed: (link: NodeLink) => void;
@@ -4249,8 +4252,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("leave drops the outbound client instead of letting it reconnect", async (t) => {
-    const hub = new Node({ cluster: "leave-outbound" });
-    const peer = new Node({ cluster: "leave-outbound" });
+    const hub = new Node({ secret: "test", cluster: "leave-outbound" });
+    const peer = new Node({ secret: "test", cluster: "leave-outbound" });
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
     let ups = 0;
@@ -4286,8 +4289,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("leave lets discovery dial the seed again", async (t) => {
-    const hub = new Node({ cluster: "leave-seed" });
-    const peer = new Node({ cluster: "leave-seed" });
+    const hub = new Node({ secret: "test", cluster: "leave-seed" });
+    const peer = new Node({ secret: "test", cluster: "leave-seed" });
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
     let ups = 0;
@@ -4314,8 +4317,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("removeSeed drops the connection it was maintaining", async (t) => {
-    const hub = new Node({ cluster: "seed-drop" });
-    const peer = new Node({ cluster: "seed-drop" });
+    const hub = new Node({ secret: "test", cluster: "seed-drop" });
+    const peer = new Node({ secret: "test", cluster: "seed-drop" });
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
 
@@ -4340,7 +4343,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("ws and wss default to ports 80 and 443", async (t) => {
-    const node = new Node({ cluster: "default-ports" });
+    const node = new Node({ secret: "test", cluster: "default-ports" });
 
     t.after(() => node.close());
 
@@ -4361,9 +4364,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("honors a configured hop limit", async (t) => {
-    const a = new Node({ cluster: "hops", maxHops: 1 });
-    const b = new Node({ cluster: "hops" });
-    const c = new Node({ cluster: "hops" });
+    const a = new Node({ secret: "test", cluster: "hops", maxHops: 1 });
+    const b = new Node({ secret: "test", cluster: "hops" });
+    const c = new Node({ secret: "test", cluster: "hops" });
     const ab = new MessageChannel();
     const bc = new MessageChannel();
 
@@ -4397,9 +4400,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("a call may raise its hop budget above the configured limit", async (t) => {
-    const a = new Node({ cluster: "hops-up", maxHops: 1 });
-    const b = new Node({ cluster: "hops-up", maxHops: 1 });
-    const c = new Node({ cluster: "hops-up", maxHops: 1 });
+    const a = new Node({ secret: "test", cluster: "hops-up", maxHops: 1 });
+    const b = new Node({ secret: "test", cluster: "hops-up", maxHops: 1 });
+    const c = new Node({ secret: "test", cluster: "hops-up", maxHops: 1 });
     const ab = new MessageChannel();
     const bc = new MessageChannel();
 
@@ -4435,9 +4438,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("a call may lower its hop budget", async (t) => {
-    const a = new Node({ cluster: "hops-down" });
-    const b = new Node({ cluster: "hops-down" });
-    const c = new Node({ cluster: "hops-down" });
+    const a = new Node({ secret: "test", cluster: "hops-down" });
+    const b = new Node({ secret: "test", cluster: "hops-down" });
+    const c = new Node({ secret: "test", cluster: "hops-down" });
     const ab = new MessageChannel();
     const bc = new MessageChannel();
 
@@ -4473,7 +4476,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("rejects an invalid hop budget", async (t) => {
-    const node = new Node({ cluster: "hops-invalid" });
+    const node = new Node({ secret: "test", cluster: "hops-invalid" });
 
     t.after(() => node.close());
 
@@ -4494,9 +4497,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("calls and collects a node behind an intermediate node", async (t) => {
-    const a = new Node({ cluster: "chain" });
-    const b = new Node({ cluster: "chain" });
-    const c = new Node({ cluster: "chain" });
+    const a = new Node({ secret: "test", cluster: "chain" });
+    const b = new Node({ secret: "test", cluster: "chain" });
+    const c = new Node({ secret: "test", cluster: "chain" });
     const ab = new MessageChannel();
     const bc = new MessageChannel();
     let calls = 0;
@@ -4548,8 +4551,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("rejects a call to a node that serves nothing", async (t) => {
-    const a = new Node({ cluster: "chain-missing" });
-    const b = new Node({ cluster: "chain-missing" });
+    const a = new Node({ secret: "test", cluster: "chain-missing" });
+    const b = new Node({ secret: "test", cluster: "chain-missing" });
     const channel = new MessageChannel();
 
     t.after(() => {
@@ -4577,8 +4580,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("callAll invokes local and remote instances and dedupes by peer", async (t) => {
-    const local = new Node({ cluster: "collect-local" });
-    const remote = new Node({ cluster: "collect-local" });
+    const local = new Node({ secret: "test", cluster: "collect-local" });
+    const remote = new Node({ secret: "test", cluster: "collect-local" });
 
     t.after(() => {
       local.close();
@@ -4618,8 +4621,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("listens on a websocket path and advertises it", async (t) => {
-    const provider = new Node({ cluster: "ws-path-provider" });
-    const consumer = new Node({ cluster: "ws-path-provider" });
+    const provider = new Node({ secret: "test", cluster: "ws-path-provider" });
+    const consumer = new Node({ secret: "test", cluster: "ws-path-provider" });
     const http = createHttpServer((_request, response) => response.end("ok"));
     const port = await freePort();
 
@@ -4672,7 +4675,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("callAll rejects after close", async () => {
-    const node = new Node({ cluster: "collect-closed" });
+    const node = new Node({ secret: "test", cluster: "collect-closed" });
 
     node.close();
 
@@ -4684,7 +4687,7 @@ describe("Node transport and mesh", () => {
 
   test("seeds dial peers for a client that never listens", async (t) => {
     const port = await freePort();
-    const seed = new Node({ cluster: "seed-client" });
+    const seed = new Node({ secret: "test", cluster: "seed-client" });
 
     t.after(() => seed.close());
 
@@ -4692,7 +4695,7 @@ describe("Node transport and mesh", () => {
 
     await seed.listen(`tcp://127.0.0.1:${port}`);
 
-    const node = new Node({
+    const node = new Node({ secret: "test",
       cluster: "seed-client",
       seeds: [`tcp://127.0.0.1:${port}`],
     });
@@ -4719,12 +4722,12 @@ describe("Node transport and mesh", () => {
     const seedPort = await freePort();
     const leftPort = await freePort();
     const rightPort = await freePort();
-    const seed = new Node({ cluster: "mesh-seed" });
-    const left = new Node({
+    const seed = new Node({ secret: "test", cluster: "mesh-seed" });
+    const left = new Node({ secret: "test",
       cluster: "mesh-seed",
       seeds: [`tcp://127.0.0.1:${seedPort}`],
     });
-    const right = new Node({
+    const right = new Node({ secret: "test",
       cluster: "mesh-seed",
       seeds: [`tcp://127.0.0.1:${seedPort}`],
     });
@@ -4762,8 +4765,8 @@ describe("Node transport and mesh", () => {
   test("keeps one link when both peers seed each other", async (t) => {
     const leftPort = await freePort();
     const rightPort = await freePort();
-    const left = new Node({ cluster: "dedupe-left" });
-    const right = new Node({ cluster: "dedupe-left" });
+    const left = new Node({ secret: "test", cluster: "dedupe-left" });
+    const right = new Node({ secret: "test", cluster: "dedupe-left" });
 
     t.after(() => {
       left.close();
@@ -4814,8 +4817,8 @@ describe("Node transport and mesh", () => {
     const dir = await mkdtemp(join(tmpdir(), "swarm-dedupe-unix-"));
     const cluster = `dedupe-unix-${Date.now()}`;
     const port = await freePort();
-    const a = new Node({ cluster, discovery: { dir, interval: 20 } });
-    const b = new Node({ cluster, discovery: { dir, interval: 20 } });
+    const a = new Node({ secret: "test", cluster, discovery: { dir, interval: 20 } });
+    const b = new Node({ secret: "test", cluster, discovery: { dir, interval: 20 } });
 
     t.after(() => {
       a.close();
@@ -4852,8 +4855,8 @@ describe("Node transport and mesh", () => {
         interface: "127.0.0.1",
       },
     };
-    const consumer = new Node({ cluster: "multicast", ...options });
-    const provider = new Node({ cluster: "multicast", ...options });
+    const consumer = new Node({ secret: "test", cluster: "multicast", ...options });
+    const provider = new Node({ secret: "test", cluster: "multicast", ...options });
 
     t.after(() => {
       consumer.close();
@@ -4888,7 +4891,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("tcp advertise does not inherit a websocket listen path", async (t) => {
-    const provider = new Node({ cluster: "mixed-advertise" });
+    const provider = new Node({ secret: "test", cluster: "mixed-advertise" });
     const http = createHttpServer();
     const port = await freePort();
 
@@ -4913,7 +4916,7 @@ describe("Node transport and mesh", () => {
 
   test("listen advertises the configured address", async (t) => {
     const port = await freePort();
-    const node = new Node({ cluster: "advertise-on" });
+    const node = new Node({ secret: "test", cluster: "advertise-on" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -4957,7 +4960,7 @@ describe("Node transport and mesh", () => {
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
 
     assert.deepEqual(await learned, [
@@ -4970,7 +4973,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("listen rejects an undialable advertise address", async (t) => {
-    const node = new Node({ cluster: "advertise-invalid" });
+    const node = new Node({ secret: "test", cluster: "advertise-invalid" });
 
     t.after(() => node.close());
 
@@ -5005,7 +5008,7 @@ describe("Node transport and mesh", () => {
     ];
 
     for (const item of cases) {
-      const node = new Node({ cluster: item.cluster });
+      const node = new Node({ secret: "test", cluster: item.cluster });
       const { port1, port2 } = new MessageChannel();
 
       try {
@@ -5043,7 +5046,7 @@ describe("Node transport and mesh", () => {
           from: "ghost",
           version: protocolVersion,
           startup: 1,
-          token: signToken("", "ghost"),
+          token: signToken("test", "ghost"),
         });
 
         assert.deepEqual(await learned, [
@@ -5062,7 +5065,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("listen does not advertise without options", async (t) => {
-    const node = new Node({ cluster: "advertise-off" });
+    const node = new Node({ secret: "test", cluster: "advertise-off" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -5091,17 +5094,17 @@ describe("Node transport and mesh", () => {
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
 
     assert.deepEqual(await learned, []);
   });
 
   test("a passive node does not dial the members it learns", async (t) => {
-    const hub = new Node({ cluster: "passive-dial" });
-    const target = new Node({ cluster: "passive-dial" });
-    const passive = new Node({ cluster: "passive-dial", passive: "leaf" });
-    const active = new Node({ cluster: "passive-dial" });
+    const hub = new Node({ secret: "test", cluster: "passive-dial" });
+    const target = new Node({ secret: "test", cluster: "passive-dial" });
+    const passive = new Node({ secret: "test", cluster: "passive-dial", passive: "leaf" });
+    const active = new Node({ secret: "test", cluster: "passive-dial" });
 
     t.after(() => {
       hub.close();
@@ -5135,8 +5138,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("a passive node serves its services without keeping the cluster table", async (t) => {
-    const passive = new Node({ cluster: "passive-table", passive: "leaf" });
-    const caller = new Node({ cluster: "passive-table" });
+    const passive = new Node({ secret: "test", cluster: "passive-table", passive: "leaf" });
+    const caller = new Node({ secret: "test", cluster: "passive-table" });
 
     t.after(() => {
       passive.close();
@@ -5173,8 +5176,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("a passive node calls back the node that called it", async (t) => {
-    const passive = new Node({ cluster: "passive-callback", passive: "leaf" });
-    const caller = new Node({ cluster: "passive-callback" });
+    const passive = new Node({ secret: "test", cluster: "passive-callback", passive: "leaf" });
+    const caller = new Node({ secret: "test", cluster: "passive-callback" });
     const seen: string[] = [];
 
     t.after(() => {
@@ -5213,7 +5216,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("a hub never sends changes to a leaf link", async (t) => {
-    const node = new Node({ cluster: "relay-leaf" });
+    const node = new Node({ secret: "test", cluster: "relay-leaf" });
     const leaf = new FrameLink(node.nodeId, "socket");
     const active = new FrameLink(node.nodeId, "socket");
     const internals = node as unknown as { attachLink: (link: Link) => void };
@@ -5224,7 +5227,7 @@ describe("Node transport and mesh", () => {
       from,
       version: protocolVersion,
       startup: 1,
-      token: signToken("", from),
+      token: signToken("test", from),
     });
     const changes = (link: FrameLink) =>
       link.frames.filter((frame) => frame.message.t === "changes");
@@ -5257,7 +5260,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("a hub keeps sending changes to a ghost link", async (t) => {
-    const node = new Node({ cluster: "relay-ghost" });
+    const node = new Node({ secret: "test", cluster: "relay-ghost" });
     const ghost = new FrameLink(node.nodeId, "socket");
     const internals = node as unknown as { attachLink: (link: Link) => void };
 
@@ -5274,7 +5277,7 @@ describe("Node transport and mesh", () => {
       from: "ghost-node",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost-node"),
+      token: signToken("test", "ghost-node"),
     });
 
     serve(node, "svc", { ping: () => "pong" });
@@ -5287,13 +5290,13 @@ describe("Node transport and mesh", () => {
   });
 
   test("a ghost node learns the cluster and calls it without dialing", async (t) => {
-    const hub = new Node({ cluster: "ghost", callTimeout: 2000 });
-    const ghost = new Node({
+    const hub = new Node({ secret: "test", cluster: "ghost", callTimeout: 2000 });
+    const ghost = new Node({ secret: "test",
       cluster: "ghost",
       passive: "ghost",
       callTimeout: 2000,
     });
-    const other = new Node({ cluster: "ghost" });
+    const other = new Node({ secret: "test", cluster: "ghost" });
 
     t.after(() => {
       hub.close();
@@ -5338,7 +5341,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("a ghost node announces itself as passive", async (t) => {
-    const ghost = new Node({
+    const ghost = new Node({ secret: "test",
       cluster: "ghost-advertise",
       passive: "ghost",
     });
@@ -5357,7 +5360,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("peers ignores invalid or wildcard entries", async (t) => {
-    const node = new Node({ cluster: "peers-invalid" });
+    const node = new Node({ secret: "test", cluster: "peers-invalid" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -5397,7 +5400,7 @@ describe("Node transport and mesh", () => {
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
     port2.postMessage({
       t: "peers",
@@ -5419,9 +5422,9 @@ describe("Node transport and mesh", () => {
   test("routes a call through a client-only relay", async (t) => {
     const consumerPort = await freePort();
     const providerPort = await freePort();
-    const consumer = new Node({ cluster: "relay-consumer" });
-    const relay = new Node({ cluster: "relay-consumer" });
-    const provider = new Node({ cluster: "relay-consumer" });
+    const consumer = new Node({ secret: "test", cluster: "relay-consumer" });
+    const relay = new Node({ secret: "test", cluster: "relay-consumer" });
+    const provider = new Node({ secret: "test", cluster: "relay-consumer" });
 
     t.after(() => {
       consumer.close();
@@ -5465,7 +5468,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("rejects a forwarded call whose hop budget is exhausted", async (t) => {
-    const node = new Node({ cluster: "hop-budget" });
+    const node = new Node({ secret: "test", cluster: "hop-budget" });
     const { port1, port2 } = new MessageChannel();
     const up = new Promise<void>((resolve) =>
       node.watch("math", () => resolve()),
@@ -5494,7 +5497,7 @@ describe("Node transport and mesh", () => {
       from: "peer",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer"),
+      token: signToken("test", "peer"),
     });
     port2.postMessage({
       t: "changes",
@@ -5517,8 +5520,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("dial rejects a peer that does not match the advertised id", async (t) => {
-    const target = new Node({ cluster: "dial-identity-target" });
-    const node = new Node({ cluster: "dial-identity-target" });
+    const target = new Node({ secret: "test", cluster: "dial-identity-target" });
+    const node = new Node({ secret: "test", cluster: "dial-identity-target" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -5545,7 +5548,7 @@ describe("Node transport and mesh", () => {
       from: "ghost",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "ghost"),
+      token: signToken("test", "ghost"),
     });
     port2.postMessage({
       t: "peers",
@@ -5578,8 +5581,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("restores a member when the dial link reconnects", async (t) => {
-    const a = new Node({ cluster: "members-restore" });
-    const b = new Node({ cluster: "members-restore" });
+    const a = new Node({ secret: "test", cluster: "members-restore" });
+    const b = new Node({ secret: "test", cluster: "members-restore" });
     const internals = b as unknown as NodeInternals & {
       nodeLinks: unknown[];
     };
@@ -5646,8 +5649,8 @@ describe("Node transport and mesh", () => {
   test("discovers a same-machine peer over a unix socket", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "swarm-unix-node-"));
     const cluster = `unix-node-${Date.now()}`;
-    const a = new Node({ cluster, discovery: { dir, interval: 20 } });
-    const b = new Node({ cluster, discovery: { dir, interval: 20 } });
+    const a = new Node({ secret: "test", cluster, discovery: { dir, interval: 20 } });
+    const b = new Node({ secret: "test", cluster, discovery: { dir, interval: 20 } });
 
     t.after(() => {
       a.close();
@@ -5691,8 +5694,8 @@ describe("Node transport and mesh", () => {
   };
 
   test("attach emits link-up once per link", async (t) => {
-    const first = new Node({ cluster: "node" });
-    const second = new Node({ cluster: "node" });
+    const first = new Node({ secret: "test", cluster: "node" });
+    const second = new Node({ secret: "test", cluster: "node" });
     const { port1, port2 } = new MessageChannel();
     let firstCount = 0;
     let secondCount = 0;
@@ -5717,9 +5720,9 @@ describe("Node transport and mesh", () => {
   });
 
   test("unregister converges when it races the handshake", async (t) => {
-    const a = new Node({ cluster: "node" });
-    const b = new Node({ cluster: "node" });
-    const c = new Node({ cluster: "node" });
+    const a = new Node({ secret: "test", cluster: "node" });
+    const b = new Node({ secret: "test", cluster: "node" });
+    const c = new Node({ secret: "test", cluster: "node" });
     const ab = new MessageChannel();
     const bc = new MessageChannel();
 
@@ -5749,8 +5752,8 @@ describe("Node transport and mesh", () => {
   });
 
   test("relays a cancelled failure instead of timing out", async (t) => {
-    const first = new Node({ cluster: "node" });
-    const second = new Node({ cluster: "node" });
+    const first = new Node({ secret: "test", cluster: "node" });
+    const second = new Node({ secret: "test", cluster: "node" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -5779,7 +5782,7 @@ describe("Node transport and mesh", () => {
   });
 
   test("applies timeout configuration to attached links", (t) => {
-    const node = new Node({
+    const node = new Node({ secret: "test",
       cluster: "node",
       handshakeTimeout: 123,
       heartbeatInterval: 456,
@@ -5824,7 +5827,7 @@ describe("Node transport and mesh", () => {
       err.kind === "rejected" && err.code === "REJECTED";
 
     for (const callTimeout of [Infinity, NaN, 0, -1]) {
-      assert.throws(() => new Node({ cluster: "test", callTimeout }), timeout);
+      assert.throws(() => new Node({ secret: "test", cluster: "test", callTimeout }), timeout);
     }
 
     const heartbeat: [number | undefined, number | undefined][] = [
@@ -5840,38 +5843,38 @@ describe("Node transport and mesh", () => {
     for (const [heartbeatInterval, heartbeatTimeout] of heartbeat) {
       assert.throws(
         () =>
-          new Node({ cluster: "node", heartbeatInterval, heartbeatTimeout }),
+          new Node({ secret: "test", cluster: "node", heartbeatInterval, heartbeatTimeout }),
         timeout,
       );
     }
 
     for (const maxHops of [0, -1, 1.5, NaN, Infinity, 65]) {
-      assert.throws(() => new Node({ cluster: "node", maxHops }), hops);
+      assert.throws(() => new Node({ secret: "test", cluster: "node", maxHops }), hops);
     }
 
     for (const dialTtl of [0, -1, 1.5, NaN, Infinity]) {
-      assert.throws(() => new Node({ cluster: "node", dialTtl }), timeout);
+      assert.throws(() => new Node({ secret: "test", cluster: "node", dialTtl }), timeout);
     }
 
     for (const memberTtl of [0, -1, 1.5, NaN]) {
-      assert.throws(() => new Node({ cluster: "node", memberTtl }), timeout);
+      assert.throws(() => new Node({ secret: "test", cluster: "node", memberTtl }), timeout);
     }
 
     for (const key of ["handshakeTimeout", "maxInboundTimeout"] as const) {
       for (const value of [0, -1, NaN, Infinity]) {
         assert.throws(
-          () => new Node({ cluster: "node", [key]: value }),
+          () => new Node({ secret: "test", cluster: "node", [key]: value }),
           timeout,
         );
       }
     }
 
     for (const maxInflight of [0, -1, 1.5, NaN]) {
-      assert.throws(() => new Node({ cluster: "node", maxInflight }), rejected);
+      assert.throws(() => new Node({ secret: "test", cluster: "node", maxInflight }), rejected);
     }
 
     assert.throws(
-      () => new Node({ cluster: "node", passive: "spy" as unknown as "leaf" }),
+      () => new Node({ secret: "test", cluster: "node", passive: "spy" as unknown as "leaf" }),
       rejected,
     );
   });
@@ -5880,7 +5883,7 @@ describe("Node transport and mesh", () => {
     const script = `
 import { Node } from "./node.ts";
 
-const node = new Node({
+const node = new Node({ secret: "test",
   cluster: "no-error-listener",
   multicast: { group: "not-an-ip" },
 });
@@ -5908,7 +5911,7 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("connect rejects a url with a fragment", async (t) => {
-    const node = new Node({ cluster: "node" });
+    const node = new Node({ secret: "test", cluster: "node" });
 
     t.after(() => node.close());
 
@@ -5921,8 +5924,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("connect resolves only after the peer has authenticated", async (t) => {
-    const host = new Node({ cluster: "connect-ready" });
-    const peer = new Node({ cluster: "connect-ready" });
+    const host = new Node({ secret: "test", cluster: "connect-ready" });
+    const peer = new Node({ secret: "test", cluster: "connect-ready" });
     const { port } = await host.listen("tcp://127.0.0.1:0");
 
     const received = new Promise<unknown>((resolve) =>
@@ -5954,7 +5957,7 @@ setTimeout(() => console.log("survived"), 500);
       server.listen(port, "127.0.0.1", resolve),
     );
 
-    const node = new Node({ cluster: "connect-timeout", handshakeTimeout: 50 });
+    const node = new Node({ secret: "test", cluster: "connect-timeout", handshakeTimeout: 50 });
 
     t.after(() => {
       node.close();
@@ -5981,7 +5984,7 @@ setTimeout(() => console.log("survived"), 500);
       server.listen(port, "127.0.0.1", resolve),
     );
 
-    const node = new Node({ cluster: "connect-stop", handshakeTimeout: 50 });
+    const node = new Node({ secret: "test", cluster: "connect-stop", handshakeTimeout: 50 });
 
     t.after(() => {
       node.close();
@@ -6011,7 +6014,7 @@ setTimeout(() => console.log("survived"), 500);
       server.listen(port, "127.0.0.1", resolve),
     );
 
-    const node = new Node({ cluster: "connect-retry", handshakeTimeout: 50 });
+    const node = new Node({ secret: "test", cluster: "connect-retry", handshakeTimeout: 50 });
     const url = `tcp://127.0.0.1:${port}`;
     const timedOut = (err: SwarmError) => err.code === "HANDSHAKE_TIMEOUT";
 
@@ -6030,7 +6033,7 @@ setTimeout(() => console.log("survived"), 500);
     "routes calls and topics between workers",
     { timeout: 5000 },
     async (t) => {
-      const node = new Node({ cluster: "hub-routes", callTimeout: 2000 });
+      const node = new Node({ secret: "test", cluster: "hub-routes", callTimeout: 2000 });
       const server = createWorker("server", "hub-routes");
       const client = createWorker("client", "hub-routes");
       const serverNews: unknown[] = [];
@@ -6097,7 +6100,7 @@ setTimeout(() => console.log("survived"), 500);
     "closes only the link of the worker that exits",
     { timeout: 5000 },
     async (t) => {
-      const node = new Node({ cluster: "hub-exit", callTimeout: 1000 });
+      const node = new Node({ secret: "test", cluster: "hub-exit", callTimeout: 1000 });
       const server = createWorker("server", "hub-exit");
       const watcher = createWorker("watcher", "hub-exit");
 
@@ -6147,7 +6150,7 @@ setTimeout(() => console.log("survived"), 500);
     "keeps a registration made right after attach",
     { timeout: 5000 },
     async (t) => {
-      const node = new Node({ cluster: "hub-late", callTimeout: 1000 });
+      const node = new Node({ secret: "test", cluster: "hub-late", callTimeout: 1000 });
       const late = createWorker("late", "hub-late");
 
       t.after(async () => {
@@ -6174,7 +6177,7 @@ setTimeout(() => console.log("survived"), 500);
     "does not echo a worker's own service back",
     { timeout: 5000 },
     async (t) => {
-      const node = new Node({ cluster: "hub-echo", callTimeout: 1000 });
+      const node = new Node({ secret: "test", cluster: "hub-echo", callTimeout: 1000 });
       const worker = createWorker("self", "hub-echo");
       const ups: unknown[] = [];
 
@@ -6199,7 +6202,7 @@ setTimeout(() => console.log("survived"), 500);
   );
 
   test("close closes the links it owns", async (t) => {
-    const node = new Node({ cluster: "hub-own" });
+    const node = new Node({ secret: "test", cluster: "hub-own" });
     const links = (node as unknown as { nodeLinks: Array<{ link: NodeLink }> })
       .nodeLinks;
     const { port1, port2 } = new MessageChannel();
@@ -6226,8 +6229,8 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("drops a link from another cluster", async (t) => {
-    const hub = new Node({ cluster: "alpha" });
-    const other = new Node({ cluster: "beta" });
+    const hub = new Node({ secret: "test", cluster: "alpha" });
+    const other = new Node({ secret: "test", cluster: "beta" });
     const chan = new MessageChannel();
     const ups: unknown[] = [];
 
@@ -6251,9 +6254,9 @@ setTimeout(() => console.log("survived"), 500);
   });
 
   test("forwards the original publisher when relaying topics", async (t) => {
-    const hub = new Node({ cluster: "origin" });
-    const b = new Node({ cluster: "origin" });
-    const c = new Node({ cluster: "origin" });
+    const hub = new Node({ secret: "test", cluster: "origin" });
+    const b = new Node({ secret: "test", cluster: "origin" });
+    const c = new Node({ secret: "test", cluster: "origin" });
     const chanB = new MessageChannel();
     const chanC = new MessageChannel();
 

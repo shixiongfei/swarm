@@ -33,7 +33,7 @@ import type { CallResult } from "./router.ts";
 
 describe("Service", () => {
   test("registers when it has no dependency", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
 
     t.after(() => node.close());
 
@@ -50,7 +50,7 @@ describe("Service", () => {
   });
 
   test("primes before announcing the candidate", async (t) => {
-    const node = new Node({ cluster: "service-prime" });
+    const node = new Node({ secret: "test", cluster: "service-prime" });
     const order: number[] = [];
 
     t.after(() => node.close());
@@ -77,7 +77,7 @@ describe("Service", () => {
   });
 
   test("waits for its dependency before registering", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
 
     t.after(() => node.close());
 
@@ -119,7 +119,7 @@ describe("Service", () => {
   });
 
   test("waits for a stateful dependency's owner and keeps it through a demotion", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
 
     t.after(() => node.close());
 
@@ -166,7 +166,7 @@ describe("Service", () => {
   });
 
   test("runs setup once across dependency flaps", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
     let calls = 0;
     let closed = false;
 
@@ -212,8 +212,8 @@ describe("Service", () => {
 
   test("follows a dependency provided by another node", async (t) => {
     const port = await freePort();
-    const hub = new Node({ cluster: "service-remote" });
-    const peer = new Node({ cluster: "service-remote" });
+    const hub = new Node({ secret: "test", cluster: "service-remote" });
+    const peer = new Node({ secret: "test", cluster: "service-remote" });
 
     t.after(() => {
       hub.close();
@@ -255,7 +255,7 @@ describe("Service", () => {
   });
 
   test("stop disposes once and releases only its own registration", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
     const disposed: string[] = [];
     const make = (name: string) =>
       createService(node, {
@@ -286,7 +286,7 @@ describe("Service", () => {
   });
 
   test("a throwing dispose does not abort the shutdown", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
     const errors: unknown[] = [];
     const disposed: string[] = [];
 
@@ -314,9 +314,9 @@ describe("Service", () => {
   });
 
   test("rejects a closed or draining node, or a taken name", async (t) => {
-    const node = new Node({ cluster: "service" });
-    const closed = new Node({ cluster: "service" });
-    const draining = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
+    const closed = new Node({ secret: "test", cluster: "service" });
+    const draining = new Node({ secret: "test", cluster: "service" });
     let duplicated = 0;
 
     t.after(() => {
@@ -368,7 +368,7 @@ describe("Service", () => {
   });
 
   test("rejects setup failures and leaves no registration", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
 
     t.after(() => node.close());
 
@@ -388,7 +388,7 @@ describe("Service", () => {
   });
 
   test("a throwing start disposer does not abort the shutdown", async (t) => {
-    const node = new Node({ cluster: "service-start-disposer" });
+    const node = new Node({ secret: "test", cluster: "service-start-disposer" });
     const errors: Error[] = [];
     let disposed = 0;
 
@@ -421,7 +421,7 @@ describe("Service", () => {
   });
 
   test("stops a service whose prime or start hook fails", async (t) => {
-    const node = new Node({ cluster: "service-hook-failure" });
+    const node = new Node({ secret: "test", cluster: "service-hook-failure" });
 
     t.after(() => node.close());
 
@@ -467,7 +467,7 @@ describe("Service", () => {
   });
 
   test("runs the start disposer when stopped while priming", async (t) => {
-    const node = new Node({ cluster: "service-prime-stop" });
+    const node = new Node({ secret: "test", cluster: "service-prime-stop" });
 
     t.after(() => node.close());
 
@@ -502,7 +502,7 @@ describe("Service", () => {
   });
 
   test("keeps the retriable flag written by the setup", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
 
     t.after(() => node.close());
 
@@ -520,7 +520,7 @@ describe("Service", () => {
   });
 
   test("the node closing stops the service", async (t) => {
-    const node = new Node({ cluster: "service" });
+    const node = new Node({ secret: "test", cluster: "service" });
     const db = await createService(node, {
       name: "db",
       setup: () => ({ get: () => 1 }),
@@ -617,9 +617,11 @@ function bareFeedNode(
 }
 
 async function pair(cluster: string, passive?: PassiveMode) {
-  const a = new Node({ cluster });
+  const a = new Node({ secret: "test", cluster });
   const b = new Node(
-    passive === undefined ? { cluster } : { cluster, passive },
+    passive === undefined
+      ? { secret: "test", cluster }
+      : { secret: "test", cluster, passive },
   );
   const addr = `tcp://127.0.0.1:${await freePort()}`;
 
@@ -631,14 +633,14 @@ async function pair(cluster: string, passive?: PassiveMode) {
 
 describe("defineService", () => {
   const connect = async (cluster: string) => {
-    const first = new Node({ cluster });
+    const first = new Node({ secret: "test", cluster });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
     await first.listen(addr);
 
     await new Promise((resolve) => setTimeout(resolve, 2));
 
-    const second = new Node({ cluster });
+    const second = new Node({ secret: "test", cluster });
 
     await second.connect(addr);
 
@@ -646,7 +648,7 @@ describe("defineService", () => {
   };
 
   test("passes the node and serve input to the state factory", async (t) => {
-    const node = new Node({ cluster: "serve-input" });
+    const node = new Node({ secret: "test", cluster: "serve-input" });
     const factories: Node[] = [];
 
     t.after(() => node.close());
@@ -1069,7 +1071,7 @@ describe("defineService", () => {
   });
 
   test("keeps the previous frame intact while applying a delta", async (t) => {
-    const node = new Node({ cluster: "shared-delta-frame" });
+    const node = new Node({ secret: "test", cluster: "shared-delta-frame" });
 
     t.after(() => node.close());
 
@@ -1216,7 +1218,7 @@ describe("defineService", () => {
   });
 
   test("an owner writes state through the service", async (t) => {
-    const node = new Node({ cluster: "shared-owner" });
+    const node = new Node({ secret: "test", cluster: "shared-owner" });
 
     t.after(() => node.close());
 
@@ -1255,10 +1257,10 @@ describe("defineService", () => {
   });
 
   test("rejects an attach it cannot complete", async (t) => {
-    const node = new Node({ cluster: "shared-attach" });
-    const closed = new Node({ cluster: "shared-attach-closed" });
-    const draining = new Node({ cluster: "shared-attach-draining" });
-    const leaf = new Node({ cluster: "shared-attach-leaf", passive: "leaf" });
+    const node = new Node({ secret: "test", cluster: "shared-attach" });
+    const closed = new Node({ secret: "test", cluster: "shared-attach-closed" });
+    const draining = new Node({ secret: "test", cluster: "shared-attach-draining" });
+    const leaf = new Node({ secret: "test", cluster: "shared-attach-leaf", passive: "leaf" });
 
     t.after(() => {
       node.close();
@@ -1311,8 +1313,8 @@ describe("defineService", () => {
   });
 
   test("rejects a stateful follow on a leaf node", async (t) => {
-    const leaf = new Node({ cluster: "shared-follow-leaf", passive: "leaf" });
-    const node = new Node({ cluster: "shared-follow-leaf-normal" });
+    const leaf = new Node({ secret: "test", cluster: "shared-follow-leaf", passive: "leaf" });
+    const node = new Node({ secret: "test", cluster: "shared-follow-leaf-normal" });
 
     t.after(() => {
       leaf.close();
@@ -1345,7 +1347,7 @@ describe("defineService", () => {
   });
 
   test("rejects a state that cannot be encoded", async (t) => {
-    const node = new Node({ cluster: "shared-encode" });
+    const node = new Node({ secret: "test", cluster: "shared-encode" });
 
     t.after(() => node.close());
 
@@ -1896,7 +1898,7 @@ describe("defineService", () => {
   });
 
   test("disposes the state of a setup that finishes after the node closed", async () => {
-    const node = new Node({ cluster: "service-setup-close" });
+    const node = new Node({ secret: "test", cluster: "service-setup-close" });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1937,7 +1939,7 @@ describe("defineService", () => {
   });
 
   test("disposes a stateless setup that finishes after the node closed", async (t) => {
-    const node = new Node({ cluster: "service-stateless-setup-close" });
+    const node = new Node({ secret: "test", cluster: "service-stateless-setup-close" });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let disposed = 0;
@@ -1969,7 +1971,7 @@ describe("defineService", () => {
   });
 
   test("does not report a stateless setup that throws after the node closed", async (t) => {
-    const node = new Node({ cluster: "service-stateless-setup-throw" });
+    const node = new Node({ secret: "test", cluster: "service-stateless-setup-throw" });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const errors: SwarmError[] = [];
@@ -1996,7 +1998,7 @@ describe("defineService", () => {
   });
 
   test("rebuilds a state whose dependency dropped while its setup was in flight", async (t) => {
-    const node = new Node({ cluster: "service-setup-lost" });
+    const node = new Node({ secret: "test", cluster: "service-setup-lost" });
 
     t.after(() => node.close());
 
@@ -2047,7 +2049,7 @@ describe("defineService", () => {
   });
 
   test("does not fail a setup that threw while its requires were down", async (t) => {
-    const node = new Node({ cluster: "service-setup-throws-in-gap" });
+    const node = new Node({ secret: "test", cluster: "service-setup-throws-in-gap" });
 
     t.after(() => node.close());
 
@@ -2106,7 +2108,7 @@ describe("defineService", () => {
   });
 
   test("a setup that throws after losing election stops silently", async (t) => {
-    const node = new Node({ cluster: "service-setup-lost-election" });
+    const node = new Node({ secret: "test", cluster: "service-setup-lost-election" });
 
     t.after(() => node.close());
 
@@ -2151,7 +2153,7 @@ describe("defineService", () => {
   });
 
   test("does not report a setup that throws while its dependency flaps", async (t) => {
-    const node = new Node({ cluster: "service-setup-report-per-flap" });
+    const node = new Node({ secret: "test", cluster: "service-setup-report-per-flap" });
     const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
     t.after(() => node.close());
@@ -2205,7 +2207,7 @@ describe("defineService", () => {
   });
 
   test("discards a setup whose dependency flapped while it was in flight", async (t) => {
-    const node = new Node({ cluster: "service-setup-flap-discard" });
+    const node = new Node({ secret: "test", cluster: "service-setup-flap-discard" });
 
     t.after(() => node.close());
 
@@ -2259,7 +2261,7 @@ describe("defineService", () => {
 
   test("hands over to the next candidate when an owner's initial throws", async (t) => {
     const nodes = [0, 1, 2].map(
-      () => new Node({ cluster: "shared-owner-throws" }),
+      () => new Node({ secret: "test", cluster: "shared-owner-throws" }),
     );
     const ranked = [...nodes].sort(
       (x, y) => x.startup - y.startup || x.nodeId.localeCompare(y.nodeId),
@@ -2588,12 +2590,12 @@ describe("defineService", () => {
   });
 
   test("keeps the published state when a better instance joins", async (t) => {
-    const b = new Node({ cluster: "shared-better-join" });
+    const b = new Node({ secret: "test", cluster: "shared-better-join" });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
     await new Promise((resolve) => setTimeout(resolve, 2));
 
-    const a = new Node({ cluster: "shared-better-join" });
+    const a = new Node({ secret: "test", cluster: "shared-better-join" });
 
     t.after(() => {
       a.close();
@@ -2643,7 +2645,7 @@ describe("defineService", () => {
 
   test("keeps the follower sequence monotonic across alternating takeovers", async (t) => {
     const cluster = "shared-alternating-takeover";
-    const a = new Node({ cluster });
+    const a = new Node({ secret: "test", cluster });
     const addr = `tcp://127.0.0.1:${await freePort()}`;
 
     await a.listen(addr);
@@ -2651,7 +2653,7 @@ describe("defineService", () => {
     const spawn = async () => {
       await new Promise((resolve) => setTimeout(resolve, 2));
 
-      const node = new Node({ cluster });
+      const node = new Node({ secret: "test", cluster });
 
       await node.connect(addr);
 
@@ -2843,7 +2845,7 @@ describe("defineService", () => {
   });
 
   test("rechecks when ownership changes while an evaluation is in flight", async (t) => {
-    const node = new Node({ cluster: "service-recheck" });
+    const node = new Node({ secret: "test", cluster: "service-recheck" });
     const counter = counterService();
 
     t.after(() => node.close());
@@ -2910,7 +2912,7 @@ describe("defineService", () => {
   });
 
   test("fails ready when the node closes before a snapshot arrives", async (t) => {
-    const node = new Node({ cluster: "ready-close" });
+    const node = new Node({ secret: "test", cluster: "ready-close" });
     node.events.on("error", () => {});
     t.after(() => node.close());
 
@@ -2926,7 +2928,7 @@ describe("defineService", () => {
   });
 
   test("ready waits for an instance when the feed holds a stale value", async (t) => {
-    const node = new Node({ cluster: "ready-stale" });
+    const node = new Node({ secret: "test", cluster: "ready-stale" });
     node.events.on("error", () => {});
     t.after(() => node.close());
 
@@ -2956,7 +2958,7 @@ describe("defineService", () => {
   });
 
   test("ready times out before a snapshot arrives", async (t) => {
-    const node = new Node({ cluster: "ready-timeout" });
+    const node = new Node({ secret: "test", cluster: "ready-timeout" });
     node.events.on("error", () => {});
     t.after(() => node.close());
 
@@ -3240,7 +3242,7 @@ describe("defineService", () => {
   });
 
   test("shadows the snapshot action, and serves a stateless service for calls only", async (t) => {
-    const node = new Node({ cluster: "shared-guard" });
+    const node = new Node({ secret: "test", cluster: "shared-guard" });
 
     t.after(() => node.close());
 
@@ -3609,7 +3611,7 @@ describe("defineService", () => {
   });
 
   test("answers a pull with the frame it already published, not a pending write", async (t) => {
-    const a = new Node({ cluster: "shared-pending" });
+    const a = new Node({ secret: "test", cluster: "shared-pending" });
 
     t.after(() => a.close());
 

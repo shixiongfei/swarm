@@ -893,8 +893,8 @@ describe("NodeLink", () => {
   });
 
   test("propagates the handler error kind, code and retriable over a link", async (t) => {
-    const a = new Node({ cluster: "kind-a" });
-    const b = new Node({ cluster: "kind-a" });
+    const a = new Node({ secret: "test", cluster: "kind-a" });
+    const b = new Node({ secret: "test", cluster: "kind-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -935,8 +935,8 @@ describe("NodeLink", () => {
   });
 
   test("allows a watch while a link is closing", async (t) => {
-    const a = new Node({ cluster: "closing-a" });
-    const b = new Node({ cluster: "closing-a" });
+    const a = new Node({ secret: "test", cluster: "closing-a" });
+    const b = new Node({ secret: "test", cluster: "closing-a" });
     const { port1, port2 } = new MessageChannel();
     let error: unknown;
 
@@ -1056,7 +1056,7 @@ describe("NodeLink", () => {
   });
 
   test("closes a link that presents a second nodeId", async (t) => {
-    const node = new Node({ cluster: "two-ids" });
+    const node = new Node({ secret: "test", cluster: "two-ids" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -1077,7 +1077,7 @@ describe("NodeLink", () => {
       from: "first",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "first"),
+      token: signToken("test", "first"),
     });
     port2.postMessage({
       t: "changes",
@@ -1096,7 +1096,7 @@ describe("NodeLink", () => {
       from: "second",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "second"),
+      token: signToken("test", "second"),
     });
 
     assert.equal(await within(closed, 5000), true);
@@ -1112,8 +1112,8 @@ describe("NodeLink", () => {
   });
 
   test("reports a reply that cannot be cloned", async (t) => {
-    const a = new Node({ cluster: "reply-a" });
-    const b = new Node({ cluster: "reply-a" });
+    const a = new Node({ secret: "test", cluster: "reply-a" });
+    const b = new Node({ secret: "test", cluster: "reply-a" });
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -1195,7 +1195,7 @@ describe("NodeLink", () => {
   });
 
   test("accepts registrations relayed for another origin", async (t) => {
-    const node = new Node({ cluster: "relayed-sender" });
+    const node = new Node({ secret: "test", cluster: "relayed-sender" });
     const { port1, port2 } = new MessageChannel();
     const up = new Promise<WatchEvent>((resolve) =>
       node.watch("fake", resolve),
@@ -1215,7 +1215,7 @@ describe("NodeLink", () => {
       from: "peer",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer"),
+      token: signToken("test", "peer"),
     });
     port2.postMessage({
       t: "changes",
@@ -1324,7 +1324,7 @@ describe("NodeLink", () => {
   });
 
   test("drops a publish that returns to its origin or spoofs the sender", async (t) => {
-    const node = new Node({ cluster: "pub-origin" });
+    const node = new Node({ secret: "test", cluster: "pub-origin" });
     const { port1, port2 } = new MessageChannel();
     const received: unknown[] = [];
     const done = new Promise<void>((resolve) =>
@@ -1351,7 +1351,7 @@ describe("NodeLink", () => {
       from: "peer",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer"),
+      token: signToken("test", "peer"),
     });
     port2.postMessage({
       t: "pubs",
@@ -1402,7 +1402,7 @@ describe("NodeLink", () => {
   });
 
   test("ignores a call addressed to another node", async (t) => {
-    const node = new Node({ cluster: "call-target" });
+    const node = new Node({ secret: "test", cluster: "call-target" });
     const { port1, port2 } = new MessageChannel();
     let calls = 0;
 
@@ -1431,7 +1431,7 @@ describe("NodeLink", () => {
       from: "peer",
       version: protocolVersion,
       startup: 1,
-      token: signToken("", "peer"),
+      token: signToken("test", "peer"),
     });
     port2.postMessage({
       t: "changes",

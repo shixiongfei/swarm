@@ -105,18 +105,24 @@ export class WsServer extends Server<WebSocket> {
       this.http.on("upgrade", onUpgrade);
     }
 
+    if (router.paths.has(this.path)) {
+      throw new SwarmError(
+        "rejected",
+        "REJECTED",
+        "websocket path is already registered",
+      );
+    }
+
     router.paths.set(this.path, this.onUpgrade);
   }
 
   get host() {
     const address = this.http.address();
-
     return isObject(address) ? address.address : this.binding.host;
   }
 
   get port() {
     const address = this.http.address();
-
     return isObject(address) ? address.port : this.binding.port;
   }
 
