@@ -78,16 +78,13 @@ export class UnixDiscovery {
   constructor(config: UnixDiscoveryConfig) {
     const hash = discoveryHash(config.cluster, config.secret);
 
-    this.dir =
-      config.dir !== undefined ? config.dir : join(tmpdir(), "swarm", hash);
+    this.dir = config.dir ?? join(tmpdir(), "swarm", hash);
     this.ownsDir = config.dir === undefined;
     this.pipe = isWindows ? `${pipePrefix}-${hash}-` : "";
     this.key = config.nodeId.slice(0, keyLength);
-    this.interval =
-      config.interval !== undefined ? config.interval : defaultInterval;
+    this.interval = config.interval ?? defaultInterval;
     this.staleAfter = Math.max(this.interval * staleTicks, minStaleAfter);
-    this.onError =
-      config.onError !== undefined ? config.onError : rethrowAsync;
+    this.onError = config.onError ?? rethrowAsync;
     this.epoch = config.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {

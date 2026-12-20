@@ -186,8 +186,7 @@ export class Registry {
     const result: Instance[] = [];
 
     if (service !== undefined) {
-      const bucket = this.table.get(service);
-      for (const nodeId of bucket !== undefined ? bucket.keys() : []) {
+      for (const nodeId of this.table.get(service)?.keys() ?? []) {
         const instance = this.current(service, nodeId);
 
         if (instance !== undefined) {
@@ -215,7 +214,7 @@ export class Registry {
     const result: Instance[] = [];
 
     const collect = (bucket: Map<string, Entry> | undefined) => {
-      for (const entry of bucket !== undefined ? bucket.values() : []) {
+      for (const entry of bucket?.values() ?? []) {
         const instance = entry.claims.get(source);
 
         if (instance !== undefined) {

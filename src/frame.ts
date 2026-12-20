@@ -33,7 +33,7 @@ export function frame(message: Envelope, durable = false) {
     message,
     durable,
     bytes() {
-      payload = payload === undefined ? encode(message) : payload;
+      payload ??= encode(message);
 
       return payload;
     },

@@ -394,7 +394,7 @@ export class NodeLink {
   };
 
   constructor(link: Link, config: NodeLinkConfig) {
-    this.onError = config.onError !== undefined ? config.onError : rethrowAsync;
+    this.onError = config.onError ?? rethrowAsync;
     this.epoch = config.epoch;
     this.registry = config.registry;
     this.link = link;

@@ -87,7 +87,7 @@ export class WsServer extends Server<WebSocket> {
       const http = this.http;
       const paths = new Map<string, UpgradeHandler>();
       const onUpgrade: UpgradeHandler = (request, socket, head) => {
-        const url = request.url !== undefined ? request.url : "/";
+        const url = request.url ?? "/";
         const handler = paths.get(url.split("?", 2)[0]);
 
         if (handler !== undefined) {

@@ -103,7 +103,7 @@ class ServiceImpl<M extends Methods> implements Service {
     this.node = node;
     this.requires = new Requires(
       node,
-      options.requires === undefined ? [] : options.requires,
+      options.requires ?? [],
     );
     this.stateful = options.stateful === true;
     this.options = options;

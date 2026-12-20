@@ -205,7 +205,7 @@ export class Membership {
 
     this.peers.set(self.id, {
       member: self,
-      seen: existing !== undefined ? existing.seen : Date.now(),
+      seen: existing?.seen ?? Date.now(),
       host: undefined,
     });
     this.broadcast([self], []);

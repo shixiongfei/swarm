@@ -114,7 +114,7 @@ export class LinkStream extends Link {
     this.epoch = epoch;
 
     this.socket = socket;
-    this.local = local !== undefined ? local : isLoopback(socket.remoteAddress);
+    this.local = local ?? isLoopback(socket.remoteAddress);
 
     socket.setNoDelay(true);
     socket.on("data", this.onData);

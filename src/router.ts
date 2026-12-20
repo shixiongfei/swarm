@@ -106,7 +106,7 @@ export class Router {
     }
 
     const remaining = Math.min(
-      ttl === undefined ? this.maxHops : ttl,
+      ttl ?? this.maxHops,
       maxHopsLimit,
     );
 
@@ -119,7 +119,7 @@ export class Router {
       );
     }
 
-    const deadline = budget !== undefined ? budget : this.callTimeout;
+    const deadline = budget ?? this.callTimeout;
 
     const route = (timeout: number) =>
       this.route(
@@ -271,8 +271,7 @@ export class Router {
       );
     }
 
-    const timeout =
-      options.timeout === undefined ? this.callTimeout : options.timeout;
+    const timeout = options.timeout ?? this.callTimeout;
     const instances = this.instances(service).filter(
       (instance) => instance.meta.phase === "owner",
     );
@@ -294,7 +293,7 @@ export class Router {
             method,
             args,
             timeout,
-            options.ttl === undefined ? this.maxHops : options.ttl,
+            options.ttl ?? this.maxHops,
             undefined,
             instance.nodeId,
             options.signal,

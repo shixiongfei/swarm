@@ -26,7 +26,7 @@ const forbidden = (reason?: string) =>
   new SwarmError(
     "rejected",
     "FORBIDDEN",
-    reason === undefined ? "call was forbidden" : reason,
+    reason ?? "call was forbidden",
     false,
   );
 

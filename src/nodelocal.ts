@@ -51,7 +51,7 @@ export class NodeLocal {
     this.registry = registry;
     this.topics = eventlite<string>({
       allowDuplicate: true,
-      isolate: { onError: onError !== undefined ? onError : rethrowAsync },
+      isolate: { onError: onError ?? rethrowAsync },
     });
   }
 
@@ -176,7 +176,7 @@ export class NodeLocal {
         source !== undefined && source.peerId !== undefined
           ? source.peerId
           : this.nodeId,
-      signal: signal !== undefined ? signal : new AbortController().signal,
+      signal: signal ?? new AbortController().signal,
     };
   }
 

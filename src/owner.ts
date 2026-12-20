@@ -251,7 +251,7 @@ export function createOwnerService<T, M extends Methods>(
     let scheduled = false;
 
     const collected = resetState ? undefined : await collectBase(node);
-    const base = collected !== undefined ? collected : currentReplica.revision;
+    const base = collected ?? currentReplica.revision;
 
     if (base !== undefined && !resetState) {
       current = base;

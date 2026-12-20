@@ -66,8 +66,8 @@ export class PubSub {
       return;
     }
 
-    const source = origin !== undefined ? origin : this.nodeId;
-    const pubId = id !== undefined ? id : randomId();
+    const source = origin ?? this.nodeId;
+    const pubId = id ?? randomId();
     const remaining =
       ttl !== undefined ? Math.min(ttl, this.maxHops) : this.maxHops;
 

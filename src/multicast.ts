@@ -73,18 +73,16 @@ export class Multicast {
     this.cluster = config.cluster;
     this.nodeId = config.nodeId;
     this.secret = config.secret;
-    this.family = config.family !== undefined ? config.family : 4;
+    this.family = config.family ?? 4;
 
     const groupForFamily = this.family === 6 ? defaultGroup6 : defaultGroup;
 
-    this.group = config.group !== undefined ? config.group : groupForFamily;
-    this.port = config.port !== undefined ? config.port : defaultPort;
-    this.interval =
-      config.interval !== undefined ? config.interval : defaultInterval;
+    this.group = config.group ?? groupForFamily;
+    this.port = config.port ?? defaultPort;
+    this.interval = config.interval ?? defaultInterval;
     this.iface = config.interface;
-    this.ttl = config.ttl !== undefined ? config.ttl : 1;
-    this.onError =
-      config.onError !== undefined ? config.onError : rethrowAsync;
+    this.ttl = config.ttl ?? 1;
+    this.onError = config.onError ?? rethrowAsync;
     this.epoch = config.epoch;
 
     this.epoch.signal.addEventListener("abort", () => this.teardown(), {

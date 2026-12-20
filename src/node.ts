@@ -243,9 +243,9 @@ export class Node {
 
   constructor(config: NodeConfig) {
     this.cluster = config.cluster;
-    this.secret = config.secret !== undefined ? config.secret : "";
+    this.secret = config.secret ?? "";
 
-    const passive = config.passive === undefined ? false : config.passive;
+    const passive = config.passive ?? false;
 
     if (passive !== false && !isPassiveMode(passive)) {
       throw new SwarmError(
@@ -257,17 +257,14 @@ export class Node {
 
     this.passive = passive;
 
-    this.callTimeout =
-      config.callTimeout !== undefined ? config.callTimeout : 5000;
+    this.callTimeout = config.callTimeout ?? 5000;
 
     assertTimeout(this.callTimeout);
 
-    const memberTtl = config.memberTtl !== undefined ? config.memberTtl : 60000;
-    const dialTtl =
-      config.dialTtl !== undefined ? config.dialTtl : 24 * 60 * 60 * 1000;
+    const memberTtl = config.memberTtl ?? 60000;
+    const dialTtl = config.dialTtl ?? 24 * 60 * 60 * 1000;
 
-    this.maxHops =
-      config.maxHops !== undefined ? config.maxHops : defaultMaxHops;
+    this.maxHops = config.maxHops ?? defaultMaxHops;
     this.maxInflight = config.maxInflight;
     this.maxInbound = config.maxInbound;
 
@@ -357,7 +354,7 @@ export class Node {
     this.transport = new Transport({
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
-      seeds: config.seeds !== undefined ? config.seeds : [],
+      seeds: config.seeds ?? [],
       join: (nodeLink) => {
         this.attachLink(nodeLink, undefined, undefined, undefined, true);
       },
@@ -671,8 +668,7 @@ export class Node {
     options: CallOptions,
     target?: string,
   ) {
-    const timeout =
-      options.timeout === undefined ? this.callTimeout : options.timeout;
+    const timeout = options.timeout ?? this.callTimeout;
 
     try {
       this.checkOpen();
@@ -686,7 +682,7 @@ export class Node {
         method,
         args,
         timeout,
-        options.ttl === undefined ? this.maxHops : options.ttl,
+        options.ttl ?? this.maxHops,
         undefined,
         target,
         options.signal,
@@ -854,7 +850,7 @@ export class Node {
 
     assertCall(service, method, args);
     assertTimeout(
-      options.timeout === undefined ? this.callTimeout : options.timeout,
+      options.timeout ?? this.callTimeout,
     );
 
     if (options.ttl !== undefined) {
@@ -1083,8 +1079,7 @@ export class Node {
   }
 
   private reportDrop(error: SwarmError) {
-    const count = this.drops.get(error.code);
-    this.drops.set(error.code, (count !== undefined ? count : 0) + 1);
+    this.drops.set(error.code, (this.drops.get(error.code) ?? 0) + 1);
 
     if (this.events.listenerCount("error") > 0) {
       this.events.emit("error", error);
@@ -1338,6 +1333,6 @@ export class Node {
 export type NodeOptions = Partial<NodeConfig>;
 
 export function createNode(options: NodeOptions = {}) {
-  const cluster = options.cluster === undefined ? "default" : options.cluster;
+  const cluster = options.cluster ?? "default";
   return new Node(Object.assign({}, options, { cluster }));
 }

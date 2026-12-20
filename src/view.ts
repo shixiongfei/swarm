@@ -87,7 +87,7 @@ export function createFollow<T, M extends Methods>(
   stateful: boolean,
   feeds: WeakMap<Node, Feed<T>>,
 ): StatelessView<M> | StatefulView<T, M> {
-  const options = followOptions === undefined ? {} : followOptions;
+  const options = followOptions ?? {};
 
   if (stateful && node.passive === "leaf") {
     throw new SwarmError(

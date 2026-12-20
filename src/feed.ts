@@ -137,8 +137,7 @@ export function createFeed<T>(
     },
 
     pull() {
-      const syncing = replica?.sync();
-      return syncing !== undefined ? syncing : Promise.resolve();
+      return replica?.sync() ?? Promise.resolve();
     },
 
     dispose() {
