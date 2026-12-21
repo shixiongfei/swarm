@@ -202,6 +202,29 @@ describe("PubSub", () => {
     assert.equal(local.length, 2);
   });
 
+  test("refreshes the position of an active origin before eviction", () => {
+    const { pubsub } = makePubSub([makeLink("a", [])], 0);
+    const seen = (pubsub as unknown as { seen: Map<string, number> }).seen;
+
+    pubsub.publish("topic", "keep", "keep", undefined, 1);
+
+    for (let i = 0; i < 1023; i += 1) {
+      pubsub.publish("topic", i, `fill-${i}`, undefined, 1);
+    }
+
+    assert.equal(seen.size, 1024);
+
+    pubsub.publish("topic", "keep", "keep", undefined, 2);
+    assert.equal(seen.keys().next().value, "fill-0");
+
+    for (let i = 0; i < 1023; i += 1) {
+      pubsub.publish("topic", i, `more-${i}`, undefined, 1);
+    }
+
+    assert.equal(seen.size, 1024);
+    assert.equal(seen.has("keep"), true);
+  });
+
   test("publish tracks seq separately for each origin", async () => {
     const sent: Sent[] = [];
     const { pubsub } = makePubSub([makeLink("a", sent)]);
@@ -301,7 +324,13 @@ describe("PubSub", () => {
     ]);
 
     pubsub.publish("topic", map, undefined, undefined, 1);
-    pubsub.publish("topic", "x".repeat(9 * 1024 * 1024), undefined, undefined, 2);
+    pubsub.publish(
+      "topic",
+      "x".repeat(9 * 1024 * 1024),
+      undefined,
+      undefined,
+      2,
+    );
 
     await flush();
 

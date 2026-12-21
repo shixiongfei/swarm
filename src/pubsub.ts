@@ -16,6 +16,8 @@ import type { PubEnvelope } from "./envelope.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { Epoch } from "./epoch.ts";
 
+const maxSeenPubs = 1024;
+
 export type PubSubOptions = {
   nodeId: string;
   maxHops: number;
@@ -90,7 +92,16 @@ export class PubSub {
         return;
       }
 
+      this.seen.delete(source);
       this.seen.set(source, pubSeq);
+
+      if (this.seen.size > maxSeenPubs) {
+        const oldest = this.seen.keys().next().value;
+
+        if (oldest !== undefined) {
+          this.seen.delete(oldest);
+        }
+      }
 
       if (remaining > 0) {
         this.queue.push({
