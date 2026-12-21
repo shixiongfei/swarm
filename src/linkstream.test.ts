@@ -61,7 +61,7 @@ const pubs = (data: unknown, from = "client-node") => ({
   items: [
     {
       t: "pub" as const,
-      id: "pub-1",
+      seq: 1,
       ttl: 8,
       from,
       origin: from,

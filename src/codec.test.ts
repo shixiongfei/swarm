@@ -70,7 +70,7 @@ const envelopes: Envelope[] = [
     items: [
       {
         t: "pub",
-        id: "pub-1",
+        seq: 1,
         ttl: 8,
         from: "node-a",
         origin: "node-a",
@@ -178,13 +178,13 @@ describe("codec", () => {
               from: "pf",
               origin: "po",
               topic: "pt",
-              id: "pi",
+              seq: 1,
               ttl: 8,
               data: { d: 1 },
             },
           ],
         },
-        [11, [[15, "pf", "po", "pt", "pi", 8, { d: 1 }]]],
+        [11, [[15, "pf", "po", "pt", 1, 8, { d: 1 }]]],
       ],
       [
         {
@@ -313,7 +313,7 @@ describe("codec", () => {
   test("ignores optional ids that name a required field", () => {
     const wire = pack([
       11,
-      [[15, "f", "o", "topic", "id", 5, { d: 1 }, [4, 99]]],
+      [[15, "f", "o", "topic", 1, 5, { d: 1 }, [4, 99]]],
     ]);
 
     assert.deepEqual(decode(wire), {
@@ -324,7 +324,7 @@ describe("codec", () => {
           from: "f",
           origin: "o",
           topic: "topic",
-          id: "id",
+          seq: 1,
           ttl: 5,
           data: { d: 1 },
         },
@@ -429,7 +429,7 @@ describe("codec", () => {
       items: [
         {
           t: "pub",
-          id: "pub-1",
+          seq: 1,
           ttl: 8,
           from: "node-a",
           origin: "node-a",

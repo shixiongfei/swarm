@@ -22,7 +22,7 @@ type Sent = {
   topic: string;
   data: unknown;
   origin: string;
-  id: string;
+  seq: number;
   ttl: number;
 };
 
@@ -45,9 +45,9 @@ function makeLink(
       }
 
       for (const item of frame.message.items) {
-        const { topic, data, origin, id, ttl } = item;
+        const { topic, data, origin, seq, ttl } = item;
 
-        sent.push({ topic, data, origin, id, ttl });
+        sent.push({ topic, data, origin, seq, ttl });
       }
     },
   } as unknown as NodeLink;
@@ -81,7 +81,7 @@ describe("PubSub", () => {
       makeLink("b", sent),
     ]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
 
     await flush();
 
@@ -100,7 +100,7 @@ describe("PubSub", () => {
       makeLink("b", sent),
     ]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
 
     await flush();
 
@@ -115,7 +115,7 @@ describe("PubSub", () => {
     const sent: Sent[] = [];
     const { pubsub } = makePubSub([makeLink("a", sent)], 3);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1", 1000);
+    pubsub.publish("topic", "data", undefined, undefined, 1, 1000);
 
     await flush();
 
@@ -130,7 +130,7 @@ describe("PubSub", () => {
       makeLink("b", second),
     ]);
 
-    pubsub.publish("topic", { value: 1 }, undefined, undefined, "pub-1");
+    pubsub.publish("topic", { value: 1 }, undefined, undefined, 1);
 
     await flush();
 
@@ -139,7 +139,7 @@ describe("PubSub", () => {
         topic: "topic",
         data: { value: 1 },
         origin: "self",
-        id: "pub-1",
+        seq: 1,
         ttl: 2,
       },
     ]);
@@ -153,8 +153,8 @@ describe("PubSub", () => {
     const sent: Sent[] = [];
     const { pubsub } = makePubSub([makeLink("a", sent)]);
 
-    for (let i = 0; i < 3; i += 1) {
-      pubsub.publish("topic", i, undefined, undefined, `pub-${i}`);
+    for (let i = 1; i <= 3; i += 1) {
+      pubsub.publish("topic", i, undefined, undefined, i);
     }
 
     assert.equal(sent.length, 0);
@@ -163,7 +163,7 @@ describe("PubSub", () => {
 
     assert.deepEqual(
       sent.map((item) => item.data),
-      [0, 1, 2],
+      [1, 2, 3],
     );
   });
 
@@ -175,7 +175,7 @@ describe("PubSub", () => {
       makeLink("b", second),
     ]);
 
-    pubsub.publish("topic", "data", "origin", "a", "pub-1");
+    pubsub.publish("topic", "data", "origin", "a", 1);
 
     await flush();
 
@@ -184,24 +184,41 @@ describe("PubSub", () => {
     assert.equal(second[0].origin, "origin");
   });
 
-  test("publish sends a given id only once", async () => {
+  test("publish accepts only seqs newer than the last one seen per source", async () => {
     const sent: Sent[] = [];
     const { pubsub, local } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "first", undefined, undefined, 6);
+    pubsub.publish("topic", "older", undefined, undefined, 5);
+    pubsub.publish("topic", "same", undefined, undefined, 6);
+    pubsub.publish("topic", "newer", undefined, undefined, 7);
 
     await flush();
 
-    assert.equal(sent.length, 1);
-    assert.equal(local.length, 1);
+    assert.deepEqual(
+      sent.map((item) => item.seq),
+      [6, 7],
+    );
+    assert.equal(local.length, 2);
+  });
+
+  test("publish tracks seq separately for each origin", async () => {
+    const sent: Sent[] = [];
+    const { pubsub } = makePubSub([makeLink("a", sent)]);
+
+    pubsub.publish("topic", "a", "origin-a", undefined, 5);
+    pubsub.publish("topic", "b", "origin-b", undefined, 5);
+
+    await flush();
+
+    assert.equal(sent.length, 2);
   });
 
   test("publish does not forward when the ttl is exhausted", async () => {
     const sent: Sent[] = [];
     const { pubsub, local } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1", 0);
+    pubsub.publish("topic", "data", undefined, undefined, 1, 0);
 
     await flush();
 
@@ -213,7 +230,7 @@ describe("PubSub", () => {
     const error = Object.assign(new Error("clone"), { name: "DataCloneError" });
     const { pubsub, local, dropped } = makePubSub([makeLink("a", [], error)]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
 
     await flush();
 
@@ -227,7 +244,7 @@ describe("PubSub", () => {
     const sent: Sent[] = [];
     const { pubsub, local, dropped } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", () => {}, undefined, undefined, "pub-1");
+    pubsub.publish("topic", () => {}, undefined, undefined, 1);
 
     await flush();
 
@@ -244,7 +261,7 @@ describe("PubSub", () => {
     const { pubsub } = makePubSub([makeLink("a", sent)], 3, root.child());
 
     root.abort();
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
     await flush();
 
     assert.equal(sent.length, 0);
@@ -254,11 +271,11 @@ describe("PubSub", () => {
     const sent: Sent[] = [];
     const { pubsub } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
     await flush();
     pubsub.close();
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-2");
+    pubsub.publish("topic", "data", undefined, undefined, 2);
     await flush();
 
     assert.equal(sent.length, 1);
@@ -268,7 +285,7 @@ describe("PubSub", () => {
     const sent: Sent[] = [];
     const { pubsub } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
     pubsub.close();
 
     await flush();
@@ -283,8 +300,8 @@ describe("PubSub", () => {
       makeLink("a", sent, undefined, "port"),
     ]);
 
-    pubsub.publish("topic", map, undefined, undefined, "pub-map");
-    pubsub.publish("topic", "x".repeat(9 * 1024 * 1024), undefined, undefined, "pub-big");
+    pubsub.publish("topic", map, undefined, undefined, 1);
+    pubsub.publish("topic", "x".repeat(9 * 1024 * 1024), undefined, undefined, 2);
 
     await flush();
 
@@ -297,7 +314,7 @@ describe("PubSub", () => {
   test("no links does not report an undeliverable payload", async () => {
     const { pubsub, dropped } = makePubSub([]);
 
-    pubsub.publish("topic", new Map(), undefined, undefined, "pub-1");
+    pubsub.publish("topic", new Map(), undefined, undefined, 1);
 
     await flush();
 
@@ -328,7 +345,7 @@ describe("PubSub", () => {
             topic: item.topic,
             data: item.data,
             origin: item.origin,
-            id: item.id,
+            seq: item.seq,
             ttl: item.ttl,
           });
         }
@@ -342,11 +359,11 @@ describe("PubSub", () => {
       local: (topic, data, origin) => local.push({ topic, data, origin }),
       drop: (error) => {
         dropped.push(error);
-        pubsub.publish("retry", "data", undefined, undefined, "pub-2");
+        pubsub.publish("retry", "data", undefined, undefined, 2);
       },
     });
 
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1");
+    pubsub.publish("topic", "data", undefined, undefined, 1);
 
     await flush();
     await flush();
@@ -356,42 +373,23 @@ describe("PubSub", () => {
     assert.equal(dropped.length, 1);
   });
 
-  test("rejects a fractional ttl without poisoning the frame", async () => {
+  test("rejects an invalid seq or ttl without poisoning the frame", async () => {
     const sent: Sent[] = [];
     const { pubsub, local, dropped } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "bad", undefined, undefined, "bad-id", 1.5);
-    pubsub.publish("topic", "good", undefined, undefined, "good-id");
+    pubsub.publish("topic", "bad-seq", undefined, undefined, -1);
+    pubsub.publish("topic", "bad-ttl", undefined, undefined, 2, 1.5);
+    pubsub.publish("topic", "good", undefined, undefined, 3);
 
     await flush();
 
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].id, "good-id");
-    assert.equal(local.length, 2);
-    assert.equal(dropped.length, 1);
-    assert.equal(dropped[0].message, "invalid ttl");
-  });
-
-  test("evicts the oldest seen id once the cap is exceeded", async () => {
-    const sent: Sent[] = [];
-    const { pubsub } = makePubSub([makeLink("a", sent)]);
-
-    for (let i = 0; i <= 1024; i += 1) {
-      pubsub.publish("topic", "data", undefined, undefined, `pub-${i}`);
-    }
-
-    await flush();
-
-    assert.equal(sent.length, 1025);
-
-    pubsub.publish("topic", "data", undefined, undefined, "pub-0");
-    await flush();
-
-    assert.equal(sent.length, 1026);
-
-    pubsub.publish("topic", "data", undefined, undefined, "pub-1024");
-    await flush();
-
-    assert.equal(sent.length, 1026);
+    assert.equal(sent[0].seq, 3);
+    assert.equal(local.length, 3);
+    assert.equal(dropped.length, 2);
+    assert.deepEqual(
+      dropped.map((item) => item.message),
+      ["invalid seq", "invalid ttl"],
+    );
   });
 });

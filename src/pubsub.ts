@@ -9,15 +9,12 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { randomId } from "./random.ts";
 import { chunk, envelopeLimit } from "./chunk.ts";
 import { SwarmError } from "./errors.ts";
 import { pubsFrame } from "./frame.ts";
 import type { PubEnvelope } from "./envelope.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { Epoch } from "./epoch.ts";
-
-const maxSeenPubs = 1024;
 
 export type PubSubOptions = {
   nodeId: string;
@@ -37,7 +34,8 @@ export class PubSub {
   private readonly local: PubSubOptions["local"];
   private readonly drop: PubSubOptions["drop"];
   private readonly epoch: Epoch;
-  private readonly seen = new Set<string>();
+  private readonly seen = new Map<string, number>();
+  private nextSeq = 1;
   private queue: QueuedPub[] = [];
   private scheduled = false;
 
@@ -59,7 +57,7 @@ export class PubSub {
     data: unknown,
     origin?: string,
     from?: string,
-    id?: string,
+    seq?: number,
     ttl?: number,
   ) {
     if (!this.epoch.live) {
@@ -67,12 +65,13 @@ export class PubSub {
     }
 
     const source = origin ?? this.nodeId;
-    const pubId = id ?? randomId();
+    const pubSeq = seq ?? this.nextSeq++;
     const remaining =
       ttl !== undefined ? Math.min(ttl, this.maxHops) : this.maxHops;
 
     if (
-      typeof pubId !== "string" ||
+      !Number.isInteger(pubSeq) ||
+      pubSeq < 1 ||
       !Number.isInteger(remaining) ||
       remaining < 0
     ) {
@@ -80,24 +79,18 @@ export class PubSub {
         new SwarmError(
           "failed",
           "PUB_DROPPED",
-          typeof pubId !== "string" ? "invalid id" : "invalid ttl",
+          !Number.isInteger(pubSeq) || pubSeq < 1
+            ? "invalid seq"
+            : "invalid ttl",
           false,
         ),
       );
     } else {
-      if (this.seen.has(pubId)) {
+      if (pubSeq <= (this.seen.get(source) ?? 0)) {
         return;
       }
 
-      this.seen.add(pubId);
-
-      if (this.seen.size > maxSeenPubs) {
-        const oldest = this.seen.values().next().value;
-
-        if (oldest !== undefined) {
-          this.seen.delete(oldest);
-        }
-      }
+      this.seen.set(source, pubSeq);
 
       if (remaining > 0) {
         this.queue.push({
@@ -107,7 +100,7 @@ export class PubSub {
             from: this.nodeId,
             origin: source,
             topic,
-            id: pubId,
+            seq: pubSeq,
             ttl: remaining - 1,
             data,
           },

@@ -589,7 +589,7 @@ describe("handshake helpers", () => {
       pubsFrame([
         {
           t: "pub",
-          id: "pub-1",
+          seq: 1,
           ttl: 1,
           from: "stub-node",
           origin: "peer-node",
@@ -668,7 +668,7 @@ describe("handshake helpers", () => {
           pubsFrame([
             {
               t: "pub",
-              id: "pub-fail",
+              seq: 1,
               ttl: 1,
               from: "stub-node",
               origin: "peer-node",
@@ -689,7 +689,7 @@ describe("handshake helpers", () => {
       pubsFrame([
         {
           t: "pub",
-          id: "pub-ok",
+          seq: 2,
           ttl: 1,
           from: "stub-node",
           origin: "peer-node",
@@ -1367,7 +1367,7 @@ describe("NodeLink", () => {
       items: [
         {
           t: "pub",
-          id: "pub-1",
+          seq: 1,
           ttl: 8,
           from: "peer",
           origin: node.nodeId,
@@ -1381,7 +1381,7 @@ describe("NodeLink", () => {
       items: [
         {
           t: "pub",
-          id: "pub-1",
+          seq: 1,
           ttl: 8,
           from: "spoof",
           origin: "peer",
@@ -1395,7 +1395,7 @@ describe("NodeLink", () => {
       items: [
         {
           t: "pub",
-          id: "pub-1",
+          seq: 1,
           ttl: 8,
           from: "peer",
           origin: "peer",

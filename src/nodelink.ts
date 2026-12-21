@@ -83,7 +83,7 @@ export interface Provider {
     data: unknown,
     origin: string,
     from: string,
-    id: string,
+    seq: number,
     ttl: number,
   ): void;
 }
@@ -336,7 +336,7 @@ export class NodeLink {
                 item.data,
                 item.origin,
                 item.from,
-                item.id,
+                item.seq,
                 item.ttl,
               );
             }

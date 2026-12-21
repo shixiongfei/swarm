@@ -20,7 +20,7 @@ import type { Envelope } from "./envelope.ts";
 const pub = (data: unknown, topic = "news", from = "node-a") => ({
   t: "pubs" as const,
   items: [
-    { t: "pub" as const, id: "pub-1", ttl: 8, from, origin: from, topic, data },
+    { t: "pub" as const, seq: 1, ttl: 8, from, origin: from, topic, data },
   ],
 });
 

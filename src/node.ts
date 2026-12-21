@@ -233,9 +233,9 @@ export class Node {
         signal,
         startedAt,
       ),
-    publish: (topic, data, origin, from, id, ttl) => {
+    publish: (topic, data, origin, from, seq, ttl) => {
       this.checkOpen();
-      this.pubsub.publish(topic, data, origin, from, id, ttl);
+      this.pubsub.publish(topic, data, origin, from, seq, ttl);
     },
   };
 

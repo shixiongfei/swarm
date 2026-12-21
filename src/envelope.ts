@@ -124,7 +124,7 @@ const pub = shape(15, "pub", {
   from: String,
   origin: String,
   topic: String,
-  id: String,
+  seq: Number,
   ttl: Number,
   data: Unknown,
 });
@@ -398,7 +398,8 @@ function isPub(value: unknown) {
     typeof pub.from === "string" &&
     typeof pub.origin === "string" &&
     typeof pub.topic === "string" &&
-    typeof pub.id === "string" &&
+    Number.isInteger(pub.seq) &&
+    pub.seq >= 1 &&
     Number.isInteger(pub.ttl) &&
     pub.ttl >= 0
   );

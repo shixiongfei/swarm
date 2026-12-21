@@ -83,7 +83,7 @@ function pubsEnvelope(data: unknown): Envelope {
     items: [
       {
         t: "pub",
-        id: "pub-1",
+        seq: 1,
         ttl: 8,
         from: "client-node",
         origin: "client-node",
