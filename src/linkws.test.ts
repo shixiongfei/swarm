@@ -158,7 +158,7 @@ describe("LinkWS", () => {
   test("rejects a send when the socket is congested", () => {
     const sent: Uint8Array[] = [];
     const socket = {
-      bufferedAmount: 17 * 1024 * 1024,
+      bufferedAmount: maxEnvelopeSize * 2 + 1,
       binaryType: "arraybuffer",
       send(payload: Uint8Array) {
         sent.push(payload);

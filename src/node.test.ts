@@ -1421,7 +1421,7 @@ setTimeout(() => console.log("survived"), 500);
 
       for (const frame of link.frames) {
         assert.equal(frame.message.t, "peers");
-        assert.ok(frame.bytes().byteLength <= 8 * 1024 * 1024);
+        assert.ok(frame.bytes().byteLength <= maxEnvelopeSize);
         if (frame.message.t === "peers") {
           count += frame.message.members.length;
         }
@@ -1452,7 +1452,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     for (let i = 0; i < 4; i += 1) {
-      serve(node, `${i}${"x".repeat(3 * 1024 * 1024)}`, { run: () => 0 });
+      serve(node, `${i}${"x".repeat(5 * 1024 * 1024)}`, { run: () => 0 });
     }
 
     await runRelay();
@@ -3557,7 +3557,7 @@ for (const protocol of ["tcp", "ws"] as const) {
 
         peer.events.on("error", (error) => errors.push(error as SwarmError));
 
-        peer.publish("news", "x".repeat(9 * 1024 * 1024));
+        peer.publish("news", "x".repeat(maxEnvelopeSize + 1));
 
         assert.equal(await waitFor(() => errors.length === 1), true);
         assert.equal(errors[0].code, "PUB_DROPPED");

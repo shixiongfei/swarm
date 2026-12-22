@@ -15,7 +15,7 @@ import { fieldIds, nameOfId, parseEnvelope, shapes } from "./envelope.ts";
 import { isObject, isPlainObject } from "./object.ts";
 import type { Envelope } from "./envelope.ts";
 
-export const maxEnvelopeSize = 8 * 1024 * 1024;
+export const maxEnvelopeSize = 16 * 1024 * 1024;
 
 const maxEncodeDepth = 1024;
 

@@ -14,6 +14,7 @@ import { describe, test } from "node:test";
 import { PubSub } from "./pubsub.ts";
 import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
+import { maxEnvelopeSize } from "./codec.ts";
 import type { Frame } from "./frame.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { Epoch } from "./epoch.ts";
@@ -326,7 +327,7 @@ describe("PubSub", () => {
     pubsub.publish("topic", map, undefined, undefined, 1);
     pubsub.publish(
       "topic",
-      "x".repeat(9 * 1024 * 1024),
+      "x".repeat(maxEnvelopeSize + 1),
       undefined,
       undefined,
       2,
@@ -336,7 +337,7 @@ describe("PubSub", () => {
 
     assert.equal(sent.length, 2);
     assert.equal(sent[0].data, map);
-    assert.equal((sent[1].data as string).length, 9 * 1024 * 1024);
+    assert.equal((sent[1].data as string).length, maxEnvelopeSize + 1);
     assert.equal(dropped.length, 0);
   });
 
