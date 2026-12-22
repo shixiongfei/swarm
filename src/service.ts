@@ -149,11 +149,8 @@ class ServiceImpl<M extends Methods> implements Service {
 
     if (
       node
-        .registrations()
-        .some(
-          (instance) =>
-            instance.service === this.name && instance.nodeId === node.nodeId,
-        )
+        .registrations(this.name)
+        .some((instance) => instance.nodeId === node.nodeId)
     ) {
       throw new SwarmError(
         "rejected",
@@ -249,12 +246,8 @@ class ServiceImpl<M extends Methods> implements Service {
 
   private instance() {
     return this.node
-      .registrations()
-      .find(
-        (instance) =>
-          instance.service === this.name &&
-          instance.nodeId === this.node.nodeId,
-      );
+      .registrations(this.name)
+      .find((instance) => instance.nodeId === this.node.nodeId);
   }
 
   private served() {

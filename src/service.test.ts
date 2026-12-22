@@ -1290,12 +1290,22 @@ describe("defineService", () => {
       message: "node is closed",
     });
 
+    const registrations = node.registrations.bind(node);
+    let fullScans = 0;
+    node.registrations = (service?: string) => {
+      if (service === undefined) {
+        fullScans += 1;
+      }
+      return registrations(service);
+    };
+
     const service = await player.serve(node);
 
     await assert.rejects(player.serve(node), {
       code: "SERVICE_DUPLICATE",
     });
 
+    assert.equal(fullScans, 0);
     assert.equal(service.status, "ready");
     assert.equal(service.state.get().hp, 100);
 
