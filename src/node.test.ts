@@ -511,7 +511,7 @@ describe("Node", () => {
     assert.equal(seen?.aborted, true);
   });
 
-  test("secret defaults to a random value", (t) => {
+  test("secret defaults to an empty shared value", (t) => {
     const first = new Node({ cluster: "test" });
     const second = new Node({ cluster: "test" });
     const secured = new Node({ cluster: "test", secret: "s3cret" });
@@ -522,8 +522,8 @@ describe("Node", () => {
       secured.close();
     });
 
-    assert.notEqual(first.secret, "");
-    assert.notEqual(first.secret, second.secret);
+    assert.equal(first.secret, "");
+    assert.equal(second.secret, first.secret);
     assert.equal(secured.secret, "s3cret");
   });
 
