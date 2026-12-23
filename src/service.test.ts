@@ -388,7 +388,10 @@ describe("Service", () => {
   });
 
   test("a throwing start disposer does not abort the shutdown", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-start-disposer" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-start-disposer",
+    });
     const errors: Error[] = [];
     let disposed = 0;
 
@@ -668,11 +671,11 @@ describe("defineService", () => {
 
     const view = seeded.follow(node);
 
-    await view.ready();
+    const state = await view.ready();
 
     assert.equal(factories.length, 1);
     assert.equal(factories[0], node);
-    assert.equal(view.local.state!.count, 42);
+    assert.equal(state.get().count, 42);
     assert.equal(await node.call("seeded", "value"), 42);
   });
 
@@ -703,23 +706,27 @@ describe("defineService", () => {
     assert.equal(errors.length, 0);
     assert.equal(hooks.length, 1);
     assert.equal((hooks[0] as SwarmError).code, "NOT_FOUND");
-    assert.equal(view.local.state, undefined);
 
     await counter.serve(a);
-    await view.ready();
+    const state = await view.ready();
 
-    assert.equal(view.local.state, 0);
+    assert.equal(state.get(), 0);
+    assert.equal(await view.ready(), state);
+
+    const { get } = state;
+    assert.equal(get(), 0);
 
     const value: number = await view.remote().value();
 
     assert.equal(value, 0);
 
-    view.local.onChange((next) => seen.push(next));
+    state.onChange((next) => seen.push(next));
 
     await view.remote().add(3);
-    await waitFor(() => view.local.state === 3);
+    await waitFor(() => state.get() === 3);
 
-    assert.equal(view.local.state, 3);
+    assert.equal(state.get(), 3);
+    assert.equal(get(), 3);
     assert.deepEqual(seen, [3]);
 
     view.unfollow();
@@ -735,7 +742,7 @@ describe("defineService", () => {
       });
     }
 
-    assert.equal(view.local.state, 3);
+    assert.equal(state.get(), 3);
 
     serve(a, "broken", {
       $snapshot: () => {
@@ -757,7 +764,6 @@ describe("defineService", () => {
     assert.equal(errors.length, 1);
     assert.equal(hooks.length, 2);
     assert.equal((hooks[1] as SwarmError).code, "FAILED");
-    assert.equal(failed.local.state, undefined);
   });
 
   test("a follower cannot mutate the state it receives", async (t) => {
@@ -782,16 +788,13 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "items"),
     );
 
-    const local = items.follow(a);
+    const host = items.follow(a);
     const remote = items.follow(b);
 
-    await local.ready();
-    await remote.ready();
+    const localState = await host.ready();
+    const remoteState = await remote.ready();
 
-    for (const view of [local, remote]) {
-      const state = view.local.state;
-
-      assert.ok(state);
+    for (const state of [localState.get(), remoteState.get()]) {
       assert.throws(() => {
         state.count = 9;
       }, /not writable/);
@@ -804,12 +807,12 @@ describe("defineService", () => {
       assert.deepEqual(state, { count: 0, list: [1, 2] });
     }
 
-    assert.equal(await local.remote().extensible(), true);
+    assert.equal(await host.remote().extensible(), true);
 
     await remote.remote().add();
-    await waitFor(() => local.local.state?.count === 1);
+    await waitFor(() => localState.get().count === 1);
 
-    assert.deepEqual(local.local.state, { count: 1, list: [1, 2] });
+    assert.deepEqual(localState.get(), { count: 1, list: [1, 2] });
   });
 
   test("a follower cannot mutate dates or byte arrays it receives", async (t) => {
@@ -842,11 +845,8 @@ describe("defineService", () => {
     const host = clock.follow(a);
     const remote = clock.follow(b);
 
-    await host.ready();
-    await remote.ready();
-
-    for (const view of [host, remote]) {
-      const state = view.local.state as {
+    for (const localState of [await host.ready(), await remote.ready()]) {
+      const state = localState.get() as {
         at: Date;
         bytes: Uint8Array;
         buffer: Uint8Array;
@@ -894,11 +894,9 @@ describe("defineService", () => {
     const host = clock.follow(a);
     const remote = clock.follow(b);
 
-    await host.ready();
-    await remote.ready();
-
     for (const view of [host, remote]) {
-      const state = view.local.state as {
+      const localState = await view.ready();
+      const state = localState.get() as {
         count: number;
         at: Date;
         bytes: Uint8Array;
@@ -909,7 +907,7 @@ describe("defineService", () => {
 
       const seen: Array<{ at: number; first: number }> = [];
 
-      view.local.onChange((next) => {
+      localState.onChange((next) => {
         seen.push({ at: next.at.getTime(), first: next.bytes[0] });
       });
 
@@ -956,7 +954,7 @@ describe("defineService", () => {
 
     const view = player.follow(b);
 
-    await view.ready();
+    const state = await view.ready();
     frames.length = 0;
 
     await view.remote().damage(10);
@@ -964,7 +962,7 @@ describe("defineService", () => {
 
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]!.ops, [["set", ["hp"], 90]]);
-    assert.equal(view.local.state!.hp, 90);
+    assert.equal(state.get().hp, 90);
   });
 
   test("applies array growth, shrinking, and element replacement", async (t) => {
@@ -1011,23 +1009,23 @@ describe("defineService", () => {
 
     const view = bag.follow(b);
 
-    await view.ready();
+    const state = await view.ready();
     frames.length = 0;
 
     await view.remote().add("potion");
     await waitFor(() => frames.length === 1);
     assert.deepEqual(frames[0]!.ops, [["push", ["items"], ["potion"]]]);
-    assert.deepEqual(view.local.state!.items, ["sword", "shield", "potion"]);
+    assert.deepEqual(state.get().items, ["sword", "shield", "potion"]);
 
     await view.remote().swap(0, "axe");
     await waitFor(() => frames.length === 2);
     assert.deepEqual(frames[1]!.ops, [["set", ["items", 0], "axe"]]);
-    assert.deepEqual(view.local.state!.items, ["axe", "shield", "potion"]);
+    assert.deepEqual(state.get().items, ["axe", "shield", "potion"]);
 
     await view.remote().drop();
     await waitFor(() => frames.length === 3);
     assert.deepEqual(frames[2]!.ops, [["cut", ["items"], 2]]);
-    assert.deepEqual(view.local.state!.items, ["axe", "shield"]);
+    assert.deepEqual(state.get().items, ["axe", "shield"]);
   });
 
   test("reapplies a full snapshot when a delta is missed", async (t) => {
@@ -1054,10 +1052,10 @@ describe("defineService", () => {
 
     const view = player.follow(b);
 
-    await view.ready();
+    const state = await view.ready();
 
     await view.remote().damage(10);
-    await waitFor(() => view.local.state!.hp === 90);
+    await waitFor(() => state.get().hp === 90);
 
     a.publish(sharedTopic("gap"), {
       version: Date.now() + 60_000,
@@ -1067,7 +1065,7 @@ describe("defineService", () => {
 
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
-    assert.equal(view.local.state!.hp, 90);
+    assert.equal(state.get().hp, 90);
   });
 
   test("keeps the previous frame intact while applying a delta", async (t) => {
@@ -1088,17 +1086,17 @@ describe("defineService", () => {
 
     const view = player.follow(node);
 
-    await view.ready();
+    const state = await view.ready();
 
-    const first = view.local.state!;
+    const first = state.get();
 
     assert.equal(first.hp, 100);
 
     await view.remote().damage(10);
-    await waitFor(() => view.local.state!.hp === 90);
+    await waitFor(() => state.get().hp === 90);
 
     assert.equal(first.hp, 100);
-    assert.notEqual(first, view.local.state);
+    assert.notEqual(first, state.get());
   });
 
   test("reads a frozen state through a follower view", async (t) => {
@@ -1132,11 +1130,11 @@ describe("defineService", () => {
     const host = frozen.follow(a);
     const remote = frozen.follow(b);
 
-    await host.ready();
-    await remote.ready();
+    const hostState = await host.ready();
+    const remoteState = await remote.ready();
 
-    for (const view of [host, remote]) {
-      const state = view.local.state as {
+    for (const localState of [hostState, remoteState]) {
+      const state = localState.get() as {
         count: number;
         nested: { a: number };
         list: number[];
@@ -1154,11 +1152,11 @@ describe("defineService", () => {
 
     await remote.remote().add();
     await waitFor(
-      () => host.local.state?.count === 1 && remote.local.state?.count === 1,
+      () => hostState.get().count === 1 && remoteState.get().count === 1,
     );
 
     assert.equal(await host.remote().read(), 1);
-    assert.deepEqual(host.local.state, {
+    assert.deepEqual(hostState.get(), {
       count: 1,
       nested: { a: 1 },
       list: [1, 2, 3],
@@ -1201,11 +1199,8 @@ describe("defineService", () => {
     const host = shaped.follow(a);
     const remote = shaped.follow(b);
 
-    await host.ready();
-    await remote.ready();
-
-    for (const view of [host, remote]) {
-      const state = view.local.state as {
+    for (const localState of [await host.ready(), await remote.ready()]) {
+      const state = localState.get() as {
         at: { value: number };
         hidden: Record<string, unknown>;
       };
@@ -1238,14 +1233,14 @@ describe("defineService", () => {
 
     const view = player.follow(node);
 
-    await view.ready();
+    const state = await view.ready();
 
     assert.equal(await view.remote().initial(), 100);
 
     service.state.update((current) => ({ hp: current.hp - 1 }));
 
     assert.equal(service.state.get().hp, 99);
-    await waitFor(() => view.local.state?.hp === 99);
+    await waitFor(() => state.get().hp === 99);
 
     const stale = service.state;
 
@@ -1258,9 +1253,19 @@ describe("defineService", () => {
 
   test("rejects an attach it cannot complete", async (t) => {
     const node = new Node({ secret: "test", cluster: "shared-attach" });
-    const closed = new Node({ secret: "test", cluster: "shared-attach-closed" });
-    const draining = new Node({ secret: "test", cluster: "shared-attach-draining" });
-    const leaf = new Node({ secret: "test", cluster: "shared-attach-leaf", passive: "leaf" });
+    const closed = new Node({
+      secret: "test",
+      cluster: "shared-attach-closed",
+    });
+    const draining = new Node({
+      secret: "test",
+      cluster: "shared-attach-draining",
+    });
+    const leaf = new Node({
+      secret: "test",
+      cluster: "shared-attach-leaf",
+      passive: "leaf",
+    });
 
     t.after(() => {
       node.close();
@@ -1323,8 +1328,15 @@ describe("defineService", () => {
   });
 
   test("rejects a stateful follow on a leaf node", async (t) => {
-    const leaf = new Node({ secret: "test", cluster: "shared-follow-leaf", passive: "leaf" });
-    const node = new Node({ secret: "test", cluster: "shared-follow-leaf-normal" });
+    const leaf = new Node({
+      secret: "test",
+      cluster: "shared-follow-leaf",
+      passive: "leaf",
+    });
+    const node = new Node({
+      secret: "test",
+      cluster: "shared-follow-leaf-normal",
+    });
 
     t.after(() => {
       leaf.close();
@@ -1398,7 +1410,7 @@ describe("defineService", () => {
 
     const view = good.follow(node);
 
-    await view.ready();
+    const state = await view.ready();
 
     await assert.rejects(
       view.remote().broken(),
@@ -1414,7 +1426,7 @@ describe("defineService", () => {
 
     await view.remote().add();
 
-    assert.equal(view.local.state?.count, 1);
+    assert.equal(state.get().count, 1);
   });
 
   test("skips a write that does not replace the state", async (t) => {
@@ -1448,15 +1460,15 @@ describe("defineService", () => {
     const owner = player.follow(a);
     const follower = player.follow(b);
 
-    await owner.ready();
-    await follower.ready();
+    const ownerState = await owner.ready();
+    const followerState = await follower.ready();
     frames.length = 0;
 
     let ownerChanges = 0;
     let followerChanges = 0;
 
-    owner.local.onChange(() => (ownerChanges += 1));
-    follower.local.onChange(() => (followerChanges += 1));
+    ownerState.onChange(() => (ownerChanges += 1));
+    followerState.onChange(() => (followerChanges += 1));
 
     await owner.remote().noop();
     await owner.remote().replace();
@@ -1466,8 +1478,8 @@ describe("defineService", () => {
     assert.equal(ownerChanges, 0);
     assert.equal(followerChanges, 0);
     assert.equal(frames.length, 0);
-    assert.deepEqual(owner.local.state, { count: 0, list: [1, 2] });
-    assert.deepEqual(follower.local.state, { count: 0, list: [1, 2] });
+    assert.deepEqual(ownerState.get(), { count: 0, list: [1, 2] });
+    assert.deepEqual(followerState.get(), { count: 0, list: [1, 2] });
   });
 
   test("does not follow a value the owner mutated in place", async (t) => {
@@ -1508,14 +1520,14 @@ describe("defineService", () => {
 
     const view = player.follow(b);
 
-    await view.ready();
+    const state = await view.ready();
     frames.length = 0;
 
     await view.remote().grow();
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     assert.equal(frames.length, 0);
-    assert.deepEqual(view.local.state, { list: [1, 2], count: 0 });
+    assert.deepEqual(state.get(), { list: [1, 2], count: 0 });
     assert.deepEqual(service.state.get(), { list: [1, 2, 3], count: 0 });
 
     await view.remote().mixed();
@@ -1523,7 +1535,7 @@ describe("defineService", () => {
 
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]!.ops, [["set", ["count"], 1]]);
-    assert.deepEqual(view.local.state, { list: [1, 2], count: 1 });
+    assert.deepEqual(state.get(), { list: [1, 2], count: 1 });
     assert.deepEqual(service.state.get(), { list: [1, 2, 3, 4], count: 1 });
   });
 
@@ -1544,17 +1556,17 @@ describe("defineService", () => {
 
     const view = counter.follow(b);
 
-    await view.ready();
+    const state = await view.ready();
 
-    view.local.onChange(() => {
+    state.onChange(() => {
       throw new Error("boom-change");
     });
-    view.local.onChange((next) => seen.push(next));
+    state.onChange((next) => seen.push(next));
 
     await view.remote().add(3);
     await waitFor(() => seen.length === 1);
 
-    assert.equal(view.local.state, 3);
+    assert.equal(state.get(), 3);
     assert.deepEqual(seen, [3]);
     assert.deepEqual(
       errors.map((error) => error.message),
@@ -1582,13 +1594,14 @@ describe("defineService", () => {
     const manual = defineService({ name: "manual", state: () => 0 });
     const view = manual.follow(b);
 
-    view.local.onChange(() => {
+    view.subscribe(() => {
       throw new Error("boom-pull");
     });
 
     await waitFor(() => errors.length === 1);
 
-    assert.equal(view.local.state, 5);
+    const state = await view.ready();
+    assert.equal(state.get(), 5);
     assert.deepEqual(
       errors.map((error) => error.message),
       ["boom-pull"],
@@ -1677,22 +1690,22 @@ describe("defineService", () => {
 
     const view = counter.follow(b);
 
-    await view.ready();
+    const state = await view.ready();
 
-    assert.equal(view.local.state, 7);
+    assert.equal(state.get(), 7);
     assert.equal(await view.remote().value(), 7);
 
     await view.remote().add(3);
-    await waitFor(() => view.local.state === 10);
+    await waitFor(() => state.get() === 10);
 
-    assert.equal(view.local.state, 10);
+    assert.equal(state.get(), 10);
     assert.equal(await plain.follow(b).remote().ping(), "pong");
 
     const lazyView = lazy.follow(b);
 
-    await lazyView.ready();
+    const lazyState = await lazyView.ready();
 
-    assert.equal(lazyView.local.state, 3);
+    assert.equal(lazyState.get(), 3);
     assert.equal(await lazyView.remote().value(), 7);
   });
 
@@ -1798,12 +1811,12 @@ describe("defineService", () => {
       const standby = owner === a ? b : a;
       const view = counter.follow(standby);
 
-      await view.ready();
+      const state = await view.ready();
 
-      assert.equal(view.local.state, 0);
+      assert.equal(state.get(), 0);
 
       await view.remote.to(owner.nodeId).add(5);
-      await waitFor(() => view.local.state === 5);
+      await waitFor(() => state.get() === 5);
 
       owner.close();
       await waitFor(() => owns(standby, "counter"), 3000);
@@ -1899,12 +1912,12 @@ describe("defineService", () => {
 
     winner.stop();
     await waitFor(() => owns(second, "worker"), 3000);
-    await view.ready();
+    const state = await view.ready();
 
     await second.call("worker", "bump");
 
     assert.equal(await second.call("worker", "value"), 1);
-    await waitFor(() => view.local.state === 1);
+    await waitFor(() => state.get() === 1);
   });
 
   test("disposes the state of a setup that finishes after the node closed", async () => {
@@ -1949,7 +1962,10 @@ describe("defineService", () => {
   });
 
   test("disposes a stateless setup that finishes after the node closed", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-stateless-setup-close" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-stateless-setup-close",
+    });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let disposed = 0;
@@ -1981,7 +1997,10 @@ describe("defineService", () => {
   });
 
   test("does not report a stateless setup that throws after the node closed", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-stateless-setup-throw" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-stateless-setup-throw",
+    });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const errors: SwarmError[] = [];
@@ -2059,7 +2078,10 @@ describe("defineService", () => {
   });
 
   test("does not fail a setup that threw while its requires were down", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-setup-throws-in-gap" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-setup-throws-in-gap",
+    });
 
     t.after(() => node.close());
 
@@ -2118,7 +2140,10 @@ describe("defineService", () => {
   });
 
   test("a setup that throws after losing election stops silently", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-setup-lost-election" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-setup-lost-election",
+    });
 
     t.after(() => node.close());
 
@@ -2163,7 +2188,10 @@ describe("defineService", () => {
   });
 
   test("does not report a setup that throws while its dependency flaps", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-setup-report-per-flap" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-setup-report-per-flap",
+    });
     const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
     t.after(() => node.close());
@@ -2217,7 +2245,10 @@ describe("defineService", () => {
   });
 
   test("discards a setup whose dependency flapped while it was in flight", async (t) => {
-    const node = new Node({ secret: "test", cluster: "service-setup-flap-discard" });
+    const node = new Node({
+      secret: "test",
+      cluster: "service-setup-flap-discard",
+    });
 
     t.after(() => node.close());
 
@@ -2399,17 +2430,17 @@ describe("defineService", () => {
     const standby = owner === a ? b : a;
     const view = counter.follow(standby);
 
-    await view.ready();
+    const state = await view.ready();
 
     owner.publish(topic, { version: Date.now() + 60_000, value: 5 });
-    await waitFor(() => view.local.state === 5);
+    await waitFor(() => state.get() === 5);
 
     owner.close();
     await waitFor(() => owns(standby, "counter"), 3000);
 
     assert.equal(await view.remote().value(), 0);
 
-    await waitFor(() => view.local.state === 0);
+    await waitFor(() => state.get() === 0);
   });
 
   test("steps down when a better instance appears", async (t) => {
@@ -2635,13 +2666,13 @@ describe("defineService", () => {
 
     await counter.serve(a);
     await waitFor(() => owns(a, "counter"));
-    await view.ready();
+    const state = await view.ready();
 
     for (let i = 0; i < 5; i += 1) {
       await a.call("counter", "add", [1]);
     }
 
-    await waitFor(() => view.local.state === 5);
+    await waitFor(() => state.get() === 5);
     await b.waitFor("counter", { timeout: 2000 });
 
     await counter.serve(b);
@@ -2649,7 +2680,7 @@ describe("defineService", () => {
     await waitFor(() => !owns(a, "counter"));
 
     assert.equal(inits, 1);
-    assert.equal(view.local.state, 5);
+    assert.equal(state.get(), 5);
     assert.equal(await b.call("counter", "value"), 5);
   });
 
@@ -2697,7 +2728,7 @@ describe("defineService", () => {
 
     handles.set(a, await counter.serve(a));
     await waitFor(() => owns(a, "counter"));
-    await follower.ready();
+    const followerState = await follower.ready();
 
     for (const node of [b, c]) {
       await node.waitFor("counter", { timeout: 2000 });
@@ -2727,11 +2758,9 @@ describe("defineService", () => {
 
     for (let round = 1; round <= 10; round += 1) {
       await a.call("counter", "add", [1]);
-      await waitFor(() => follower.local.state === round);
+      await waitFor(() => followerState.get() === round);
 
-      const observed = follower.local.state;
-      assert.ok(observed !== undefined);
-      seen.push(observed);
+      seen.push(followerState.get());
 
       const owner = [a, b, c].find((node) => owns(node, "counter"));
       assert.ok(owner !== undefined);
@@ -2934,7 +2963,6 @@ describe("defineService", () => {
       code: "CANCELLED",
       message: "cancelled",
     });
-    assert.equal(view.local.state, undefined);
   });
 
   test("ready waits for an instance when the feed holds a stale value", async (t) => {
@@ -2946,14 +2974,13 @@ describe("defineService", () => {
     const owner = await counter.serve(node);
 
     const first = counter.follow(node);
-    await first.ready();
-    assert.equal(first.local.state, 0);
+    const firstState = await first.ready();
+    assert.equal(firstState.get(), 0);
 
     owner.stop();
     await waitFor(() => !owns(node, "counter"));
 
     const view = counter.follow(node);
-    assert.equal(view.local.state, 0);
 
     let settled = false;
     void view.ready().then(() => {
@@ -3085,8 +3112,8 @@ describe("defineService", () => {
 
     await counter.serve(a);
     await waitFor(() => seen.length === 1);
-    await view.ready();
-    assert.equal(view.local.state, 0);
+    const state = await view.ready();
+    assert.equal(state.get(), 0);
 
     const replayed: number[] = [];
     const remotes: unknown[] = [];
@@ -3120,7 +3147,7 @@ describe("defineService", () => {
     await b.call("counter", "add", [1]);
     assert.equal(await b.call("counter", "value"), 8);
     assert.deepEqual(after, [7]);
-    assert.equal(view.local.state, 7);
+    assert.equal(state.get(), 7);
 
     assert.throws(() => view.subscribe(() => {}), {
       code: "CANCELLED",
@@ -3185,11 +3212,6 @@ describe("defineService", () => {
     assert.equal(subscriptions, 1);
     assert.deepEqual(subscribed, [0]);
 
-    for (const view of views) {
-      assert.equal(view.local.state, 0);
-    }
-
-    const first = views[0]!;
     const last = views.at(-1)!;
 
     for (const view of views.slice(0, -1)) {
@@ -3197,9 +3219,7 @@ describe("defineService", () => {
     }
 
     await last.remote().add(2);
-    await waitFor(() => last.local.state === 2);
-
-    assert.equal(first.local.state, 0);
+    await waitFor(() => subscribed.length === 2);
 
     last.unfollow();
 
@@ -3228,10 +3248,10 @@ describe("defineService", () => {
     await counter.serve(a);
 
     const first = counter.follow(b);
+    const firstState = await first.ready();
 
-    await first.ready();
     await first.remote().add(3);
-    await waitFor(() => first.local.state === 3);
+    await waitFor(() => firstState.get() === 3);
 
     first.unfollow();
 
@@ -3239,13 +3259,10 @@ describe("defineService", () => {
     const seen: number[] = [];
 
     second.subscribe((state) => seen.push(state));
-
-    assert.equal(second.local.state, 3);
     assert.deepEqual(seen, [3]);
 
-    await second.ready();
-
-    assert.equal(second.local.state, 3);
+    const secondState = await second.ready();
+    assert.equal(secondState.get(), 3);
     assert.equal(await second.remote().value(), 3);
 
     second.unfollow();
@@ -3277,12 +3294,11 @@ describe("defineService", () => {
 
     const shadowedView = shadowed.follow(node);
 
-    await shadowedView.ready();
+    const shadowedState = await shadowedView.ready();
 
-    assert.equal(shadowedView.local.state, 0);
+    assert.equal(shadowedState.get(), 0);
 
     for (const name of [
-      "local",
       "subscribe",
       "remote",
       "call",
@@ -3300,7 +3316,6 @@ describe("defineService", () => {
 
     const view = plain.follow(node);
 
-    assert.equal("local" in view, false);
     assert.equal("subscribe" in view, false);
 
     let settled = false;
@@ -3345,16 +3360,17 @@ describe("defineService", () => {
     );
 
     const view = counter.follow(b);
+    const state = await view.ready();
 
     b.publish(topic, { version: 1, value: 9 });
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
 
-    assert.equal(view.local.state, 0);
+    assert.equal(state.get(), 0);
 
     b.publish(topic, { version: Date.now() + 10_000, value: 7 });
-    await waitFor(() => view.local.state === 7);
+    await waitFor(() => state.get() === 7);
 
-    assert.equal(view.local.state, 7);
+    assert.equal(state.get(), 7);
   });
 
   test("pulls again when a gap lands while a pull is in flight", async () => {
@@ -3593,9 +3609,9 @@ describe("defineService", () => {
     const follower = owner === a ? b : a;
     const view = counter.follow(follower);
 
-    await view.ready();
+    const state = await view.ready();
     await view.remote().add(5);
-    await waitFor(() => view.local.state === 5);
+    await waitFor(() => state.get() === 5);
 
     const full = (await follower.call("counter", snapshotMethod, [null])) as {
       version: number;
@@ -3681,8 +3697,9 @@ describe("defineService", () => {
     );
 
     const view = counter.follow(b);
+    const state = await view.ready();
 
-    view.local.onChange((next) => seen.push(next));
+    state.onChange((next) => seen.push(next));
 
     await counter.follow(a).remote().burst();
     await waitFor(() => seen.length > 0);
@@ -3885,12 +3902,14 @@ describe("defineService", () => {
     });
 
     const view = worker.follow(a);
+    let seen: number | undefined;
+    view.subscribe((next) => (seen = next));
 
     const api = defineService({
       name: "api",
       requires: ["worker"],
       actions: () => ({
-        seen: (_ctx: CallContext) => view.local.state,
+        seen: (_ctx: CallContext) => seen,
       }),
     });
 

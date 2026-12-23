@@ -25,7 +25,7 @@ export type FollowOptions = {
 };
 
 export type LocalState<T> = {
-  readonly state: T | undefined;
+  get(): T;
   onChange(handler: (next: T) => void): () => void;
 };
 
@@ -59,8 +59,11 @@ export type StatelessView<M extends Methods> = {
   unfollow(): void;
 };
 
-export type StatefulView<T, M extends Methods> = StatelessView<M> & {
-  readonly local: LocalState<T>;
+export type StatefulView<T, M extends Methods> = Omit<
+  StatelessView<M>,
+  "ready"
+> & {
+  ready(options?: WaitOptions): Promise<LocalState<T>>;
   subscribe(handler: (state: T, remote: RemoteApi<M>) => void): () => void;
 };
 
@@ -119,9 +122,9 @@ export function createFollow<T, M extends Methods>(
 
   const unsubscribes = new Set<() => void>();
 
-  const local: LocalState<T> = {
-    get state() {
-      return view?.value;
+  const localState: LocalState<T> = {
+    get() {
+      return view?.value as T;
     },
     onChange(handler) {
       if (view === undefined || !lifetime.live) {
@@ -173,7 +176,7 @@ export function createFollow<T, M extends Methods>(
     },
   );
 
-  const control = {
+  const control: StatelessView<M> = {
     remote,
 
     ready(waitOptions: WaitOptions = {}) {
@@ -210,7 +213,9 @@ export function createFollow<T, M extends Methods>(
   return {
     ...control,
 
-    local,
+    ready(waitOptions?: WaitOptions): Promise<LocalState<T>> {
+      return control.ready(waitOptions).then(() => localState);
+    },
 
     subscribe(handler: (state: T, remote: RemoteApi<M>) => void) {
       assertLive();
