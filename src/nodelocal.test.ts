@@ -22,6 +22,8 @@ import { instanceMeta, register } from "./testutil.ts";
 
 const ctx: CallContext = {
   from: "node-a",
+  service: "math",
+  method: "add",
   signal: new AbortController().signal,
 };
 

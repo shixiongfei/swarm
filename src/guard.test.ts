@@ -19,6 +19,8 @@ import type { CallContext } from "./nodelocal.ts";
 
 const ctx: CallContext = {
   from: "node-a",
+  service: "wallet",
+  method: "charge",
   signal: new AbortController().signal,
 };
 
@@ -191,9 +193,25 @@ describe("guard", () => {
         (_ctx: CallContext, _userId: string) => "quota exhausted",
         (_ctx: CallContext, _userId: string, _amount: number) => 0,
       ),
+      inspect: (ctx: CallContext) => ({
+        from: ctx.from,
+        service: ctx.service,
+        method: ctx.method,
+      }),
     });
 
     await b.waitFor("wallet");
+
+    assert.deepEqual(await b.call("wallet", "inspect"), {
+      from: b.nodeId,
+      service: "wallet",
+      method: "inspect",
+    });
+    assert.deepEqual(await a.call("wallet", "inspect"), {
+      from: a.nodeId,
+      service: "wallet",
+      method: "inspect",
+    });
 
     await assert.rejects(
       b.call("wallet", "charge", ["u1", 10]),

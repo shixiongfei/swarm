@@ -21,6 +21,8 @@ import type { Epoch } from "./epoch.ts";
 
 export type CallContext = {
   readonly from: string;
+  readonly service: string;
+  readonly method: string;
   readonly signal: AbortSignal;
 };
 
@@ -170,12 +172,19 @@ export class NodeLocal {
     );
   }
 
-  context(source?: NodeLink, signal?: AbortSignal): CallContext {
+  context(
+    service: string,
+    method: string,
+    source?: NodeLink,
+    signal?: AbortSignal,
+  ): CallContext {
     return {
       from:
         source !== undefined && source.peerId !== undefined
           ? source.peerId
           : this.nodeId,
+      service,
+      method,
       signal: signal ?? new AbortController().signal,
     };
   }

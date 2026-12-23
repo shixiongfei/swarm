@@ -89,7 +89,7 @@ export class Router {
       return this.local.call(
         service,
         method,
-        this.local.context(source, signal),
+        this.local.context(service, method, source, signal),
         args,
         budget,
       );
@@ -99,7 +99,7 @@ export class Router {
       return this.local.call(
         service,
         method,
-        this.local.context(source, signal),
+        this.local.context(service, method, source, signal),
         args,
         budget,
       );
@@ -160,7 +160,7 @@ export class Router {
         return this.local.call(
           service,
           method,
-          this.local.context(source, signal),
+          this.local.context(service, method, source, signal),
           args,
           remainingBudget,
         );

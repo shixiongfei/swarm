@@ -63,6 +63,8 @@ describe("serial", () => {
     });
     const ctx = (controller: AbortController) => ({
       from: "peer-node",
+      service: "svc",
+      method: "slow",
       signal: controller.signal,
     });
 
@@ -86,6 +88,8 @@ describe("serial", () => {
     });
     const ctx = (controller: AbortController) => ({
       from: "peer-node",
+      service: "svc",
+      method: "slow",
       signal: controller.signal,
     });
     const timedOut = new AbortController();
