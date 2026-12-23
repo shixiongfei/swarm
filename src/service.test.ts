@@ -26,6 +26,7 @@ import {
   waitFor,
 } from "./testutil.ts";
 import { isRetriable, SwarmError } from "./errors.ts";
+import type { StateChange } from "./feed.ts";
 import type { CallContext } from "./nodelocal.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { Registry } from "./registry.ts";
@@ -720,7 +721,7 @@ describe("defineService", () => {
 
     assert.equal(value, 0);
 
-    state.onChange((next) => seen.push(next));
+    state.onChange((change) => seen.push(change.value));
 
     await view.remote().add(3);
     await waitFor(() => state.get() === 3);
@@ -907,7 +908,14 @@ describe("defineService", () => {
 
       const seen: Array<{ at: number; first: number }> = [];
 
-      localState.onChange((next) => {
+      localState.onChange((change) => {
+        const next = localState.get();
+
+        assert.deepEqual(
+          change.updated.map(([key]) => key),
+          ["count"],
+        );
+        assert.deepEqual(change.removed, []);
         seen.push({ at: next.at.getTime(), first: next.bytes[0] });
       });
 
@@ -963,6 +971,130 @@ describe("defineService", () => {
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]!.ops, [["set", ["hp"], 90]]);
     assert.equal(state.get().hp, 90);
+  });
+
+  test("reports top-level entry changes to onChange and full state to subscribe", async (t) => {
+    const { a, b } = await pair("shared-change");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const presence = defineService({
+      name: "presence",
+      state: () => ({}) as Record<string, { session: number }>,
+      actions: ({ state }) => ({
+        enter: (_ctx: CallContext, id: string, session: number) =>
+          state.update((current) => ({ ...current, [id]: { session } })),
+        leave: (_ctx: CallContext, id: string) =>
+          state.update((current) => {
+            const next = { ...current };
+
+            delete next[id];
+
+            return next;
+          }),
+      }),
+    });
+
+    await presence.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "presence"),
+    );
+
+    const view = presence.follow(b);
+    const state = await view.ready();
+    const changes: Array<{
+      readonly updated: readonly (readonly [string, unknown])[];
+      readonly removed: readonly string[];
+    }> = [];
+    const full: string[] = [];
+
+    view.subscribe((next) => full.push(Object.keys(next).sort().join(",")));
+    state.onChange((change) => changes.push(change));
+    full.length = 0;
+
+    await view.remote().enter("p1", 1);
+    await waitFor(() => changes.length === 1);
+
+    assert.deepEqual(
+      changes[0]!.updated.map(([id]) => id),
+      ["p1"],
+    );
+    assert.deepEqual(changes[0]!.updated[0]![1], { session: 1 });
+    assert.deepEqual(changes[0]!.removed, []);
+    assert.deepEqual(Object.keys(changes[0]!).sort(), ["removed", "updated"]);
+    assert.throws(() => {
+      (changes[0]!.updated[0]![1] as { session: number }).session = 9;
+    }, TypeError);
+
+    await view.remote().enter("p2", 1);
+    await waitFor(() => changes.length === 2);
+
+    await view.remote().enter("p2", 2);
+    await waitFor(() => changes.length === 3);
+
+    assert.deepEqual(
+      changes[1]!.updated.map(([id]) => id),
+      ["p2"],
+    );
+    assert.deepEqual(
+      changes[2]!.updated.map(([id]) => id),
+      ["p2"],
+    );
+    assert.deepEqual(changes[2]!.updated[0]![1], { session: 2 });
+    assert.deepEqual(changes[2]!.removed, []);
+
+    await view.remote().leave("p1");
+    await waitFor(() => changes.length === 4);
+
+    assert.deepEqual(changes[3]!.updated, []);
+    assert.deepEqual(changes[3]!.removed, ["p1"]);
+    assert.deepEqual(Object.keys(state.get()).sort(), ["p2"]);
+    assert.deepEqual(full, ["p1", "p1,p2", "p1,p2", "p2"]);
+
+    view.unfollow();
+  });
+
+  test("reports a full value change for array state", async (t) => {
+    const { a, b } = await pair("shared-array-change");
+
+    t.after(() => {
+      a.close();
+      b.close();
+    });
+
+    const ledger = defineService({
+      name: "ledger",
+      state: () => [] as number[],
+      actions: ({ state }) => ({
+        append: (_ctx: CallContext, n: number) =>
+          state.update((list) => [...list, n]),
+      }),
+    });
+
+    await ledger.serve(a);
+    await waitFor(() =>
+      b.registrations().some((instance) => instance.service === "ledger"),
+    );
+
+    const view = ledger.follow(b);
+    const state = await view.ready();
+    const changes: StateChange<number[]>[] = [];
+
+    state.onChange((change) => changes.push(change));
+
+    await view.remote().append(1);
+    await waitFor(() => changes.length === 1);
+
+    assert.deepEqual(Object.keys(changes[0]!).sort(), ["value"]);
+    assert.deepEqual(changes[0]!.value, [1]);
+    assert.throws(() => {
+      (changes[0]!.value as number[]).push(2);
+    }, TypeError);
+
+    view.unfollow();
   });
 
   test("applies array growth, shrinking, and element replacement", async (t) => {
@@ -1057,6 +1189,10 @@ describe("defineService", () => {
     await view.remote().damage(10);
     await waitFor(() => state.get().hp === 90);
 
+    let changes = 0;
+
+    state.onChange(() => (changes += 1));
+
     a.publish(sharedTopic("gap"), {
       version: Date.now() + 60_000,
       since: -1,
@@ -1066,6 +1202,7 @@ describe("defineService", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
     assert.equal(state.get().hp, 90);
+    assert.equal(changes, 0);
   });
 
   test("keeps the previous frame intact while applying a delta", async (t) => {
@@ -1561,7 +1698,7 @@ describe("defineService", () => {
     state.onChange(() => {
       throw new Error("boom-change");
     });
-    state.onChange((next) => seen.push(next));
+    state.onChange((change) => seen.push(change.value));
 
     await view.remote().add(3);
     await waitFor(() => seen.length === 1);
@@ -3298,13 +3435,7 @@ describe("defineService", () => {
 
     assert.equal(shadowedState.get(), 0);
 
-    for (const name of [
-      "subscribe",
-      "remote",
-      "call",
-      "callTo",
-      "callAll",
-    ]) {
+    for (const name of ["subscribe", "remote", "call", "callTo", "callAll"]) {
       const service = defineService({
         name: `open-${name}`,
         actions: () => ({ [name]: () => name }),
@@ -3699,7 +3830,7 @@ describe("defineService", () => {
     const view = counter.follow(b);
     const state = await view.ready();
 
-    state.onChange((next) => seen.push(next));
+    state.onChange((change) => seen.push(change.value));
 
     await counter.follow(a).remote().burst();
     await waitFor(() => seen.length > 0);

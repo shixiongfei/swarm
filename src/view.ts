@@ -14,7 +14,7 @@ import { createFeed } from "./feed.ts";
 import { sharedTopic } from "./store.ts";
 import { toArray } from "./object.ts";
 import { withTimeout } from "./timeout.ts";
-import type { Feed, View } from "./feed.ts";
+import type { Feed, StateChange, View } from "./feed.ts";
 import type { CallContext, Methods } from "./nodelocal.ts";
 import type { CallOptions, Node } from "./node.ts";
 import type { CallResult } from "./router.ts";
@@ -26,7 +26,7 @@ export type FollowOptions = {
 
 export type LocalState<T> = {
   get(): T;
-  onChange(handler: (next: T) => void): () => void;
+  onChange(handler: (change: StateChange<T>) => void): () => void;
 };
 
 export type RemoteActions<M extends Methods> = {
@@ -90,7 +90,6 @@ export function createFollow<T, M extends Methods>(
   stateful: boolean,
   feeds: WeakMap<Node, Feed<T>>,
 ): StatelessView<M> | StatefulView<T, M> {
-
   if (stateful && node.passive === "leaf") {
     throw new SwarmError(
       "rejected",
@@ -220,16 +219,18 @@ export function createFollow<T, M extends Methods>(
       assertLive();
 
       const deliver = (state: T) => handler(state, remote);
+      const onUpdate = (_change: StateChange<T>) => deliver(view.value as T);
+
       const unsubscribe = () => {
         if (!unsubscribes.delete(unsubscribe)) {
           return;
         }
 
-        view.handlers.delete(deliver);
+        view.handlers.delete(onUpdate);
       };
 
       unsubscribes.add(unsubscribe);
-      view.handlers.add(deliver);
+      view.handlers.add(onUpdate);
 
       if (feed.hasValue || feed.value !== undefined) {
         deliver(feed.value as T);

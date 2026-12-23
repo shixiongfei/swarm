@@ -10,14 +10,23 @@
  */
 
 import { reportError } from "./events.ts";
-import { readonly } from "./object.ts";
+import { hasOwn, isObject, isPlainObject, readonly } from "./object.ts";
 import { createReplica } from "./replica.ts";
 import type { Node } from "./node.ts";
 import type { Replica } from "./replica.ts";
 
+export type StateChange<T> = T extends readonly unknown[] | Date | Uint8Array
+  ? { readonly value: T }
+  : T extends object
+    ? {
+        readonly updated: readonly (readonly [string, unknown])[];
+        readonly removed: readonly string[];
+      }
+    : { readonly value: T };
+
 export type View<T> = {
   value: T | undefined;
-  handlers: Set<(next: T) => void>;
+  handlers: Set<(change: StateChange<T>) => void>;
   onError?: (error: Error) => void;
 };
 
@@ -51,6 +60,9 @@ export function createFeed<T>(
 
   const unsubscribes: Array<() => void> = [];
 
+  let previous: T | undefined;
+  let hasPrevious = false;
+
   let feed!: Feed<T>;
 
   const openReplica = () => {
@@ -63,16 +75,43 @@ export function createFeed<T>(
           return;
         }
 
-        const current = readonly(value as T);
+        const raw = value as T;
+
+        if (hasPrevious && Object.is(previous, raw)) {
+          return;
+        }
+
+        let hasHandlers = false;
+
+        for (const view of feed.views) {
+          if (view.handlers.size > 0) {
+            hasHandlers = true;
+            break;
+          }
+        }
+
+        const current = readonly(raw);
+        const change = hasHandlers
+          ? computeChange(previous, hasPrevious, raw, current)
+          : undefined;
+
+        previous = raw;
+        hasPrevious = true;
 
         feed.value = current;
 
         for (const view of feed.views) {
           view.value = current;
+        }
 
+        if (change === undefined) {
+          return;
+        }
+
+        for (const view of feed.views) {
           for (const handler of view.handlers) {
             try {
-              handler(current);
+              handler(change);
             } catch (error) {
               reportError(node.events, error);
             }
@@ -128,6 +167,8 @@ export function createFeed<T>(
       unsubscribes.length = 0;
 
       feed.hasValue = false;
+      previous = undefined;
+      hasPrevious = false;
       ready = armReady();
       feed.ready = ready;
     },
@@ -149,4 +190,46 @@ export function createFeed<T>(
   };
 
   return feed;
+}
+
+function computeChange<T>(
+  previous: T | undefined,
+  hasPrevious: boolean,
+  next: T,
+  current: T,
+): StateChange<T> | undefined {
+  if (!isObject(next) || !isPlainObject(next)) {
+    return { value: current } as unknown as StateChange<T>;
+  }
+
+  const after = next as Record<string, unknown>;
+  const before =
+    hasPrevious && isObject(previous) && isPlainObject(previous)
+      ? (previous as Record<string, unknown>)
+      : undefined;
+  const values = current as Record<string, unknown>;
+  const updated: Array<readonly [string, unknown]> = [];
+  const removed: string[] = [];
+
+  if (before !== undefined) {
+    for (const key of Object.keys(before)) {
+      if (!hasOwn(after, key)) {
+        removed.push(key);
+      } else if (!Object.is(before[key], after[key])) {
+        updated.push([key, values[key]]);
+      }
+    }
+  }
+
+  for (const key of Object.keys(after)) {
+    if (before === undefined || !hasOwn(before, key)) {
+      updated.push([key, values[key]]);
+    }
+  }
+
+  if (updated.length === 0 && removed.length === 0) {
+    return undefined;
+  }
+
+  return { updated, removed } as unknown as StateChange<T>;
 }

@@ -24,6 +24,7 @@ export type {
   StatelessOptions,
   StatefulOptions,
 } from "./service.ts";
+export type { StateChange } from "./feed.ts";
 export type {
   FollowOptions,
   LocalState,
