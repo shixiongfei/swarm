@@ -237,7 +237,7 @@ export class Transport {
 
   async createClient(
     url: string | URL,
-    options: WsClientOptions = {},
+    options?: WsClientOptions,
     expected?: string,
   ): Promise<Client> {
     const { protocol, host, port } = parseUrl(url);

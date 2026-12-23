@@ -45,11 +45,11 @@ export function cancelled() {
 
 export function withTimeout<T>(
   value: T | Promise<T>,
-  options: WaitOptions = {},
-  hooks: WaitHooks = {},
+  options?: WaitOptions,
+  hooks?: WaitHooks,
 ): Promise<Awaited<T>> {
-  const { timeout } = options;
-  const signals = toArray(options.signal);
+  const timeout = options?.timeout;
+  const signals = toArray(options?.signal);
 
   if (timeout !== undefined) {
     try {
@@ -59,7 +59,7 @@ export function withTimeout<T>(
         () => {},
         () => {},
       );
-      hooks.onSettle?.("timeout");
+      hooks?.onSettle?.("timeout");
 
       return Promise.reject(err);
     }
@@ -71,14 +71,14 @@ export function withTimeout<T>(
         () => {},
         () => {},
       );
-      hooks.onSettle?.("cancelled");
+      hooks?.onSettle?.("cancelled");
 
       return Promise.reject(cancelled());
     }
   }
 
   const timeoutError =
-    hooks.timeoutError ??
+    hooks?.timeoutError ??
     (() => new SwarmError("timeout", "TIMEOUT", "wait timed out"));
 
   return new Promise<Awaited<T>>((resolve, reject) => {
@@ -101,7 +101,7 @@ export function withTimeout<T>(
       }
 
       settle();
-      hooks.onSettle?.(reason);
+      hooks?.onSettle?.(reason);
     }
 
     function onAbort() {

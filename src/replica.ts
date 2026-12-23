@@ -30,10 +30,11 @@ export type Replica<T> = {
 export function createReplica<T>(
   node: Node,
   name: string,
-  options: ReplicaOptions<T> = {},
+  options?: ReplicaOptions<T>,
 ): Replica<T> {
   const store = createStore<T>();
-  const { onUpdate, onError } = options;
+  const onUpdate = options?.onUpdate;
+  const onError = options?.onError;
   const epoch = node.epoch.child();
 
   let pulling: Promise<void> | undefined;

@@ -90,7 +90,6 @@ export function createFollow<T, M extends Methods>(
   stateful: boolean,
   feeds: WeakMap<Node, Feed<T>>,
 ): StatelessView<M> | StatefulView<T, M> {
-  const options = followOptions ?? {};
 
   if (stateful && node.passive === "leaf") {
     throw new SwarmError(
@@ -103,7 +102,7 @@ export function createFollow<T, M extends Methods>(
 
   const feed = stateful ? obtain(node, name, feeds) : undefined;
   const opened =
-    feed === undefined ? undefined : open(node, feed, options, feeds);
+    feed === undefined ? undefined : open(node, feed, followOptions, feeds);
   const view = opened?.view;
 
   if (feed !== undefined && !feed.hasValue) {
@@ -179,14 +178,14 @@ export function createFollow<T, M extends Methods>(
   const control: StatelessView<M> = {
     remote,
 
-    ready(waitOptions: WaitOptions = {}) {
+    ready(waitOptions?: WaitOptions) {
       const call = new AbortController();
 
       return withTimeout(
         current({ signal: call.signal }),
         {
-          timeout: waitOptions.timeout,
-          signal: [...toArray(waitOptions.signal), lifetime.signal],
+          timeout: waitOptions?.timeout,
+          signal: [...toArray(waitOptions?.signal), lifetime.signal],
         },
         {
           timeoutError: () =>
@@ -259,13 +258,13 @@ function obtain<T>(node: Node, name: string, feeds: WeakMap<Node, Feed<T>>) {
 function open<T>(
   node: Node,
   feed: Feed<T>,
-  options: FollowOptions,
+  options: FollowOptions | undefined,
   feeds: WeakMap<Node, Feed<T>>,
 ) {
   const view: View<T> = {
     value: feed.value,
     handlers: new Set(),
-    onError: options.onError,
+    onError: options?.onError,
   };
 
   feed.views.add(view);

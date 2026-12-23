@@ -53,13 +53,13 @@ export abstract class Client<S = any> {
   private abandoned = false;
   private inflight: Promise<void> | undefined;
 
-  constructor(epoch: Epoch, options: ClientOptions = {}) {
+  constructor(epoch: Epoch, options?: ClientOptions) {
     this.epoch = epoch;
-    this.reconnectEnabled = options.reconnect ?? true;
-    this.retryDelay = options.retryDelay ?? 1000;
-    this.maxRetryDelay = options.maxRetryDelay ?? 30000;
-    this.connectTimeout = options.connectTimeout ?? defaultConnectTimeout;
-    this.signal = options.signal;
+    this.reconnectEnabled = options?.reconnect ?? true;
+    this.retryDelay = options?.retryDelay ?? 1000;
+    this.maxRetryDelay = options?.maxRetryDelay ?? 30000;
+    this.connectTimeout = options?.connectTimeout ?? defaultConnectTimeout;
+    this.signal = options?.signal;
 
     assertTimeout(this.connectTimeout);
 

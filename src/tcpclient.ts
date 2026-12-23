@@ -23,7 +23,7 @@ export class TcpClient extends Client<Socket> {
     host: string,
     port: number,
     epoch: Epoch,
-    options: ClientOptions = {},
+    options?: ClientOptions,
   ) {
     super(epoch, options);
 

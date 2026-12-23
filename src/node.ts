@@ -647,7 +647,7 @@ export class Node {
     service: string,
     method: string,
     args: unknown[] = [],
-    options: CallOptions = {},
+    options?: CallOptions,
   ) {
     return this.invokeCall(service, method, args, options);
   }
@@ -657,7 +657,7 @@ export class Node {
     service: string,
     method: string,
     args: unknown[] = [],
-    options: CallOptions = {},
+    options?: CallOptions,
   ) {
     return this.invokeCall(service, method, args, options, nodeId);
   }
@@ -666,15 +666,15 @@ export class Node {
     service: string,
     method: string,
     args: unknown[],
-    options: CallOptions,
+    options?: CallOptions,
     target?: string,
   ) {
-    const timeout = options.timeout ?? this.callTimeout;
+    const timeout = options?.timeout ?? this.callTimeout;
 
     try {
       this.checkOpen();
 
-      if (options.ttl !== undefined) {
+      if (options?.ttl !== undefined) {
         assertHops(options.ttl);
       }
 
@@ -683,13 +683,13 @@ export class Node {
         method,
         args,
         timeout,
-        options.ttl ?? this.maxHops,
+        options?.ttl ?? this.maxHops,
         undefined,
         target,
-        options.signal,
+        options?.signal,
       );
 
-      return options.signal === undefined
+      return options?.signal === undefined
         ? result
         : withTimeout(result, { signal: options.signal });
     } catch (err) {
@@ -741,7 +741,7 @@ export class Node {
       : this.registry.watch(service, handler as WatchHandler);
   }
 
-  waitFor(service: string, options: WaitOptions = {}) {
+  waitFor(service: string, options?: WaitOptions) {
     try {
       this.checkOpen();
     } catch (err) {
@@ -801,20 +801,22 @@ export class Node {
 
   close(): void;
   close(options: { drain: number }): Promise<void>;
-  close(options: { drain?: number } = {}) {
-    if (options.drain === undefined) {
+  close(options?: { drain?: number }) {
+    const drain = options?.drain;
+
+    if (drain === undefined) {
       this.shutdown();
 
       return;
     }
 
-    if (options.drain === 0) {
+    if (drain === 0) {
       this.shutdown();
 
       return Promise.resolve();
     }
 
-    assertTimeout(options.drain);
+    assertTimeout(drain);
 
     this.accepting.abort();
 
@@ -824,7 +826,7 @@ export class Node {
       link.drainInbound();
     }
 
-    return this.idle(options.drain).then(() => this.shutdown());
+    return this.idle(drain).then(() => this.shutdown());
   }
 
   private shutdown() {
@@ -857,14 +859,14 @@ export class Node {
     service: string,
     method: string,
     args: unknown[] = [],
-    options: CallOptions = {},
+    options?: CallOptions,
   ) {
     this.checkOpen();
 
     assertCall(service, method, args);
-    assertTimeout(options.timeout ?? this.callTimeout);
+    assertTimeout(options?.timeout ?? this.callTimeout);
 
-    if (options.ttl !== undefined) {
+    if (options?.ttl !== undefined) {
       assertHops(options.ttl);
     }
 
@@ -1343,7 +1345,7 @@ export class Node {
 
 export type NodeOptions = Partial<NodeConfig>;
 
-export function createNode(options: NodeOptions = {}) {
-  const cluster = options.cluster ?? "default";
+export function createNode(options?: NodeOptions) {
+  const cluster = options?.cluster ?? "default";
   return new Node(Object.assign({}, options, { cluster }));
 }

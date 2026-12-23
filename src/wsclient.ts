@@ -29,15 +29,15 @@ export class WsClient extends Client<WebSocket> {
   private readonly url: string | URL;
   private readonly tls: WsTlsOptions | undefined;
 
-  constructor(url: string | URL, epoch: Epoch, options: WsClientOptions = {}) {
+  constructor(url: string | URL, epoch: Epoch, options?: WsClientOptions) {
     super(epoch, options);
 
-    if (options.tls === undefined && typeof WebSocket === "undefined") {
+    if (options?.tls === undefined && typeof WebSocket === "undefined") {
       throw new SwarmError("failed", "FAILED", "websocket is unavailable");
     }
 
     this.url = url;
-    this.tls = options.tls;
+    this.tls = options?.tls;
   }
 
   protected async open() {

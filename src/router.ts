@@ -263,15 +263,15 @@ export class Router {
     service: string,
     method: string,
     args: unknown[] = [],
-    options: CallOptions = {},
+    options?: CallOptions,
   ): Promise<CallResult<unknown>[]> {
-    if (options.signal !== undefined && options.signal.aborted) {
+    if (options?.signal !== undefined && options.signal.aborted) {
       return Promise.reject(
         new SwarmError("cancelled", "CANCELLED", "call was cancelled"),
       );
     }
 
-    const timeout = options.timeout ?? this.callTimeout;
+    const timeout = options?.timeout ?? this.callTimeout;
     const instances = this.instances(service).filter(
       (instance) => instance.meta.phase === "owner",
     );
@@ -293,10 +293,10 @@ export class Router {
             method,
             args,
             timeout,
-            options.ttl ?? this.maxHops,
+            options?.ttl ?? this.maxHops,
             undefined,
             instance.nodeId,
-            options.signal,
+            options?.signal,
           ),
         );
 
@@ -307,7 +307,7 @@ export class Router {
       }),
     );
 
-    return options.signal === undefined
+    return options?.signal === undefined
       ? results
       : withTimeout(results, { signal: options.signal });
   }
