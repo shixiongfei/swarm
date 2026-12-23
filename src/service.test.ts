@@ -1005,10 +1005,7 @@ describe("defineService", () => {
 
     const view = presence.follow(b);
     const state = await view.ready();
-    const changes: Array<{
-      readonly updated: readonly (readonly [string, unknown])[];
-      readonly removed: readonly string[];
-    }> = [];
+    const changes: StateChange<Record<string, { session: number }>>[] = [];
     const full: string[] = [];
 
     view.subscribe((next) => full.push(Object.keys(next).sort().join(",")));
@@ -1026,7 +1023,7 @@ describe("defineService", () => {
     assert.deepEqual(changes[0]!.removed, []);
     assert.deepEqual(Object.keys(changes[0]!).sort(), ["removed", "updated"]);
     assert.throws(() => {
-      (changes[0]!.updated[0]![1] as { session: number }).session = 9;
+      changes[0]!.updated[0]![1].session = 9;
     }, TypeError);
 
     await view.remote().enter("p2", 1);
@@ -1055,6 +1052,13 @@ describe("defineService", () => {
     assert.deepEqual(full, ["p1", "p1,p2", "p1,p2", "p2"]);
 
     view.unfollow();
+
+    const numeric: StateChange<Record<number, { session: number }>> = {
+      updated: [["1", { session: 1 }]],
+      removed: ["2"],
+    };
+
+    void numeric;
   });
 
   test("reports a full value change for array state", async (t) => {

@@ -15,13 +15,25 @@ import { createReplica } from "./replica.ts";
 import type { Node } from "./node.ts";
 import type { Replica } from "./replica.ts";
 
+type StateKey<K> = K extends string
+  ? K
+  : K extends number
+    ? `${K}`
+    : never;
+
+type StateEntry<T> = {
+  [K in keyof T]: readonly [StateKey<K>, T[K]];
+}[keyof T];
+
+type ObjectChange<T> = {
+  readonly updated: readonly StateEntry<T>[];
+  readonly removed: readonly StateKey<keyof T>[];
+};
+
 export type StateChange<T> = T extends readonly unknown[] | Date | Uint8Array
   ? { readonly value: T }
   : T extends object
-    ? {
-        readonly updated: readonly (readonly [string, unknown])[];
-        readonly removed: readonly string[];
-      }
+    ? ObjectChange<T>
     : { readonly value: T };
 
 export type View<T> = {
