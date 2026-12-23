@@ -58,6 +58,10 @@ export type CallOptions = {
   signal?: AbortSignal;
 };
 
+export type PublishOptions = {
+  ttl?: number;
+};
+
 export type NodeConfig = {
   cluster: string;
   secret?: string;
@@ -778,9 +782,21 @@ export class Node {
     return this.nodeLocal.subscribe(topic, handler);
   }
 
-  publish(topic: string, data: unknown) {
+  publish(topic: string, data: unknown, options?: PublishOptions) {
     this.checkOpen();
-    this.pubsub.publish(topic, data);
+
+    if (options?.ttl !== undefined) {
+      assertHops(options.ttl);
+    }
+
+    this.pubsub.publish(
+      topic,
+      data,
+      undefined,
+      undefined,
+      undefined,
+      options?.ttl,
+    );
   }
 
   close(): void;

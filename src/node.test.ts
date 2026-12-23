@@ -4490,7 +4490,7 @@ describe("Node transport and mesh", () => {
     assert.equal(await a.call("math", "add", [], { ttl: 2 }), 1);
   });
 
-  test("a call may lower its hop budget", async (t) => {
+  test("a call or publish may lower its hop budget", async (t) => {
     const a = new Node({ secret: "test", cluster: "hops-down" });
     const b = new Node({ secret: "test", cluster: "hops-down" });
     const c = new Node({ secret: "test", cluster: "hops-down" });
@@ -4526,6 +4526,23 @@ describe("Node transport and mesh", () => {
       () => a.call("math", "add", [], { ttl: 1 }),
       (err: SwarmError) => err.kind === "not-found",
     );
+
+    const atB: unknown[] = [];
+    const atC: unknown[] = [];
+
+    b.subscribe("news", (data) => atB.push(data));
+    c.subscribe("news", (data) => atC.push(data));
+
+    a.publish("news", "one-hop", { ttl: 1 });
+
+    await waitFor(() => atB.length === 1);
+
+    a.publish("news", "two-hop", { ttl: 2 });
+
+    await waitFor(() => atC.length === 1);
+
+    assert.deepEqual(atB, ["one-hop", "two-hop"]);
+    assert.deepEqual(atC, ["two-hop"]);
   });
 
   test("rejects an invalid hop budget", async (t) => {
@@ -4543,6 +4560,11 @@ describe("Node transport and mesh", () => {
       );
       await assert.rejects(
         () => node.callAll("math", "add", [], { ttl }),
+        (err: SwarmError) =>
+          err.kind === "rejected" && err.code === "INVALID_HOPS",
+      );
+      assert.throws(
+        () => node.publish("news", 1, { ttl }),
         (err: SwarmError) =>
           err.kind === "rejected" && err.code === "INVALID_HOPS",
       );
