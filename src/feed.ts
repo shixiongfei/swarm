@@ -15,26 +15,26 @@ import { createReplica } from "./replica.ts";
 import type { Node } from "./node.ts";
 import type { Replica } from "./replica.ts";
 
-type StateKey<K> = K extends string
-  ? K
-  : K extends number
-    ? `${K}`
-    : never;
+type StateKey<K> = K extends string ? K : K extends number ? `${K}` : never;
 
 type StateEntry<T> = {
+  [K in keyof T]: readonly [StateKey<K>, T[K], T[K] | undefined];
+}[keyof T];
+
+type StateRemoval<T> = {
   [K in keyof T]: readonly [StateKey<K>, T[K]];
 }[keyof T];
 
 type ObjectChange<T> = {
   readonly updated: readonly StateEntry<T>[];
-  readonly removed: readonly StateKey<keyof T>[];
+  readonly removed: readonly StateRemoval<T>[];
 };
 
 export type StateChange<T> = T extends readonly unknown[] | Date | Uint8Array
-  ? { readonly value: T }
+  ? { readonly value: T; readonly previous: T | undefined }
   : T extends object
     ? ObjectChange<T>
-    : { readonly value: T };
+    : { readonly value: T; readonly previous: T | undefined };
 
 export type View<T> = {
   value: T | undefined;
@@ -211,31 +211,37 @@ function computeChange<T>(
   current: T,
 ): StateChange<T> | undefined {
   if (!isObject(next) || !isPlainObject(next)) {
-    return { value: current } as unknown as StateChange<T>;
+    return {
+      value: current,
+      previous: hasPrevious ? readonly(previous as T) : undefined,
+    } as unknown as StateChange<T>;
   }
 
-  const after = next as Record<string, unknown>;
-  const before =
+  const beforeRaw =
     hasPrevious && isObject(previous) && isPlainObject(previous)
       ? (previous as Record<string, unknown>)
       : undefined;
-  const values = current as Record<string, unknown>;
-  const updated: Array<readonly [string, unknown]> = [];
-  const removed: string[] = [];
 
-  if (before !== undefined) {
-    for (const key of Object.keys(before)) {
+  const after = next as Record<string, unknown>;
+  const values = current as Record<string, unknown>;
+  const updated: Array<readonly [string, unknown, unknown]> = [];
+  const removed: Array<readonly [string, unknown]> = [];
+
+  if (beforeRaw !== undefined) {
+    const before = readonly(beforeRaw) as Record<string, unknown>;
+
+    for (const key of Object.keys(beforeRaw)) {
       if (!hasOwn(after, key)) {
-        removed.push(key);
-      } else if (!Object.is(before[key], after[key])) {
-        updated.push([key, values[key]]);
+        removed.push([key, before?.[key]]);
+      } else if (!Object.is(beforeRaw[key], after[key])) {
+        updated.push([key, values[key], before?.[key]]);
       }
     }
   }
 
   for (const key of Object.keys(after)) {
-    if (before === undefined || !hasOwn(before, key)) {
-      updated.push([key, values[key]]);
+    if (beforeRaw === undefined || !hasOwn(beforeRaw, key)) {
+      updated.push([key, values[key], undefined]);
     }
   }
 

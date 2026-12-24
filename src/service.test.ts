@@ -1020,6 +1020,7 @@ describe("defineService", () => {
       ["p1"],
     );
     assert.deepEqual(changes[0]!.updated[0]![1], { session: 1 });
+    assert.equal(changes[0]!.updated[0]![2], undefined);
     assert.deepEqual(changes[0]!.removed, []);
     assert.deepEqual(Object.keys(changes[0]!).sort(), ["removed", "updated"]);
     assert.throws(() => {
@@ -1041,21 +1042,28 @@ describe("defineService", () => {
       ["p2"],
     );
     assert.deepEqual(changes[2]!.updated[0]![1], { session: 2 });
+    assert.deepEqual(changes[2]!.updated[0]![2], { session: 1 });
     assert.deepEqual(changes[2]!.removed, []);
+    assert.throws(() => {
+      changes[2]!.updated[0]![2]!.session = 9;
+    }, TypeError);
 
     await view.remote().leave("p1");
     await waitFor(() => changes.length === 4);
 
     assert.deepEqual(changes[3]!.updated, []);
-    assert.deepEqual(changes[3]!.removed, ["p1"]);
+    assert.deepEqual(changes[3]!.removed, [["p1", { session: 1 }]]);
+    assert.throws(() => {
+      changes[3]!.removed[0]![1].session = 9;
+    }, TypeError);
     assert.deepEqual(Object.keys(state.get()).sort(), ["p2"]);
     assert.deepEqual(full, ["p1", "p1,p2", "p1,p2", "p2"]);
 
     view.unfollow();
 
     const numeric: StateChange<Record<number, { session: number }>> = {
-      updated: [["1", { session: 1 }]],
-      removed: ["2"],
+      updated: [["1", { session: 1 }, undefined]],
+      removed: [["2", { session: 1 }]],
     };
 
     void numeric;
@@ -1092,10 +1100,19 @@ describe("defineService", () => {
     await view.remote().append(1);
     await waitFor(() => changes.length === 1);
 
-    assert.deepEqual(Object.keys(changes[0]!).sort(), ["value"]);
+    assert.deepEqual(Object.keys(changes[0]!).sort(), ["previous", "value"]);
     assert.deepEqual(changes[0]!.value, [1]);
     assert.throws(() => {
       (changes[0]!.value as number[]).push(2);
+    }, TypeError);
+
+    await view.remote().append(2);
+    await waitFor(() => changes.length === 2);
+
+    assert.deepEqual(changes[1]!.value, [1, 2]);
+    assert.deepEqual(changes[1]!.previous, [1]);
+    assert.throws(() => {
+      (changes[1]!.previous as number[]).push(3);
     }, TypeError);
 
     view.unfollow();
@@ -3693,6 +3710,61 @@ describe("defineService", () => {
     assert.equal(landed?.v, 6, "the live cycle still accepts its frame");
 
     feed.dispose();
+  });
+
+  test("reports no previous value on the first frame", () => {
+    let receive!: (input: unknown) => void;
+    const { node } = bareFeedNode({
+      receive: (handler) => {
+        receive = handler as (input: unknown) => void;
+      },
+    });
+
+    const feed = createFeed<{ v: number }>(
+      node,
+      "first-frame",
+      "$swarm:first-frame",
+    );
+    const objectChanges: StateChange<{ v: number }>[] = [];
+
+    feed.start();
+    feed.views.add({
+      value: undefined,
+      handlers: new Set<(change: StateChange<{ v: number }>) => void>([
+        (change) => objectChanges.push(change),
+      ]),
+    });
+
+    receive({ version: 1, value: { v: 1 } });
+    receive({ version: 2, value: { v: 2 } });
+
+    assert.deepEqual(objectChanges[0]!.updated, [["v", 1, undefined]]);
+    assert.deepEqual(objectChanges[1]!.updated, [["v", 2, 1]]);
+
+    feed.stop();
+
+    const valueFeed = createFeed<number[]>(
+      node,
+      "first-frame-value",
+      "$swarm:first-frame-value",
+    );
+    const valueChanges: StateChange<number[]>[] = [];
+
+    valueFeed.start();
+    valueFeed.views.add({
+      value: undefined,
+      handlers: new Set<(change: StateChange<number[]>) => void>([
+        (change) => valueChanges.push(change),
+      ]),
+    });
+
+    receive({ version: 1, value: [1] });
+    receive({ version: 2, value: [1, 2] });
+
+    assert.deepEqual(valueChanges[0]!.previous, undefined);
+    assert.deepEqual(valueChanges[1]!.previous, [1]);
+
+    valueFeed.dispose();
   });
 
   test("drops frames that arrive while no view holds the feed", () => {
