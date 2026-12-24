@@ -14,6 +14,7 @@ import { hasOwn, isObject, isPlainObject, readonly } from "./object.ts";
 import { createReplica } from "./replica.ts";
 import type { Node } from "./node.ts";
 import type { Replica } from "./replica.ts";
+import type { StateOp } from "./delta.ts";
 
 type StateKey<K> = K extends string ? K : K extends number ? `${K}` : never;
 
@@ -79,7 +80,7 @@ export function createFeed<T>(
 
   const openReplica = () => {
     replica = createReplica<T>(node, name, {
-      onUpdate: (value, changed) => {
+      onUpdate: (value, changed, ops) => {
         feed.hasValue = true;
         settleReady();
 
@@ -104,7 +105,7 @@ export function createFeed<T>(
 
         const current = readonly(raw);
         const change = hasHandlers
-          ? computeChange(previous, hasPrevious, raw, current)
+          ? computeChange(previous, hasPrevious, raw, current, ops)
           : undefined;
 
         previous = raw;
@@ -204,11 +205,34 @@ export function createFeed<T>(
   return feed;
 }
 
+function changedKeys(
+  ops: readonly StateOp[] | undefined,
+): Set<string> | undefined {
+  if (ops === undefined) {
+    return undefined;
+  }
+
+  const keys = new Set<string>();
+
+  for (const op of ops) {
+    const path = op[1];
+
+    if (path.length === 0) {
+      return undefined;
+    }
+
+    keys.add(String(path[0]));
+  }
+
+  return keys;
+}
+
 function computeChange<T>(
   previous: T | undefined,
   hasPrevious: boolean,
   next: T,
   current: T,
+  ops: readonly StateOp[] | undefined,
 ): StateChange<T> | undefined {
   if (!isObject(next) || !isPlainObject(next)) {
     return {
@@ -222,26 +246,42 @@ function computeChange<T>(
       ? (previous as Record<string, unknown>)
       : undefined;
 
+  const before =
+    beforeRaw !== undefined
+      ? (readonly(beforeRaw) as Record<string, unknown>)
+      : undefined;
+
   const after = next as Record<string, unknown>;
   const values = current as Record<string, unknown>;
   const updated: Array<readonly [string, unknown, unknown]> = [];
   const removed: Array<readonly [string, unknown]> = [];
+  const keys = changedKeys(ops);
 
-  if (beforeRaw !== undefined) {
-    const before = readonly(beforeRaw) as Record<string, unknown>;
-
-    for (const key of Object.keys(beforeRaw)) {
-      if (!hasOwn(after, key)) {
+  if (keys !== undefined) {
+    for (const key of keys) {
+      if (beforeRaw === undefined) {
+        updated.push([key, values[key], undefined]);
+      } else if (!hasOwn(after, key)) {
         removed.push([key, before?.[key]]);
       } else if (!Object.is(beforeRaw[key], after[key])) {
         updated.push([key, values[key], before?.[key]]);
       }
     }
-  }
+  } else {
+    if (beforeRaw !== undefined) {
+      for (const key of Object.keys(beforeRaw)) {
+        if (!hasOwn(after, key)) {
+          removed.push([key, before?.[key]]);
+        } else if (!Object.is(beforeRaw[key], after[key])) {
+          updated.push([key, values[key], before?.[key]]);
+        }
+      }
+    }
 
-  for (const key of Object.keys(after)) {
-    if (beforeRaw === undefined || !hasOwn(beforeRaw, key)) {
-      updated.push([key, values[key], undefined]);
+    for (const key of Object.keys(after)) {
+      if (beforeRaw === undefined || !hasOwn(beforeRaw, key)) {
+        updated.push([key, values[key], undefined]);
+      }
     }
   }
 

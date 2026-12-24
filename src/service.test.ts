@@ -3767,6 +3767,82 @@ describe("defineService", () => {
     valueFeed.dispose();
   });
 
+  test("derives changes from delta ops and falls back on root replacement", () => {
+    let receive!: (input: unknown) => void;
+    const { node } = bareFeedNode({
+      receive: (handler) => {
+        receive = handler as (input: unknown) => void;
+      },
+    });
+
+    const feed = createFeed<Record<string, { session: number }>>(
+      node,
+      "delta-ops",
+      "$swarm:delta-ops",
+    );
+    const changes: StateChange<Record<string, { session: number }>>[] = [];
+
+    feed.start();
+    feed.views.add({
+      value: undefined,
+      handlers: new Set<
+        (change: StateChange<Record<string, { session: number }>>) => void
+      >([(change) => changes.push(change)]),
+    });
+
+    receive({
+      version: 1,
+      value: { a: { session: 1 }, b: { session: 2 }, c: { session: 3 } },
+    });
+    assert.deepEqual(changes[0]!.updated, [
+      ["a", { session: 1 }, undefined],
+      ["b", { session: 2 }, undefined],
+      ["c", { session: 3 }, undefined],
+    ]);
+
+    receive({
+      version: 2,
+      since: 1,
+      ops: [
+        ["set", ["b"], { session: 20 }],
+        ["del", ["c"]],
+        ["set", ["d"], { session: 4 }],
+      ],
+    });
+    assert.deepEqual(changes[1]!.updated, [
+      ["b", { session: 20 }, { session: 2 }],
+      ["d", { session: 4 }, undefined],
+    ]);
+    assert.deepEqual(changes[1]!.removed, [["c", { session: 3 }]]);
+    assert.throws(() => {
+      changes[1]!.updated[0]![2]!.session = 99;
+    }, TypeError);
+
+    receive({
+      version: 3,
+      since: 2,
+      ops: [["set", [], { x: { session: 9 }, y: { session: 8 } }]],
+    });
+    assert.deepEqual(changes[2]!.updated, [
+      ["x", { session: 9 }, undefined],
+      ["y", { session: 8 }, undefined],
+    ]);
+    assert.deepEqual(changes[2]!.removed, [
+      ["a", { session: 1 }],
+      ["b", { session: 20 }],
+      ["d", { session: 4 }],
+    ]);
+
+    receive({
+      version: 4,
+      since: 3,
+      ops: [["set", [0], { session: 7 }]],
+    });
+    assert.deepEqual(changes[3]!.updated, [["0", { session: 7 }, undefined]]);
+
+    feed.dispose();
+  });
+
   test("drops frames that arrive while no view holds the feed", () => {
     let receive!: (input: unknown) => void;
     const { node } = bareFeedNode({

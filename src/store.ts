@@ -11,7 +11,7 @@
 
 import { applyDelta, diffState, isDelta } from "./delta.ts";
 import { hasOwn, isObject } from "./object.ts";
-import type { Delta } from "./delta.ts";
+import type { Delta, StateOp } from "./delta.ts";
 
 export const snapshotMethod = "$snapshot";
 export const handoverMethod = "$handover";
@@ -41,12 +41,14 @@ export type Revision<T> = {
 export type Store<T> = {
   readonly version: number;
   readonly raw: T | undefined;
+  readonly lastOps: readonly StateOp[] | undefined;
   apply(input: unknown): StoreResult;
   reset(): void;
 };
 
 export function createStore<T>(): Store<T> {
   let revision: Revision<T> | undefined;
+  let lastOps: readonly StateOp[] | undefined;
   const empty = Number.NEGATIVE_INFINITY;
 
   const store: Store<T> = {
@@ -56,6 +58,9 @@ export function createStore<T>(): Store<T> {
     get raw() {
       return revision?.value;
     },
+    get lastOps() {
+      return lastOps;
+    },
 
     apply(input) {
       if (isSnapshot(input)) {
@@ -64,6 +69,7 @@ export function createStore<T>(): Store<T> {
         }
 
         revision = { version: input.version, value: input.value as T };
+        lastOps = undefined;
 
         return "applied";
       }
@@ -78,6 +84,7 @@ export function createStore<T>(): Store<T> {
 
       if (revision === undefined || input.since !== revision.version) {
         revision = undefined;
+        lastOps = undefined;
         return "gap";
       }
 
@@ -85,16 +92,19 @@ export function createStore<T>(): Store<T> {
 
       if (next === undefined) {
         revision = undefined;
+        lastOps = undefined;
         return "gap";
       }
 
       revision = { version: input.version, value: next };
+      lastOps = input.ops;
 
       return "applied";
     },
 
     reset() {
       revision = undefined;
+      lastOps = undefined;
     },
   };
 

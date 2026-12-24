@@ -14,9 +14,14 @@ import { reportError } from "./events.ts";
 import { createStore, snapshotMethod } from "./store.ts";
 import type { Node } from "./node.ts";
 import type { Revision } from "./store.ts";
+import type { StateOp } from "./delta.ts";
 
 export type ReplicaOptions<T> = {
-  onUpdate?: (value: T | undefined, changed: boolean) => void;
+  onUpdate?: (
+    value: T | undefined,
+    changed: boolean,
+    ops: readonly StateOp[] | undefined,
+  ) => void;
   onError?: (error: Error) => void;
 };
 
@@ -148,7 +153,7 @@ export function createReplica<T>(
 
       const value = store.raw;
 
-      onUpdate?.(value, value !== before);
+      onUpdate?.(value, value !== before, store.lastOps);
     },
 
     sync() {
