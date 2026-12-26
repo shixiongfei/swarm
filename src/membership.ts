@@ -165,13 +165,13 @@ export class Membership {
     addr?: string,
     startup?: number,
     passive?: PassiveMode,
-  ) {
+  ): NodeMember | undefined {
     if (addr !== undefined) {
       this.expiries.delete(addr);
     }
 
     if (peer === undefined || addr === undefined || startup === undefined) {
-      return false;
+      return undefined;
     }
 
     const now = Date.now();
@@ -181,7 +181,7 @@ export class Membership {
 
     if (existing !== undefined) {
       existing.seen = now;
-      return false;
+      return undefined;
     }
 
     const member =
@@ -191,9 +191,8 @@ export class Membership {
 
     this.peers.set(peer, { member, seen: now, host: undefined });
     this.broadcast([member], []);
-    this.onUp(member);
 
-    return true;
+    return member;
   }
 
   upsertSelf(member: NodeMember) {
@@ -209,6 +208,10 @@ export class Membership {
       host: undefined,
     });
     this.broadcast([self], []);
+  }
+
+  has(id: string) {
+    return this.peers.has(id);
   }
 
   self() {

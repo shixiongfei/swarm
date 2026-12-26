@@ -2392,8 +2392,13 @@ setTimeout(() => console.log("survived"), 500);
 
     const ups: unknown[] = [];
     const downs: unknown[] = [];
+    const order: string[] = [];
 
-    hub.events.on("member-up", (member) => ups.push(member));
+    hub.events.on("link-up", () => order.push("link-up"));
+    hub.events.on("member-up", (member) => {
+      order.push("member-up");
+      ups.push(member);
+    });
     hub.events.on("member-down", (member) => downs.push(member));
 
     const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
@@ -2406,11 +2411,55 @@ setTimeout(() => console.log("survived"), 500);
       ups.some((member) => (member as { id?: string }).id === peer.nodeId),
     );
 
+    assert.deepEqual(order, ["link-up", "member-up"]);
+
     peer.close();
 
     await waitFor(() =>
       downs.some((member) => (member as { id?: string }).id === peer.nodeId),
     );
+
+    const leaving = new Node({ secret: "test", cluster: "obs-member-leave" });
+    const { port1, port2 } = new MessageChannel();
+    const leftUps: unknown[] = [];
+    let membersAtLinkUp: string[] = [];
+    const internals = leaving as unknown as {
+      attachLink: (link: unknown, expected?: string, addr?: string) => void;
+    };
+
+    t.after(() => {
+      leaving.close();
+      port2.close();
+    });
+
+    leaving.events.on("link-up", (link) => {
+      membersAtLinkUp = leaving.info().members.map((member) => member.id);
+      leaving.leave(link.peerId!);
+    });
+    leaving.events.on("member-up", (member) => leftUps.push(member));
+
+    internals.attachLink(
+      new LinkPort(port1, leaving.nodeId, createEpoch()),
+      "ghost",
+      "tcp://10.0.0.9:9",
+    );
+
+    port2.start();
+    port2.postMessage({
+      t: "hello",
+      cluster: "obs-member-leave",
+      from: "ghost",
+      version: protocolVersion,
+      startup: 1,
+      token: signToken("test", "ghost"),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.equal(membersAtLinkUp.includes("ghost"), true);
+    assert.deepEqual(leftUps, []);
+    assert.equal(leaving.info().members.some((m) => m.id === "ghost"), false);
+    assert.equal(leaving.info().links.length, 0);
   });
 
   test("accepts an error event listener", () => {

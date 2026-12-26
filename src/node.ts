@@ -991,20 +991,28 @@ export class Node {
       }
 
       nodeLink.adopt();
+
+      const joined = this.membership.attach(
+        expected,
+        addr,
+        nodeLink.peerStartup,
+        nodeLink.peerPassive,
+      );
+
       this.events.emit("link-up", this.linkInfo(nodeLink));
 
-      if (
-        this.membership.attach(
-          expected,
-          addr,
-          nodeLink.peerStartup,
-          nodeLink.peerPassive,
-        )
-      ) {
+      if (!this.nodeLinks.includes(nodeLink)) {
         return;
       }
 
-      this.notifyPeers(nodeLink);
+      if (joined === undefined) {
+        this.notifyPeers(nodeLink);
+        return;
+      }
+
+      if (this.membership.has(joined.id)) {
+        this.events.emit("member-up", joined);
+      }
     });
     nodeLink.events.on("peers", (members) =>
       this.receivePeers(members, nodeLink.local),
