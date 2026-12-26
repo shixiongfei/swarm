@@ -2421,8 +2421,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const leaving = new Node({ secret: "test", cluster: "obs-member-leave" });
     const { port1, port2 } = new MessageChannel();
-    const leftUps: unknown[] = [];
-    let membersAtLinkUp: string[] = [];
+    const leftEvents: string[] = [];
     const internals = leaving as unknown as {
       attachLink: (link: unknown, expected?: string, addr?: string) => void;
     };
@@ -2433,10 +2432,12 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     leaving.events.on("link-up", (link) => {
-      membersAtLinkUp = leaving.info().members.map((member) => member.id);
+      leftEvents.push("link-up");
       leaving.leave(link.peerId!);
     });
-    leaving.events.on("member-up", (member) => leftUps.push(member));
+    leaving.events.on("member-up", () => leftEvents.push("member-up"));
+    leaving.events.on("member-down", () => leftEvents.push("member-down"));
+    leaving.events.on("link-down", () => leftEvents.push("link-down"));
 
     internals.attachLink(
       new LinkPort(port1, leaving.nodeId, createEpoch()),
@@ -2456,8 +2457,7 @@ setTimeout(() => console.log("survived"), 500);
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    assert.equal(membersAtLinkUp.includes("ghost"), true);
-    assert.deepEqual(leftUps, []);
+    assert.deepEqual(leftEvents, ["link-up", "link-down"]);
     assert.equal(leaving.info().members.some((m) => m.id === "ghost"), false);
     assert.equal(leaving.info().links.length, 0);
   });

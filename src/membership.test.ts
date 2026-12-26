@@ -238,24 +238,23 @@ describe("Membership", () => {
     assert.deepEqual(membership.members(), []);
   });
 
-  test("attach adds a member once without notifying", (t) => {
+  test("attach adds a member once and ignores an unknown peer", (t) => {
     const { membership, up } = makeMembership();
 
     t.after(() => membership.close());
 
-    assert.equal(membership.attach(undefined, remote.addr), undefined);
-    assert.deepEqual(
+    assert.equal(membership.attach(undefined, remote.addr), false);
+    assert.equal(
       membership.attach(remote.id, remote.addr, remote.startup),
-      remote,
+      true,
     );
     assert.equal(
       membership.attach(remote.id, remote.addr, remote.startup),
-      undefined,
+      false,
     );
 
     assert.deepEqual(membership.members(), [remote]);
-    assert.equal(membership.has(remote.id), true);
-    assert.deepEqual(up, []);
+    assert.deepEqual(up, [remote]);
   });
 
   test("forgetByLink drops the member and its dial", (t) => {
