@@ -10,7 +10,7 @@
  */
 
 import { isAdvertisable, isLoopback, parseUrl } from "./address.ts";
-import type { PassiveMode, PeerEntry } from "./envelope.ts";
+import type { PeerEntry } from "./envelope.ts";
 import type { Epoch } from "./epoch.ts";
 
 export type NodeMember = PeerEntry;
@@ -160,40 +160,10 @@ export class Membership {
     }
   }
 
-  attach(
-    peer?: string,
-    addr?: string,
-    startup?: number,
-    passive?: PassiveMode,
-  ) {
+  dialed(addr?: string) {
     if (addr !== undefined) {
       this.expiries.delete(addr);
     }
-
-    if (peer === undefined || addr === undefined || startup === undefined) {
-      return false;
-    }
-
-    const now = Date.now();
-    const existing = this.peers.get(peer);
-
-    this.departed.delete(peer);
-
-    if (existing !== undefined) {
-      existing.seen = now;
-      return false;
-    }
-
-    const member =
-      passive === undefined
-        ? { id: peer, addr, startup }
-        : { id: peer, addr, startup, passive };
-
-    this.peers.set(peer, { member, seen: now, host: undefined });
-    this.broadcast([member], []);
-    this.onUp(member);
-
-    return true;
   }
 
   upsertSelf(member: NodeMember) {

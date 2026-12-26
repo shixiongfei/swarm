@@ -2460,6 +2460,46 @@ setTimeout(() => console.log("survived"), 500);
     assert.deepEqual(leftEvents, ["link-up", "link-down"]);
     assert.equal(leaving.info().members.some((m) => m.id === "ghost"), false);
     assert.equal(leaving.info().links.length, 0);
+
+    const failing = new Node({ secret: "test", cluster: "obs-member-fail" });
+    const { port1: failPort1, port2: failPort2 } = new MessageChannel();
+    const failLink = new LinkPort(failPort1, failing.nodeId, createEpoch());
+    const send = failLink.send.bind(failLink);
+    const failEvents: string[] = [];
+
+    t.after(() => {
+      failing.close();
+      failPort2.close();
+    });
+
+    failing.events.on("link-up", () => failEvents.push("link-up"));
+    failing.events.on("link-down", () => failEvents.push("link-down"));
+    failLink.send = (frame) => {
+      if (frame.message.t === "peers") {
+        throw new Error("sync send failure");
+      }
+
+      return send(frame);
+    };
+
+    (failing as unknown as {
+      attachLink: (link: unknown, expected?: string, addr?: string) => void;
+    }).attachLink(failLink, "ghost", "tcp://10.0.0.9:9");
+
+    failPort2.start();
+    failPort2.postMessage({
+      t: "hello",
+      cluster: "obs-member-fail",
+      from: "ghost",
+      version: protocolVersion,
+      startup: 1,
+      token: signToken("test", "ghost"),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.deepEqual(failEvents, ["link-up", "link-down"]);
+    assert.equal(failing.info().links.length, 0);
   });
 
   test("accepts an error event listener", () => {
@@ -5722,7 +5762,10 @@ describe("Node transport and mesh", () => {
       b.close();
     });
 
-    const address = await a.listen({ url: "tcp://127.0.0.1:0" });
+    const address = await a.listen({
+      url: "tcp://127.0.0.1:0",
+      advertise: "tcp://127.0.0.1:0",
+    });
 
     internals.membership.learn(
       [{ id: a.nodeId, addr: `tcp://127.0.0.1:${address.port}` }],
@@ -5755,7 +5798,10 @@ describe("Node transport and mesh", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    await a.listen({ url: `tcp://127.0.0.1:${address.port}` });
+    await a.listen({
+      url: `tcp://127.0.0.1:${address.port}`,
+      advertise: `tcp://127.0.0.1:${address.port}`,
+    });
 
     const restored = await within(
       new Promise<boolean>((resolve) => {

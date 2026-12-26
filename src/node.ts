@@ -990,24 +990,10 @@ export class Node {
         return;
       }
 
+      this.membership.dialed(addr);
       nodeLink.adopt();
+
       this.events.emit("link-up", this.linkInfo(nodeLink));
-
-      if (!this.nodeLinks.includes(nodeLink)) {
-        return;
-      }
-
-      if (
-        this.membership.attach(
-          expected,
-          addr,
-          nodeLink.peerStartup,
-          nodeLink.peerPassive,
-        )
-      ) {
-        return;
-      }
-
       this.notifyPeers(nodeLink);
     });
 

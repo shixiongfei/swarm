@@ -214,6 +214,21 @@ describe("Membership", () => {
     t.mock.timers.tick(31);
 
     assert.deepEqual(drops, [remote.addr]);
+
+    const confirmed = makeMembership({ memberTtl: 30, dialTtl: 30 });
+
+    t.after(() => confirmed.membership.close());
+
+    confirmed.membership.learn([remote], true);
+
+    t.mock.timers.tick(31);
+
+    confirmed.membership.dialed(remote.addr);
+
+    t.mock.timers.tick(31);
+
+    assert.deepEqual(confirmed.membership.members(), []);
+    assert.deepEqual(confirmed.drops, []);
   });
 
   test("refreshes freshness when the link closes", (t) => {
@@ -238,31 +253,12 @@ describe("Membership", () => {
     assert.deepEqual(membership.members(), []);
   });
 
-  test("attach adds a member once and ignores an unknown peer", (t) => {
-    const { membership, up } = makeMembership();
-
-    t.after(() => membership.close());
-
-    assert.equal(membership.attach(undefined, remote.addr), false);
-    assert.equal(
-      membership.attach(remote.id, remote.addr, remote.startup),
-      true,
-    );
-    assert.equal(
-      membership.attach(remote.id, remote.addr, remote.startup),
-      false,
-    );
-
-    assert.deepEqual(membership.members(), [remote]);
-    assert.deepEqual(up, [remote]);
-  });
-
   test("forgetByLink drops the member and its dial", (t) => {
     const { membership, down, drops } = makeMembership();
 
     t.after(() => membership.close());
 
-    membership.attach(remote.id, remote.addr, remote.startup);
+    membership.learn([remote], true);
     membership.forgetByLink(remote.id);
 
     assert.deepEqual(membership.members(), []);
@@ -275,7 +271,7 @@ describe("Membership", () => {
 
     t.after(() => membership.close());
 
-    membership.attach(remote.id, remote.addr, remote.startup);
+    membership.learn([remote], true);
     membership.leave("missing");
     membership.leave(remote.id);
 
@@ -289,7 +285,9 @@ describe("Membership", () => {
 
       t.after(() => membership.close());
 
-      membership.attach(remote.id, remote.addr, remote.startup);
+      membership.learn([remote], true);
+
+      const dialCount = dials.length;
 
       if (remove === "leave") {
         membership.leave(remote.id);
@@ -303,14 +301,15 @@ describe("Membership", () => {
 
       if (remove === "mismatch") {
         assert.deepEqual(membership.members(), [remote], remove);
-        assert.deepEqual(
-          dials.map((dial) => dial.addr),
-          [remote.addr],
+        assert.equal(dials.length, dialCount + 1, remove);
+        assert.equal(
+          dials[dials.length - 1]?.addr,
+          remote.addr,
           remove,
         );
       } else {
         assert.deepEqual(membership.members(), [], remove);
-        assert.deepEqual(dials, [], remove);
+        assert.equal(dials.length, dialCount, remove);
       }
     }
   });

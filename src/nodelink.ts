@@ -137,7 +137,6 @@ export class NodeLink {
   private readonly unsubscribes: Array<() => void>;
   private peer?: string;
   private adoptedState = false;
-  peerStartup?: number;
   peerCluster?: string;
   peerPassive: PassiveMode | undefined;
   private opened = false;
@@ -1107,7 +1106,6 @@ export class NodeLink {
       return;
     }
 
-    this.peerStartup = message.startup;
     this.peerCluster = message.cluster;
     this.peerPassive = message.passive;
 
