@@ -136,6 +136,7 @@ export class NodeLink {
   private readonly maxInboundTimeout: number;
   private readonly unsubscribes: Array<() => void>;
   private peer?: string;
+  private adoptedState = false;
   peerStartup?: number;
   peerCluster?: string;
   peerPassive: PassiveMode | undefined;
@@ -453,6 +454,14 @@ export class NodeLink {
     return this.peer;
   }
 
+  get adopted() {
+    return this.adoptedState;
+  }
+
+  adopt() {
+    this.adoptedState = true;
+  }
+
   ready() {
     if (this.peer !== undefined) {
       return Promise.resolve();
@@ -638,7 +647,11 @@ export class NodeLink {
   }
 
   acceptsPub() {
-    return this.epoch.live && this.pubBytes < maxPubQueueBytes;
+    return (
+      this.epoch.live &&
+      this.pubBytes < maxPubQueueBytes &&
+      this.adoptedState
+    );
   }
 
   private stagePub(frame: Frame) {
@@ -940,6 +953,19 @@ export class NodeLink {
       return false;
     }
 
+    if (!this.adoptedState) {
+      this.events.emit(
+        "drop",
+        new SwarmError(
+          "failed",
+          "PUB_DROPPED",
+          "link has not authenticated",
+          false,
+        ),
+      );
+      return false;
+    }
+
     if (!this.write(() => this.link.send(frame))) {
       this.stagePub(frame);
     }
@@ -948,7 +974,7 @@ export class NodeLink {
   }
 
   bye() {
-    if (!this.epoch.live) {
+    if (!this.epoch.live || !this.adoptedState) {
       return;
     }
 

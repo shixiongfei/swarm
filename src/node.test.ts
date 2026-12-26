@@ -681,9 +681,9 @@ describe("Node", () => {
       socket.once("error", reject);
     });
 
-    const internals = node as unknown as { pendingLinks: NodeLink[] };
+    const internals = node as unknown as { nodeLinks: NodeLink[] };
 
-    await waitFor(() => internals.pendingLinks.length === 1);
+    await waitFor(() => internals.nodeLinks.length === 1);
 
     serve(node, "billing", { charge: () => 1 });
     assert.equal(node.publish("orders", { orderId: 42 }), true);
@@ -2293,7 +2293,7 @@ setTimeout(() => console.log("survived"), 500);
     const { port1, port2 } = new MessageChannel();
     const internals = node as unknown as {
       attachLink: (link: LinkPort, expected?: string) => void;
-      pendingLinks: NodeLink[];
+      nodeLinks: NodeLink[];
     };
 
     t.after(() => {
@@ -2306,7 +2306,7 @@ setTimeout(() => console.log("survived"), 500);
       "expected-peer",
     );
 
-    const link = internals.pendingLinks[0];
+    const link = internals.nodeLinks[0];
 
     port2.start();
     port2.postMessage({
@@ -4293,7 +4293,7 @@ describe("Node transport and mesh", () => {
       attachLink: (link: LinkPort, expected?: string, addr?: string) => void;
       dropDialed: (link: NodeLink) => void;
       dropOutbound: (link: NodeLink) => void;
-      pendingLinks: NodeLink[];
+      nodeLinks: NodeLink[];
     };
 
     t.after(() => node.close());
@@ -4309,7 +4309,7 @@ describe("Node transport and mesh", () => {
         `tcp://127.0.0.1:${10000 + index}`,
       );
 
-      const link = internals.pendingLinks[internals.pendingLinks.length - 1];
+      const link = internals.nodeLinks[internals.nodeLinks.length - 1];
 
       assert.notEqual(link, undefined);
       internals[method as "dropDialed" | "dropOutbound"](link);
@@ -5879,14 +5879,14 @@ describe("Node transport and mesh", () => {
     const attaching = node.attach(port1);
 
     const internals = node as unknown as {
-      pendingLinks: Array<{
+      nodeLinks: Array<{
         handshakeTimeout: number;
         heartbeatInterval: number;
         heartbeatTimeout: number;
         maxInboundTimeout: number;
       }>;
     };
-    const link = internals.pendingLinks[0];
+    const link = internals.nodeLinks[0];
 
     assert.ok(link);
     assert.equal(link.handshakeTimeout, 123);
@@ -6282,7 +6282,7 @@ setTimeout(() => console.log("survived"), 500);
 
   test("close closes the links it owns", async (t) => {
     const node = new Node({ secret: "test", cluster: "hub-own" });
-    const links = (node as unknown as { pendingLinks: NodeLink[] }).pendingLinks;
+    const links = (node as unknown as { nodeLinks: NodeLink[] }).nodeLinks;
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {

@@ -174,7 +174,6 @@ export class Node {
     (error) => reportError(this.events, error),
   );
   private readonly nodeLinks: NodeLink[] = [];
-  private readonly pendingLinks: NodeLink[] = [];
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly pubsub: PubSub;
@@ -376,7 +375,7 @@ export class Node {
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
       maxHops: this.maxHops,
-      links: () => this.nodeLinks,
+      links: () => this.peerLinks(),
       local: (topic, data, origin) =>
         this.nodeLocal.publish(topic, data, origin),
       drop: (error) => this.reportDrop(error),
@@ -387,7 +386,7 @@ export class Node {
       local: this.nodeLocal,
       maxHops: this.maxHops,
       callTimeout: this.callTimeout,
-      links: () => this.nodeLinks,
+      links: () => this.peerLinks(),
       instances: (service) => this.registry.instances(service),
       watch: (service, handler) => this.registry.watch(service, handler),
     });
@@ -462,22 +461,21 @@ export class Node {
   }
 
   info(): NodeInfo {
+    const links = this.peerLinks();
+
     return {
       nodeId: this.nodeId,
       startup: this.startup,
       cluster: this.cluster,
       services: this.registry.instances(),
       members: this.membership.members(),
-      links: this.nodeLinks.map((link) => this.linkInfo(link)),
+      links: links.map((link) => this.linkInfo(link)),
       seeds: this.transport.listSeeds(),
       multicast: this.discovery.multicastActive,
       unix: this.discovery.unixActive,
       health: {
         inflight: this.inflight,
-        relay: this.nodeLinks.reduce(
-          (total, link) => total + link.pendingSize,
-          0,
-        ),
+        relay: links.reduce((total, link) => total + link.pendingSize, 0),
         drops: Object.fromEntries(this.drops),
       },
     };
@@ -822,10 +820,6 @@ export class Node {
       nodeLink.drainInbound();
     }
 
-    for (const nodeLink of this.pendingLinks) {
-      nodeLink.drainInbound();
-    }
-
     return this.idle(drain).then(() => this.shutdown());
   }
 
@@ -839,11 +833,11 @@ export class Node {
       this.gossip = undefined;
     }
 
-    for (const nodeLink of this.nodeLinks) {
+    const links = [...this.nodeLinks];
+
+    for (const nodeLink of links) {
       nodeLink.bye();
     }
-
-    const links = [...this.nodeLinks, ...this.pendingLinks];
 
     this.epoch.abort();
     this.events.emit("close");
@@ -963,7 +957,7 @@ export class Node {
       onError: (error) => reportError(this.events, error),
     });
 
-    this.pendingLinks.push(nodeLink);
+    this.nodeLinks.push(nodeLink);
 
     nodeLink.events.on("open", (peer) => {
       if (expected !== undefined && peer !== expected) {
@@ -996,13 +990,7 @@ export class Node {
         return;
       }
 
-      const pending = this.pendingLinks.indexOf(nodeLink);
-
-      if (pending >= 0) {
-        this.pendingLinks.splice(pending, 1);
-      }
-
-      this.nodeLinks.push(nodeLink);
+      nodeLink.adopt();
       this.events.emit("link-up", this.linkInfo(nodeLink));
 
       if (
@@ -1126,7 +1114,7 @@ export class Node {
 
     this.membership.leave(nodeId);
 
-    for (const nodeLink of this.nodeLinks) {
+    for (const nodeLink of this.peerLinks()) {
       if (nodeLink.peerId !== nodeId) {
         continue;
       }
@@ -1146,30 +1134,25 @@ export class Node {
 
     if (index >= 0) {
       this.nodeLinks.splice(index, 1);
-      this.events.emit("link-down", this.linkDownInfo(nodeLink));
-    } else {
-      const pending = this.pendingLinks.indexOf(nodeLink);
 
-      if (pending >= 0) {
-        this.pendingLinks.splice(pending, 1);
+      if (nodeLink.adopted) {
+        this.events.emit("link-down", this.linkDownInfo(nodeLink));
       }
     }
 
     this.membership.linkDown(nodeLink.peerId);
   }
 
-  private eachLink(visit: (nodeLink: NodeLink) => void) {
-    for (const nodeLink of this.nodeLinks) {
-      visit(nodeLink);
-    }
+  private peerLinks() {
+    return this.nodeLinks.filter((nodeLink) => nodeLink.adopted);
   }
 
   private eachPeerLink(visit: (nodeLink: NodeLink, peerId: string) => void) {
-    this.eachLink((nodeLink) => {
+    for (const nodeLink of this.peerLinks()) {
       if (nodeLink.peerId !== undefined) {
         visit(nodeLink, nodeLink.peerId);
       }
-    });
+    }
   }
 
   private linkedPeers() {

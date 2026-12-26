@@ -153,6 +153,8 @@ function attachStub(
     token: signToken("", "peer-node"),
   });
 
+  nodeLink.adopt();
+
   return { link, nodeLink, provider, registry };
 }
 
@@ -1717,7 +1719,24 @@ describe("NodeLink", () => {
     });
 
     assert.deepEqual(nodeLink.instances(), []);
-    assert.deepEqual(dropped, []);
+    assert.equal(
+      nodeLink.publish(
+        pubsFrame([
+          {
+            t: "pub",
+            seq: 1,
+            ttl: 1,
+            from: "stub-node",
+            origin: "peer-node",
+            topic: "news",
+            data: 1,
+          },
+        ]),
+      ),
+      false,
+    );
+    assert.equal(dropped.length, 1);
+    assert.equal(dropped[0].code, "PUB_DROPPED");
   });
 
   test("drops a publish that returns to its origin or spoofs the sender", async (t) => {
