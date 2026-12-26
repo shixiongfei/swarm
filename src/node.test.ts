@@ -4457,7 +4457,7 @@ describe("Node transport and mesh", () => {
       peer.close();
     });
 
-    await peer.listen({ url });
+    await peer.listen({ url, advertise: url });
 
     hub.events.on("link-up", () => (ups += 1));
 
@@ -4471,6 +4471,12 @@ describe("Node transport and mesh", () => {
 
     assert.equal(await waitFor(() => ups === 2), true);
     assert.equal(hub.info().links.length, 1);
+    assert.equal(
+      await waitFor(() =>
+        hub.info().members.some((member) => member.id === peer.nodeId),
+      ),
+      true,
+    );
   });
 
   test("removeSeed drops the connection it was maintaining", async (t) => {

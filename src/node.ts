@@ -990,7 +990,7 @@ export class Node {
         return;
       }
 
-      this.membership.dialed(addr);
+      this.membership.linkUp(peer, addr);
       nodeLink.adopt();
 
       this.events.emit("link-up", this.linkInfo(nodeLink));

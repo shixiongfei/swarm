@@ -160,7 +160,9 @@ export class Membership {
     }
   }
 
-  dialed(addr?: string) {
+  linkUp(peer: string, addr?: string) {
+    this.departed.delete(peer);
+
     if (addr !== undefined) {
       this.expiries.delete(addr);
     }

@@ -223,7 +223,7 @@ describe("Membership", () => {
 
     t.mock.timers.tick(31);
 
-    confirmed.membership.dialed(remote.addr);
+    confirmed.membership.linkUp(remote.id, remote.addr);
 
     t.mock.timers.tick(31);
 
@@ -310,6 +310,11 @@ describe("Membership", () => {
       } else {
         assert.deepEqual(membership.members(), [], remove);
         assert.equal(dials.length, dialCount, remove);
+
+        membership.linkUp(remote.id, remote.addr);
+        membership.learn([remote], true);
+
+        assert.deepEqual(membership.members(), [remote], remove);
       }
     }
   });
