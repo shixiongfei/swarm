@@ -152,13 +152,6 @@ function assertCall(service: unknown, method: unknown, args: unknown) {
   }
 }
 
-type NodeLinkEntry = {
-  readonly link: NodeLink;
-  readonly inbound: boolean;
-  readonly addr?: string;
-  adopted: boolean;
-};
-
 export class Node {
   readonly nodeId = randomId();
   readonly startup = Date.now();
@@ -180,7 +173,8 @@ export class Node {
     this.registry,
     (error) => reportError(this.events, error),
   );
-  private readonly nodeLinks: NodeLinkEntry[] = [];
+  private readonly nodeLinks: NodeLink[] = [];
+  private readonly pendingLinks: NodeLink[] = [];
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly pubsub: PubSub;
@@ -382,7 +376,7 @@ export class Node {
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
       maxHops: this.maxHops,
-      links: () => this.nodeLinks.map(({ link }) => link),
+      links: () => this.nodeLinks,
       local: (topic, data, origin) =>
         this.nodeLocal.publish(topic, data, origin),
       drop: (error) => this.reportDrop(error),
@@ -393,7 +387,7 @@ export class Node {
       local: this.nodeLocal,
       maxHops: this.maxHops,
       callTimeout: this.callTimeout,
-      links: () => this.nodeLinks.map(({ link }) => link),
+      links: () => this.nodeLinks,
       instances: (service) => this.registry.instances(service),
       watch: (service, handler) => this.registry.watch(service, handler),
     });
@@ -474,14 +468,14 @@ export class Node {
       cluster: this.cluster,
       services: this.registry.instances(),
       members: this.membership.members(),
-      links: this.nodeLinks.map(({ link }) => this.linkInfo(link)),
+      links: this.nodeLinks.map((link) => this.linkInfo(link)),
       seeds: this.transport.listSeeds(),
       multicast: this.discovery.multicastActive,
       unix: this.discovery.unixActive,
       health: {
         inflight: this.inflight,
         relay: this.nodeLinks.reduce(
-          (total, { link }) => total + link.pendingSize,
+          (total, link) => total + link.pendingSize,
           0,
         ),
         drops: Object.fromEntries(this.drops),
@@ -516,20 +510,24 @@ export class Node {
     return this;
   }
 
-  attach(port: PortLike) {
+  async attach(port: PortLike) {
     this.checkOpen();
-    this.attachLink(
+
+    const nodeLink = this.attachLink(
       new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
         reportError(this.events, error),
       ),
     );
 
+    await nodeLink.ready();
+
     return this;
   }
 
-  join(port: PortLike) {
+  async join(port: PortLike) {
     this.checkOpen();
-    this.attachLink(
+
+    const nodeLink = this.attachLink(
       new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
         reportError(this.events, error),
       ),
@@ -538,6 +536,8 @@ export class Node {
       undefined,
       true,
     );
+
+    await nodeLink.ready();
 
     return this;
   }
@@ -818,8 +818,12 @@ export class Node {
 
     this.nodeLocal.drain();
 
-    for (const { link } of this.nodeLinks) {
-      link.drainInbound();
+    for (const nodeLink of this.nodeLinks) {
+      nodeLink.drainInbound();
+    }
+
+    for (const nodeLink of this.pendingLinks) {
+      nodeLink.drainInbound();
     }
 
     return this.idle(drain).then(() => this.shutdown());
@@ -835,11 +839,11 @@ export class Node {
       this.gossip = undefined;
     }
 
-    const links = this.nodeLinks.map(({ link }) => link);
-
-    for (const nodeLink of links) {
+    for (const nodeLink of this.nodeLinks) {
       nodeLink.bye();
     }
+
+    const links = [...this.nodeLinks, ...this.pendingLinks];
 
     this.epoch.abort();
     this.events.emit("close");
@@ -893,9 +897,9 @@ export class Node {
   }
 
   private forget(instance: Instance) {
-    for (const { link } of this.nodeLinks) {
-      if (link.has(instance.service, instance.nodeId)) {
-        link.forget(instance);
+    for (const nodeLink of this.nodeLinks) {
+      if (nodeLink.has(instance.service, instance.nodeId)) {
+        nodeLink.forget(instance);
       }
     }
   }
@@ -944,6 +948,8 @@ export class Node {
       epoch: this.epoch.child(),
       registry: this.registry,
       provider: this.provider,
+      inbound,
+      addr,
       startup: this.startup,
       secret: this.secret,
       cluster: this.cluster,
@@ -957,14 +963,7 @@ export class Node {
       onError: (error) => reportError(this.events, error),
     });
 
-    const entry: NodeLinkEntry = {
-      link: nodeLink,
-      inbound,
-      addr,
-      adopted: false,
-    };
-
-    this.nodeLinks.push(entry);
+    this.pendingLinks.push(nodeLink);
 
     nodeLink.events.on("open", (peer) => {
       if (expected !== undefined && peer !== expected) {
@@ -982,22 +981,28 @@ export class Node {
         return;
       }
 
-      if (entry.inbound) {
+      if (nodeLink.inbound) {
         if (this.nodeId > peer) {
           for (const outbound of this.nodeLinks.filter(
             (existing) =>
-              existing.link !== nodeLink &&
-              existing.link.peerId === peer &&
+              existing !== nodeLink &&
+              existing.peerId === peer &&
               existing.addr !== undefined,
           )) {
-            this.dropDialed(outbound.link);
+            this.dropDialed(outbound);
           }
         }
-      } else if (!this.keepOutbound(nodeLink, peer, addr, auto)) {
+      } else if (!this.keepOutbound(nodeLink, peer, auto)) {
         return;
       }
 
-      entry.adopted = true;
+      const pending = this.pendingLinks.indexOf(nodeLink);
+
+      if (pending >= 0) {
+        this.pendingLinks.splice(pending, 1);
+      }
+
+      this.nodeLinks.push(nodeLink);
       this.events.emit("link-up", this.linkInfo(nodeLink));
 
       if (
@@ -1039,7 +1044,7 @@ export class Node {
       this.detach(nodeLink);
     });
 
-    if (!entry.inbound) {
+    if (!inbound) {
       try {
         nodeLink.hello();
       } catch (err) {
@@ -1061,7 +1066,7 @@ export class Node {
   }
 
   private dropDialed(nodeLink: NodeLink) {
-    const addr = this.nodeLinks.find((entry) => entry.link === nodeLink)?.addr;
+    const addr = nodeLink.addr;
 
     if (addr === undefined) {
       return;
@@ -1072,33 +1077,28 @@ export class Node {
   }
 
   private dropOutbound(nodeLink: NodeLink) {
-    const addr = this.nodeLinks.find((entry) => entry.link === nodeLink)?.addr;
-
     nodeLink.close("dedupe", "duplicate link");
 
-    if (addr !== undefined) {
-      this.transport.drop(addr);
+    if (nodeLink.addr !== undefined) {
+      this.transport.drop(nodeLink.addr);
     }
   }
 
-  private keepOutbound(
-    nodeLink: NodeLink,
-    peer: string,
-    addr?: string,
-    auto?: boolean,
-  ) {
+  private keepOutbound(nodeLink: NodeLink, peer: string, auto?: boolean) {
+    const addr = nodeLink.addr;
+
     if (addr === undefined && auto !== true) {
       return true;
     }
 
     const outbound = this.nodeLinks.find(
-      (entry) =>
-        entry.link !== nodeLink && !entry.inbound && entry.link.peerId === peer,
+      (existing) =>
+        existing !== nodeLink && !existing.inbound && existing.peerId === peer,
     );
 
     if (outbound === undefined) {
       const inbound = this.nodeLinks.some(
-        (entry) => entry.inbound && entry.link.peerId === peer,
+        (existing) => existing.inbound && existing.peerId === peer,
       );
 
       if (addr === undefined || this.nodeId <= peer || !inbound) {
@@ -1111,7 +1111,7 @@ export class Node {
     }
 
     if (auto === true) {
-      this.dropDialed(outbound.link);
+      this.dropDialed(outbound);
 
       return true;
     }
@@ -1126,15 +1126,15 @@ export class Node {
 
     this.membership.leave(nodeId);
 
-    for (const { link: nodeLink, addr } of this.nodeLinks) {
+    for (const nodeLink of this.nodeLinks) {
       if (nodeLink.peerId !== nodeId) {
         continue;
       }
 
       nodeLink.close("close", "peer removed");
 
-      if (addr !== undefined) {
-        this.transport.drop(addr);
+      if (nodeLink.addr !== undefined) {
+        this.transport.drop(nodeLink.addr);
       }
     }
 
@@ -1142,13 +1142,16 @@ export class Node {
   }
 
   private detach(nodeLink: NodeLink) {
-    const index = this.nodeLinks.findIndex((entry) => entry.link === nodeLink);
+    const index = this.nodeLinks.indexOf(nodeLink);
 
     if (index >= 0) {
-      const [entry] = this.nodeLinks.splice(index, 1);
+      this.nodeLinks.splice(index, 1);
+      this.events.emit("link-down", this.linkDownInfo(nodeLink));
+    } else {
+      const pending = this.pendingLinks.indexOf(nodeLink);
 
-      if (entry.adopted) {
-        this.events.emit("link-down", this.linkDownInfo(nodeLink));
+      if (pending >= 0) {
+        this.pendingLinks.splice(pending, 1);
       }
     }
 
@@ -1156,8 +1159,8 @@ export class Node {
   }
 
   private eachLink(visit: (nodeLink: NodeLink) => void) {
-    for (const { link } of this.nodeLinks) {
-      visit(link);
+    for (const nodeLink of this.nodeLinks) {
+      visit(nodeLink);
     }
   }
 

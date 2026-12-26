@@ -91,6 +91,8 @@ export interface Provider {
 
 export type NodeLinkConfig = {
   provider: Provider;
+  inbound: boolean;
+  addr?: string;
   startup: number;
   secret: string;
   cluster: string;
@@ -114,13 +116,15 @@ export class NodeLink {
   readonly secret: string;
   readonly cluster: string;
   readonly passive: false | PassiveMode;
+  readonly inbound: boolean;
+  readonly addr?: string;
 
   private readonly onError: (error: unknown) => void;
 
   private readonly epoch: Epoch;
   private readonly registry: Registry;
   private readonly pending = new PendingCalls();
-  private readonly inbound = new Map<string, AbortController>();
+  private readonly inboundControllers = new Map<string, AbortController>();
   private readonly provider: Provider;
   private readonly startup: number;
   private readonly link: Link;
@@ -212,7 +216,7 @@ export class NodeLink {
 
         const startedAt = Date.now();
 
-        if (this.inbound.has(message.id)) {
+        if (this.inboundControllers.has(message.id)) {
           this.events.emit(
             "drop",
             new SwarmError(
@@ -227,7 +231,7 @@ export class NodeLink {
 
         if (
           this.maxInbound !== undefined &&
-          this.inbound.size >= this.maxInbound
+          this.inboundControllers.size >= this.maxInbound
         ) {
           this.sendFailure(
             message.id,
@@ -249,7 +253,7 @@ export class NodeLink {
 
         const controller = new AbortController();
 
-        this.inbound.set(message.id, controller);
+        this.inboundControllers.set(message.id, controller);
 
         Promise.resolve()
           .then(() =>
@@ -267,12 +271,12 @@ export class NodeLink {
           )
           .then(
             (value) => {
-              if (this.inbound.delete(message.id)) {
+              if (this.inboundControllers.delete(message.id)) {
                 this.sendReply(message.id, message.from, value);
               }
             },
             (error: unknown) => {
-              if (this.inbound.delete(message.id)) {
+              if (this.inboundControllers.delete(message.id)) {
                 if (error instanceof SwarmError && error.kind === "timeout") {
                   controller.abort(error);
                 }
@@ -290,10 +294,10 @@ export class NodeLink {
           message.from === this.peer &&
           message.to === this.link.nodeId
         ) {
-          const controller = this.inbound.get(message.id);
+          const controller = this.inboundControllers.get(message.id);
 
           if (controller !== undefined) {
-            this.inbound.delete(message.id);
+            this.inboundControllers.delete(message.id);
             controller.abort(
               message.code === "TIMEOUT"
                 ? new SwarmError("timeout", "TIMEOUT", "call timed out")
@@ -410,6 +414,8 @@ export class NodeLink {
     this.secret = config.secret;
     this.cluster = config.cluster;
     this.passive = config.passive;
+    this.inbound = config.inbound;
+    this.addr = config.addr;
     this.heartbeatInterval = config.heartbeatInterval;
     this.heartbeatTimeout = config.heartbeatTimeout;
     this.handshakeTimeout = config.handshakeTimeout;
@@ -505,7 +511,7 @@ export class NodeLink {
   }
 
   get inboundCalls() {
-    return this.inbound.size;
+    return this.inboundControllers.size;
   }
 
   get outboxSize() {
@@ -525,7 +531,7 @@ export class NodeLink {
   }
 
   drainInbound() {
-    for (const controller of this.inbound.values()) {
+    for (const controller of this.inboundControllers.values()) {
       controller.abort();
     }
   }
@@ -632,11 +638,7 @@ export class NodeLink {
   }
 
   acceptsPub() {
-    return (
-      this.epoch.live &&
-      this.pubBytes < maxPubQueueBytes &&
-      (this.peer !== undefined || this.transport === "port")
-    );
+    return this.epoch.live && this.pubBytes < maxPubQueueBytes;
   }
 
   private stagePub(frame: Frame) {
@@ -938,19 +940,6 @@ export class NodeLink {
       return false;
     }
 
-    if (this.peer === undefined && this.transport !== "port") {
-      this.events.emit(
-        "drop",
-        new SwarmError(
-          "failed",
-          "PUB_DROPPED",
-          "link has not authenticated",
-          false,
-        ),
-      );
-      return false;
-    }
-
     if (!this.write(() => this.link.send(frame))) {
       this.stagePub(frame);
     }
@@ -959,7 +948,7 @@ export class NodeLink {
   }
 
   bye() {
-    if (!this.epoch.live || this.peer === undefined) {
+    if (!this.epoch.live) {
       return;
     }
 
@@ -1328,11 +1317,11 @@ export class NodeLink {
     this.pubHead = 0;
     this.pubBytes = 0;
 
-    for (const controller of this.inbound.values()) {
+    for (const controller of this.inboundControllers.values()) {
       controller.abort(new SwarmError("failed", code, message, false));
     }
 
-    this.inbound.clear();
+    this.inboundControllers.clear();
 
     for (const unsubscribe of this.unsubscribes) {
       unsubscribe();

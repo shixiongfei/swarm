@@ -133,6 +133,7 @@ function attachStub(
     epoch: createEpoch(),
     registry,
     provider,
+    inbound: false,
     cluster: "default",
     passive: options.passive === undefined ? false : options.passive,
     startup: 1,
@@ -164,6 +165,7 @@ describe("handshake helpers", () => {
       provider: new LocalProvider(
         new NodeLocal("local-node", createEpoch(), new Registry(createEpoch())),
       ),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -197,6 +199,7 @@ describe("handshake helpers", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "local-cluster",
       passive: false,
       startup: 1,
@@ -231,6 +234,7 @@ describe("handshake helpers", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: "ghost",
       startup: 1,
@@ -269,6 +273,7 @@ describe("handshake helpers", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -307,6 +312,7 @@ describe("handshake helpers", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -339,6 +345,7 @@ describe("handshake helpers", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local, () => registry.instances()),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -964,6 +971,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1019,6 +1027,7 @@ describe("NodeLink", () => {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
         provider: new LocalProvider(local),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,
@@ -1076,6 +1085,7 @@ describe("NodeLink", () => {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
         provider: new LocalProvider(local),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,
@@ -1115,6 +1125,7 @@ describe("NodeLink", () => {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
         provider: new LocalProvider(local),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,
@@ -1175,6 +1186,7 @@ describe("NodeLink", () => {
       epoch: root.child(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1252,8 +1264,7 @@ describe("NodeLink", () => {
 
     const up = new Promise<WatchEvent>((resolve) => b.watch("boom", resolve));
 
-    b.attach(port2);
-    a.attach(port1);
+    await Promise.all([b.attach(port2), a.attach(port1)]);
 
     await up;
 
@@ -1303,8 +1314,7 @@ describe("NodeLink", () => {
       });
     });
 
-    b.attach(port2);
-    a.attach(port1);
+    await Promise.all([b.attach(port2), a.attach(port1)]);
 
     await up;
 
@@ -1345,8 +1355,10 @@ describe("NodeLink", () => {
       }),
     );
 
-    assert.equal(b.attach(port2), b);
-    assert.equal(a.attach(port1), a);
+    const attached = await Promise.all([b.attach(port2), a.attach(port1)]);
+
+    assert.equal(attached[0], b);
+    assert.equal(attached[1], a);
 
     assert.equal((await up).instance.nodeId, a.nodeId);
     assert.equal(await b.call("math", "add", [2, 3]), 5);
@@ -1405,7 +1417,7 @@ describe("NodeLink", () => {
     const up = (service: string) =>
       new Promise<WatchEvent>((resolve) => node.watch(service, resolve));
 
-    node.attach(port1);
+    const attaching = node.attach(port1);
     port2.start();
 
     port2.postMessage({
@@ -1421,6 +1433,7 @@ describe("NodeLink", () => {
       items: [{ t: "up", from: "first", service: "math", meta: instanceMeta }],
     });
 
+    await attaching;
     await up("math");
 
     const closed = new Promise<boolean>((resolve) =>
@@ -1464,8 +1477,7 @@ describe("NodeLink", () => {
 
     const up = new Promise<WatchEvent>((resolve) => b.watch("ret", resolve));
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     await up;
 
@@ -1490,7 +1502,8 @@ describe("NodeLink", () => {
       port2.addEventListener("close", () => resolve(true)),
     );
 
-    a.attach(port1);
+    const attaching = a.attach(port1);
+    attaching.catch(() => {});
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -1502,6 +1515,8 @@ describe("NodeLink", () => {
     });
 
     assert.equal(await within(closed, 5000), true);
+
+    await assert.rejects(attaching);
 
     await assert.rejects(
       a.call("math", "add"),
@@ -1523,10 +1538,9 @@ describe("NodeLink", () => {
 
     serve(a, "math", { add: () => 1 });
 
-    a.attach(port1);
-    b.attach(port2);
+    const attached = Promise.all([a.attach(port1), b.attach(port2)]);
 
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await assert.rejects(attached);
 
     assert.equal(b.info().links[0]?.peerId, undefined);
   });
@@ -1544,7 +1558,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    node.attach(port1);
+    const attaching = node.attach(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -1558,6 +1572,8 @@ describe("NodeLink", () => {
       t: "changes",
       items: [{ t: "up", from: "origin", service: "fake", meta: instanceMeta }],
     });
+
+    await attaching;
 
     const event = await up;
 
@@ -1635,6 +1651,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1680,6 +1697,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -1699,24 +1717,7 @@ describe("NodeLink", () => {
     });
 
     assert.deepEqual(nodeLink.instances(), []);
-    assert.equal(
-      nodeLink.publish(
-        pubsFrame([
-          {
-            t: "pub",
-            seq: 1,
-            ttl: 1,
-            from: "stub-node",
-            origin: "peer-node",
-            topic: "news",
-            data: 1,
-          },
-        ]),
-      ),
-      false,
-    );
-    assert.equal(dropped.length, 1);
-    assert.equal(dropped[0].code, "PUB_DROPPED");
+    assert.deepEqual(dropped, []);
   });
 
   test("drops a publish that returns to its origin or spoofs the sender", async (t) => {
@@ -1739,7 +1740,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    node.attach(port1);
+    const attaching = node.attach(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -1792,6 +1793,7 @@ describe("NodeLink", () => {
       ],
     });
 
+    await attaching;
     await done;
 
     assert.deepEqual(received, [{ data: 2, origin: "peer" }]);
@@ -1819,7 +1821,7 @@ describe("NodeLink", () => {
       port2.close();
     });
 
-    node.attach(port1);
+    const attaching = node.attach(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -1834,6 +1836,7 @@ describe("NodeLink", () => {
       items: [{ t: "up", from: "peer", service: "remote", meta: instanceMeta }],
     });
 
+    await attaching;
     await up;
 
     const reply = new Promise<{ id: string; value: unknown }>((resolve) =>
@@ -1882,6 +1885,7 @@ describe("NodeLink", () => {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
         provider: new LocalProvider(local),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,
@@ -1948,6 +1952,7 @@ describe("NodeLink", () => {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
         provider: new LocalProvider(local),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,
@@ -2279,6 +2284,7 @@ describe("NodeLink", () => {
         epoch: createEpoch(),
         registry: new Registry(createEpoch()),
         provider: new LocalProvider(local),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,
@@ -2319,6 +2325,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2354,6 +2361,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2414,6 +2422,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2464,6 +2473,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2503,6 +2513,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2541,6 +2552,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider: new LocalProvider(local),
+      inbound: false,
       cluster: "default",
       passive: false,
       startup: 1,
@@ -2588,6 +2600,7 @@ describe("NodeLink", () => {
       epoch: createEpoch(),
       registry: new Registry(createEpoch()),
       provider,
+      inbound: false,
       startup: 1,
       secret: "",
       cluster: "default",
@@ -2927,6 +2940,7 @@ describe("ready", () => {
             new Registry(createEpoch()),
           ),
         ),
+        inbound: false,
         cluster: "default",
         passive: false,
         startup: 1,

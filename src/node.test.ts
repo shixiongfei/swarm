@@ -163,18 +163,18 @@ const { parentPort, workerData } = require("node:worker_threads");
   if (${JSON.stringify(role)} === "server") {
     await defineService({ name: "echo", actions: () => ({ ping: (_ctx, value) => value * 2 }) }).serve(node);
     node.subscribe("news", (data) => parentPort.postMessage({ kind: "news", value: data }));
-    node.attach(port);
+    await node.attach(port);
     return;
   }
 
   if (${JSON.stringify(role)} === "watcher") {
-    node.attach(port);
+    await node.attach(port);
     node.watch("echo", (event) => parentPort.postMessage({ kind: "echo-" + event.type }));
     return;
   }
 
   if (${JSON.stringify(role)} === "late") {
-    node.attach(port);
+    await node.attach(port);
     await defineService({ name: "late", actions: () => ({ ping: () => 1 }) }).serve(node);
     return;
   }
@@ -184,12 +184,12 @@ const { parentPort, workerData } = require("node:worker_threads");
     node.watch("self", (event) => {
       if (event.type === "up") parentPort.postMessage({ kind: "self-up", value: event.instance.nodeId });
     });
-    node.attach(port);
+    await node.attach(port);
     return;
   }
 
   node.subscribe("news", (data) => parentPort.postMessage({ kind: "client-news", value: data }));
-  node.attach(port);
+  await node.attach(port);
   node.watch("echo", async (event) => {
     if (event.type !== "up") return;
 
@@ -237,7 +237,7 @@ async function attachGhost(node: Node, service: string) {
     node.watch(service, resolve),
   );
 
-  node.attach(port1);
+  const joining = node.attach(port1);
   port2.start();
   port2.postMessage({
     t: "hello",
@@ -252,7 +252,7 @@ async function attachGhost(node: Node, service: string) {
     items: [{ t: "up", from: "ghost", service, meta: instanceMeta }],
   });
 
-  await ready;
+  await Promise.all([joining, ready]);
 
   return {
     detach() {
@@ -276,7 +276,7 @@ describe("Node", () => {
       port2.close();
     });
 
-    node.attach(port1);
+    const attaching = node.attach(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -287,7 +287,7 @@ describe("Node", () => {
       token: signToken("test", "ghost"),
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await assert.rejects(attaching);
 
     assert.equal(node.cluster, "local-cluster");
     assert.equal(
@@ -305,7 +305,7 @@ describe("Node", () => {
       port2.close();
     });
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -316,7 +316,7 @@ describe("Node", () => {
       token: signToken("test", "ghost"),
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await assert.rejects(joining);
 
     assert.equal(node.info().links.length, 0);
   });
@@ -375,8 +375,7 @@ describe("Node", () => {
 
     serve(b, "slow", { wait: () => gate.promise });
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     assert.equal(
       await waitFor(() => a.info().links[0]?.services.length === 1),
@@ -415,8 +414,7 @@ describe("Node", () => {
 
     serve(b, "slow", { wait: () => gate.promise });
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     assert.equal(
       await waitFor(() => a.info().links[0]?.services.length === 1),
@@ -683,17 +681,19 @@ describe("Node", () => {
       socket.once("error", reject);
     });
 
-    await waitFor(() => node.info().links.length === 1);
+    const internals = node as unknown as { pendingLinks: NodeLink[] };
+
+    await waitFor(() => internals.pendingLinks.length === 1);
 
     serve(node, "billing", { charge: () => 1 });
-    node.publish("orders", { orderId: 42 });
+    assert.equal(node.publish("orders", { orderId: 42 }), true);
 
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     assert.equal(Buffer.concat(chunks).length, 0);
-    assert.ok(
+    assert.equal(
       dropped.some((error) => error.code === "PUB_DROPPED"),
-      `dropped ${dropped.map((error) => error.code).join(",")}`,
+      false,
     );
   });
 
@@ -722,14 +722,14 @@ describe("Node", () => {
 
     const before = Buffer.concat(chunks).length;
 
-    node.publish("orders", { orderId: 42 });
+    assert.equal(node.publish("orders", { orderId: 42 }), true);
 
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     assert.equal(Buffer.concat(chunks).length, before);
-    assert.ok(
+    assert.equal(
       dropped.some((error) => error.code === "PUB_DROPPED"),
-      `dropped ${dropped.map((error) => error.code).join(",")}`,
+      false,
     );
   });
 
@@ -924,8 +924,7 @@ setTimeout(() => console.log("survived"), 500);
       }),
     );
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     const candidate: InstanceMeta = {
       stateful: true,
@@ -971,16 +970,13 @@ setTimeout(() => console.log("survived"), 500);
 
     serve(a, "math", { add: () => 1 });
 
-    a.attach(ac.port1);
-    c.attach(ac.port2);
+    await Promise.all([a.attach(ac.port1), c.attach(ac.port2)]);
     assert.equal(await waitFor(() => c.info().services.length === 1), true);
 
-    c.attach(cb.port1);
-    b.attach(cb.port2);
+    await Promise.all([c.attach(cb.port1), b.attach(cb.port2)]);
     assert.equal(await waitFor(() => b.info().services.length === 1), true);
 
-    b.attach(ba.port1);
-    a.attach(ba.port2);
+    await Promise.all([b.attach(ba.port1), a.attach(ba.port2)]);
     assert.equal(await waitFor(() => a.info().links.length === 2), true);
 
     const candidate: InstanceMeta = {
@@ -1024,8 +1020,10 @@ setTimeout(() => console.log("survived"), 500);
     ]) {
       const channel = new MessageChannel();
 
-      left.attach(channel.port1);
-      right.attach(channel.port2);
+      await Promise.all([
+        left.attach(channel.port1),
+        right.attach(channel.port2),
+      ]);
     }
 
     serve(d, "math", { add: () => 1 });
@@ -1619,14 +1617,15 @@ setTimeout(() => console.log("survived"), 500);
     for (const [left, right] of plain) {
       const channel = new MessageChannel();
 
-      left.attach(channel.port1);
-      right.attach(channel.port2);
+      await Promise.all([
+        left.attach(channel.port1),
+        right.attach(channel.port2),
+      ]);
     }
 
     const bd = new MessageChannel();
 
-    b.attach(bd.port1);
-    d.attach(bd.port2);
+    await Promise.all([b.attach(bd.port1), d.attach(bd.port2)]);
 
     serve(d, "math", { add: () => 1 });
 
@@ -1743,12 +1742,10 @@ setTimeout(() => console.log("survived"), 500);
 
     serve(a, "math", { add: () => 1 });
 
-    a.attach(first.port1);
-    b.attach(first.port2);
+    await Promise.all([a.attach(first.port1), b.attach(first.port2)]);
     assert.equal(await waitFor(() => b.info().services.length === 1), true);
 
-    a.attach(second.port1);
-    b.attach(second.port2);
+    await Promise.all([a.attach(second.port1), b.attach(second.port2)]);
     assert.equal(await waitFor(() => b.info().links.length === 2), true);
 
     unregister(a, "math");
@@ -2160,8 +2157,8 @@ setTimeout(() => console.log("survived"), 500);
       () => node.publish("news", 1),
       (err: SwarmError) => err.kind === "rejected",
     );
-    assert.throws(
-      () => node.attach(port1),
+    await assert.rejects(
+      node.attach(port1),
       (err: SwarmError) => err.kind === "rejected",
     );
     await assert.rejects(
@@ -2239,7 +2236,7 @@ setTimeout(() => console.log("survived"), 500);
     node.events.on("link-up", (link) => ups.push(link));
     node.events.on("link-down", (link) => downs.push(link));
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -2249,6 +2246,8 @@ setTimeout(() => console.log("survived"), 500);
       startup: 1,
       token: signToken("test", "ghost"),
     });
+
+    await joining;
 
     await waitFor(() => ups.length === 1);
 
@@ -2294,7 +2293,7 @@ setTimeout(() => console.log("survived"), 500);
     const { port1, port2 } = new MessageChannel();
     const internals = node as unknown as {
       attachLink: (link: LinkPort, expected?: string) => void;
-      nodeLinks: Array<{ link: NodeLink }>;
+      pendingLinks: NodeLink[];
     };
 
     t.after(() => {
@@ -2307,7 +2306,7 @@ setTimeout(() => console.log("survived"), 500);
       "expected-peer",
     );
 
-    const link = internals.nodeLinks[0].link;
+    const link = internals.pendingLinks[0];
 
     port2.start();
     port2.postMessage({
@@ -2325,7 +2324,7 @@ setTimeout(() => console.log("survived"), 500);
     );
   });
 
-  test("reports a failed hello as a handshake failure", (t) => {
+  test("reports a failed hello as a handshake failure", async (t) => {
     const node = new Node({ secret: "test", cluster: "hello-failure" });
     const { port1, port2 } = new MessageChannel();
     const hello = NodeLink.prototype.hello;
@@ -2349,7 +2348,7 @@ setTimeout(() => console.log("survived"), 500);
     };
 
     try {
-      assert.throws(() => node.attach(port1), /send failed/);
+      await assert.rejects(node.attach(port1), /send failed/);
     } finally {
       NodeLink.prototype.hello = hello;
       NodeLink.prototype.close = close;
@@ -2473,8 +2472,7 @@ setTimeout(() => console.log("survived"), 500);
         }),
     });
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     assert.equal((await within(up, 2000))?.type, "up");
 
@@ -2516,8 +2514,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     assert.equal((await within(up, 2000))?.type, "up");
 
@@ -2562,8 +2559,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     assert.equal((await within(up, 2000))?.type, "up");
 
@@ -2608,8 +2604,7 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     assert.equal((await within(up, 2000))?.type, "up");
 
@@ -2712,8 +2707,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<WatchEvent>((resolve) => a.watch("slow", resolve));
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     await up;
 
@@ -2799,10 +2793,12 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<WatchEvent>((resolve) => a.watch("math", resolve));
 
-    a.attach(first.port1);
-    b.attach(first.port2);
-    a.attach(second.port1);
-    b.attach(second.port2);
+    await Promise.all([
+      a.attach(first.port1),
+      b.attach(first.port2),
+      a.attach(second.port1),
+      b.attach(second.port2),
+    ]);
 
     await waitFor(() => a.info().links.length === 2);
     await up;
@@ -2825,8 +2821,7 @@ setTimeout(() => console.log("survived"), 500);
       b.subscribe("news", (data, from) => resolve({ data, from })),
     );
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
     a.publish("news", { ok: true });
 
     assert.deepEqual(await received, { data: { ok: true }, from: a.nodeId });
@@ -2860,8 +2855,7 @@ setTimeout(() => console.log("survived"), 500);
       b.watch("math", () => resolve()),
     );
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     await ready;
 
@@ -2939,10 +2933,12 @@ setTimeout(() => console.log("survived"), 500);
       });
     });
 
-    a.attach(first.port1);
-    b.attach(first.port2);
-    a.attach(second.port1);
-    c.attach(second.port2);
+    await Promise.all([
+      a.attach(first.port1),
+      b.attach(first.port2),
+      a.attach(second.port1),
+      c.attach(second.port2),
+    ]);
 
     await ready;
 
@@ -3004,10 +3000,12 @@ setTimeout(() => console.log("survived"), 500);
       });
     });
 
-    a.attach(first.port1);
-    b.attach(first.port2);
-    a.attach(second.port1);
-    c.attach(second.port2);
+    await Promise.all([
+      a.attach(first.port1),
+      b.attach(first.port2),
+      a.attach(second.port1),
+      c.attach(second.port2),
+    ]);
 
     await ready;
 
@@ -3062,10 +3060,12 @@ setTimeout(() => console.log("survived"), 500);
       });
     });
 
-    a.attach(first.port1);
-    b.attach(first.port2);
-    a.attach(second.port1);
-    c.attach(second.port2);
+    await Promise.all([
+      a.attach(first.port1),
+      b.attach(first.port2),
+      a.attach(second.port1),
+      c.attach(second.port2),
+    ]);
 
     await ready;
 
@@ -3124,10 +3124,12 @@ setTimeout(() => console.log("survived"), 500);
       });
     });
 
-    a.attach(first.port1);
-    b.attach(first.port2);
-    a.attach(second.port1);
-    c.attach(second.port2);
+    await Promise.all([
+      a.attach(first.port1),
+      b.attach(first.port2),
+      a.attach(second.port1),
+      c.attach(second.port2),
+    ]);
 
     await ready;
 
@@ -3162,8 +3164,7 @@ setTimeout(() => console.log("survived"), 500);
 
     await up;
 
-    a.attach(second.port1);
-    b.attach(second.port2);
+    await Promise.all([a.attach(second.port1), b.attach(second.port2)]);
 
     const closed = new Promise<void>((resolve) =>
       first.port1.addEventListener("close", () => resolve()),
@@ -3200,8 +3201,7 @@ setTimeout(() => console.log("survived"), 500);
       b.watch("math", () => resolve()),
     );
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     await ready;
 
@@ -3236,8 +3236,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const up = new Promise<WatchEvent>((resolve) => b.watch("late", resolve));
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     serve(a, "late", { ping: () => 1 });
 
@@ -3261,15 +3260,14 @@ setTimeout(() => console.log("survived"), 500);
       b.subscribe("news", resolve),
     );
 
-    a.attach(port1);
-    b.attach(port2);
+    await Promise.all([a.attach(port1), b.attach(port2)]);
 
     a.publish("news", 1);
 
     assert.equal(await received, 1);
   });
 
-  test("attach and join reject a port that is already linked", (t) => {
+  test("attach and join reject a port that is already linked", async (t) => {
     const pairs = [
       ["attach", "attach"],
       ["attach", "join"],
@@ -3289,10 +3287,12 @@ setTimeout(() => console.log("survived"), 500);
         port2.close();
       });
 
-      first === "attach" ? a.attach(port1) : a.join(port1);
+      const firstLink =
+        first === "attach" ? a.attach(port1) : a.join(port1);
+      firstLink.catch(() => {});
 
-      assert.throws(
-        () => (second === "attach" ? b.attach(port1) : b.join(port1)),
+      await assert.rejects(
+        second === "attach" ? b.attach(port1) : b.join(port1),
         (err: SwarmError) =>
           err.kind === "rejected" && /already linked/.test(err.message),
       );
@@ -3314,7 +3314,7 @@ setTimeout(() => console.log("survived"), 500);
       });
 
       port1.close();
-      node.attach(port1);
+      await assert.rejects(node.attach(port1));
 
       await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -3322,7 +3322,7 @@ setTimeout(() => console.log("survived"), 500);
     },
   );
 
-  test("attach cleans up when the initial hello fails", (t) => {
+  test("attach cleans up when the initial hello fails", async (t) => {
     const node = new Node({ secret: "test", cluster: "hello-fail-cleanup" });
     const { port1, port2 } = new MessageChannel();
 
@@ -3349,8 +3349,8 @@ setTimeout(() => console.log("survived"), 500);
       },
     });
 
-    assert.throws(
-      () => node.attach(failingPort),
+    await assert.rejects(
+      node.attach(failingPort),
       (err: SwarmError) => err.kind === "failed",
     );
 
@@ -4094,7 +4094,9 @@ describe("Node transport and mesh", () => {
       socket.once("error", reject);
     });
 
-    assert.equal(await waitFor(() => node.info().links.length === 1), true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    assert.equal(node.info().links.length, 0);
     assert.equal(node.info().members[0].addr.startsWith("wss://"), true);
   });
 
@@ -4154,12 +4156,14 @@ describe("Node transport and mesh", () => {
       counts.c += 1;
     });
 
-    a.attach(ab.port1);
-    b.attach(ab.port2);
-    b.attach(bc.port1);
-    c.attach(bc.port2);
-    c.attach(ca.port1);
-    a.attach(ca.port2);
+    await Promise.all([
+      a.attach(ab.port1),
+      b.attach(ab.port2),
+      b.attach(bc.port1),
+      c.attach(bc.port2),
+      c.attach(ca.port1),
+      a.attach(ca.port2),
+    ]);
 
     const linked = () =>
       [a, b, c].every(
@@ -4289,7 +4293,7 @@ describe("Node transport and mesh", () => {
       attachLink: (link: LinkPort, expected?: string, addr?: string) => void;
       dropDialed: (link: NodeLink) => void;
       dropOutbound: (link: NodeLink) => void;
-      nodeLinks: Array<{ link: NodeLink }>;
+      pendingLinks: NodeLink[];
     };
 
     t.after(() => node.close());
@@ -4305,7 +4309,7 @@ describe("Node transport and mesh", () => {
         `tcp://127.0.0.1:${10000 + index}`,
       );
 
-      const link = internals.nodeLinks[internals.nodeLinks.length - 1]?.link;
+      const link = internals.pendingLinks[internals.pendingLinks.length - 1];
 
       assert.notEqual(link, undefined);
       internals[method as "dropDialed" | "dropOutbound"](link);
@@ -4450,10 +4454,12 @@ describe("Node transport and mesh", () => {
       a.watch("math", () => resolve()),
     );
 
-    a.attach(ab.port1);
-    b.attach(ab.port2);
-    b.attach(bc.port1);
-    c.attach(bc.port2);
+    await Promise.all([
+      a.attach(ab.port1),
+      b.attach(ab.port2),
+      b.attach(bc.port1),
+      c.attach(bc.port2),
+    ]);
 
     await known;
 
@@ -4486,10 +4492,12 @@ describe("Node transport and mesh", () => {
       a.watch("math", () => resolve()),
     );
 
-    a.attach(ab.port1);
-    b.attach(ab.port2);
-    b.attach(bc.port1);
-    c.attach(bc.port2);
+    await Promise.all([
+      a.attach(ab.port1),
+      b.attach(ab.port2),
+      b.attach(bc.port1),
+      c.attach(bc.port2),
+    ]);
 
     await known;
 
@@ -4524,10 +4532,12 @@ describe("Node transport and mesh", () => {
       a.watch("math", () => resolve()),
     );
 
-    a.attach(ab.port1);
-    b.attach(ab.port2);
-    b.attach(bc.port1);
-    c.attach(bc.port2);
+    await Promise.all([
+      a.attach(ab.port1),
+      b.attach(ab.port2),
+      b.attach(bc.port1),
+      c.attach(bc.port2),
+    ]);
 
     await known;
 
@@ -4616,10 +4626,12 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    a.attach(ab.port1);
-    b.attach(ab.port2);
-    b.attach(bc.port1);
-    c.attach(bc.port2);
+    await Promise.all([
+      a.attach(ab.port1),
+      b.attach(ab.port2),
+      b.attach(bc.port1),
+      c.attach(bc.port2),
+    ]);
 
     await known;
 
@@ -4654,8 +4666,7 @@ describe("Node transport and mesh", () => {
       a.watch("math", () => resolve()),
     );
 
-    a.attach(channel.port1);
-    b.attach(channel.port2);
+    await Promise.all([a.attach(channel.port1), b.attach(channel.port2)]);
 
     await known;
 
@@ -5023,7 +5034,7 @@ describe("Node transport and mesh", () => {
       });
     });
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -5033,6 +5044,8 @@ describe("Node transport and mesh", () => {
       startup: 1,
       token: signToken("test", "ghost"),
     });
+
+    await joining;
 
     assert.deepEqual(await learned, [
       {
@@ -5107,7 +5120,7 @@ describe("Node transport and mesh", () => {
           });
         });
 
-        node.join(port1);
+        const joining = node.join(port1);
         port2.start();
         port2.postMessage({
           t: "hello",
@@ -5117,6 +5130,8 @@ describe("Node transport and mesh", () => {
           startup: 1,
           token: signToken("test", "ghost"),
         });
+
+        await joining;
 
         assert.deepEqual(await learned, [
           {
@@ -5155,7 +5170,7 @@ describe("Node transport and mesh", () => {
       });
     });
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -5165,6 +5180,8 @@ describe("Node transport and mesh", () => {
       startup: 1,
       token: signToken("test", "ghost"),
     });
+
+    await joining;
 
     assert.deepEqual(await learned, []);
   });
@@ -5426,7 +5443,7 @@ describe("Node transport and mesh", () => {
       port2.close();
     });
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
 
     const learned = new Promise<
@@ -5469,6 +5486,8 @@ describe("Node transport and mesh", () => {
         { id: "00", addr: "tcp://192.0.2.1:1", startup: 1 },
       ],
     });
+
+    await joining;
 
     assert.deepEqual(await learned, [
       { id: "0", addr: "tcp://127.0.0.1:1", startup: 1 },
@@ -5546,7 +5565,7 @@ describe("Node transport and mesh", () => {
       port2.close();
     });
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -5560,6 +5579,9 @@ describe("Node transport and mesh", () => {
       t: "changes",
       items: [{ t: "up", from: "peer", service: "math", meta: instanceMeta }],
     });
+
+    await joining;
+
     await up;
 
     port2.postMessage({
@@ -5597,7 +5619,7 @@ describe("Node transport and mesh", () => {
       target.watch("pingpong", resolve),
     );
 
-    node.join(port1);
+    const joining = node.join(port1);
     port2.start();
     port2.postMessage({
       t: "hello",
@@ -5614,6 +5636,8 @@ describe("Node transport and mesh", () => {
         { id: "expected", addr: `tcp://127.0.0.1:${bound.port}`, startup: 1 },
       ],
     });
+
+    await joining;
 
     const event = await within(up, 2000);
 
@@ -5764,8 +5788,7 @@ describe("Node transport and mesh", () => {
       second.close();
     });
 
-    first.attach(port1);
-    second.attach(port2);
+    await Promise.all([first.attach(port1), second.attach(port2)]);
 
     await waitFor(
       () => first.info().links.length === 1 && second.info().links.length === 1,
@@ -5818,8 +5841,7 @@ describe("Node transport and mesh", () => {
       second.close();
     });
 
-    first.attach(port1);
-    second.attach(port2);
+    await Promise.all([first.attach(port1), second.attach(port2)]);
     serve(second, "svc", {
       boom: () => {
         throw new SwarmError("cancelled", "CANCELLED", "stop");
@@ -5838,7 +5860,7 @@ describe("Node transport and mesh", () => {
     );
   });
 
-  test("applies timeout configuration to attached links", (t) => {
+  test("applies timeout configuration to attached links", async (t) => {
     const node = new Node({ secret: "test",
       cluster: "node",
       handshakeTimeout: 123,
@@ -5854,25 +5876,26 @@ describe("Node transport and mesh", () => {
       port2.close();
     });
 
-    node.attach(port1);
+    const attaching = node.attach(port1);
 
     const internals = node as unknown as {
-      nodeLinks: Array<{
-        link: {
-          handshakeTimeout: number;
-          heartbeatInterval: number;
-          heartbeatTimeout: number;
-          maxInboundTimeout: number;
-        };
+      pendingLinks: Array<{
+        handshakeTimeout: number;
+        heartbeatInterval: number;
+        heartbeatTimeout: number;
+        maxInboundTimeout: number;
       }>;
     };
-    const link = internals.nodeLinks[0].link;
+    const link = internals.pendingLinks[0];
 
     assert.ok(link);
     assert.equal(link.handshakeTimeout, 123);
     assert.equal(link.heartbeatInterval, 456);
     assert.equal(link.heartbeatTimeout, 789);
     assert.equal(link.maxInboundTimeout, 42);
+
+    node.close();
+    await assert.rejects(attaching);
   });
 
   test("rejects invalid configuration", () => {
@@ -6120,8 +6143,7 @@ setTimeout(() => console.log("survived"), 500);
       );
       const called = workerMessage(client.worker, "call");
 
-      node.join(server.port);
-      node.join(client.port);
+      await Promise.all([node.join(server.port), node.join(client.port)]);
 
       await up;
 
@@ -6187,8 +6209,7 @@ setTimeout(() => console.log("survived"), 500);
       const echoUp = workerMessage(watcher.worker, "echo-up");
       const echoDown = workerMessage(watcher.worker, "echo-down");
 
-      node.join(server.port);
-      node.join(watcher.port);
+      await Promise.all([node.join(server.port), node.join(watcher.port)]);
 
       const instance = (await up).instance;
 
@@ -6224,7 +6245,7 @@ setTimeout(() => console.log("survived"), 500);
         }),
       );
 
-      node.join(late.port);
+      await node.join(late.port);
 
       assert.equal((await up).instance.service, "late");
       assert.equal(await node.call("late", "ping"), 1);
@@ -6246,7 +6267,7 @@ setTimeout(() => console.log("survived"), 500);
 
       collectWorkerMessages(worker.worker, "self-up", ups);
 
-      node.join(worker.port);
+      await node.join(worker.port);
 
       await waitFor(() => ups.length > 0);
       await new Promise<void>((resolve) => {
@@ -6261,8 +6282,7 @@ setTimeout(() => console.log("survived"), 500);
 
   test("close closes the links it owns", async (t) => {
     const node = new Node({ secret: "test", cluster: "hub-own" });
-    const links = (node as unknown as { nodeLinks: Array<{ link: NodeLink }> })
-      .nodeLinks;
+    const links = (node as unknown as { pendingLinks: NodeLink[] }).pendingLinks;
     const { port1, port2 } = new MessageChannel();
 
     t.after(() => {
@@ -6271,11 +6291,12 @@ setTimeout(() => console.log("survived"), 500);
       port2.close();
     });
 
-    node.join(port1);
+    const joining = node.join(port1);
+    joining.catch(() => {});
 
     await waitFor(() => links.length === 1);
 
-    const link = links[0].link;
+    const link = links[0];
     const closed = new Promise<boolean>((resolve) => {
       link.events.on("close", () => resolve(true));
     });
@@ -6302,10 +6323,11 @@ setTimeout(() => console.log("survived"), 500);
     serve(other, "beta-only", { ping: () => 1 });
     hub.watch("beta-only", (event) => ups.push(event));
 
-    hub.join(chan.port1);
-    other.attach(chan.port2);
+    const joining = hub.join(chan.port1);
+    const attaching = other.attach(chan.port2);
 
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await assert.rejects(joining);
+    await assert.rejects(attaching);
 
     assert.deepEqual(ups, []);
     await assert.rejects(hub.call("beta-only", "ping"), { code: "NOT_FOUND" });
@@ -6330,10 +6352,12 @@ setTimeout(() => console.log("survived"), 500);
     const bReady = new Promise((resolve) => hub.watch("b-ready", resolve));
     const cReady = new Promise((resolve) => hub.watch("c-ready", resolve));
 
-    hub.join(chanB.port1);
-    b.attach(chanB.port2);
-    hub.join(chanC.port1);
-    c.attach(chanC.port2);
+    await Promise.all([
+      hub.join(chanB.port1),
+      b.attach(chanB.port2),
+      hub.join(chanC.port1),
+      c.attach(chanC.port2),
+    ]);
 
     await bReady;
     await cReady;
@@ -6362,6 +6386,14 @@ setTimeout(() => console.log("survived"), 500);
     const link = new FrameLink(node.nodeId, "port");
 
     internals.attachLink(link);
+    link.events.emit("envelope", {
+      t: "hello",
+      cluster: "test",
+      from: "peer-node",
+      version: protocolVersion,
+      startup: 1,
+      token: signToken("test", "peer-node"),
+    });
     link.congested = true;
 
     t.after(() => node.close());
