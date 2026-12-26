@@ -838,12 +838,8 @@ export class NodeLink {
     return this.registry.from(this);
   }
 
-  has(service: string, nodeId?: string) {
-    if (nodeId !== undefined) {
-      return this.registry.knows(this, service, nodeId);
-    }
-
-    return this.registry.from(this, service).length > 0;
+  has(service: string, nodeId: string) {
+    return this.registry.knows(this, service, nodeId);
   }
 
   owned(service: string, nodeId?: string) {

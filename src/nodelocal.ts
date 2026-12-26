@@ -13,7 +13,7 @@ import { eventlite } from "eventlite.js";
 import { SwarmError, toSwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
 import { rethrowAsync } from "./events.ts";
-import { hasOwn, isThenable } from "./object.ts";
+import { isThenable } from "./object.ts";
 import type { EventLite } from "eventlite.js";
 import type { NodeLink } from "./nodelink.ts";
 import type { InstanceMeta, Registry, Source } from "./registry.ts";
@@ -104,7 +104,7 @@ export class NodeLocal {
 
     return (
       methods !== undefined &&
-      hasOwn(methods, method) &&
+      Object.hasOwn(methods, method) &&
       typeof methods[method] === "function"
     );
   }
@@ -129,7 +129,7 @@ export class NodeLocal {
       );
     }
 
-    const handler = hasOwn(methods, method) ? methods[method] : undefined;
+    const handler = Object.hasOwn(methods, method) ? methods[method] : undefined;
 
     if (typeof handler !== "function") {
       throw new SwarmError(

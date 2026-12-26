@@ -10,7 +10,7 @@
  */
 
 import { reportError } from "./events.ts";
-import { hasOwn, isObject, isPlainObject, readonly } from "./object.ts";
+import { isObject, isPlainObject, readonly } from "./object.ts";
 import { createReplica } from "./replica.ts";
 import type { Node } from "./node.ts";
 import type { Replica } from "./replica.ts";
@@ -261,7 +261,7 @@ function computeChange<T>(
     for (const key of keys) {
       if (beforeRaw === undefined) {
         updated.push([key, values[key], undefined]);
-      } else if (!hasOwn(after, key)) {
+      } else if (!Object.hasOwn(after, key)) {
         removed.push([key, before?.[key]]);
       } else if (!Object.is(beforeRaw[key], after[key])) {
         updated.push([key, values[key], before?.[key]]);
@@ -270,7 +270,7 @@ function computeChange<T>(
   } else {
     if (beforeRaw !== undefined) {
       for (const key of Object.keys(beforeRaw)) {
-        if (!hasOwn(after, key)) {
+        if (!Object.hasOwn(after, key)) {
           removed.push([key, before?.[key]]);
         } else if (!Object.is(beforeRaw[key], after[key])) {
           updated.push([key, values[key], before?.[key]]);
@@ -279,7 +279,7 @@ function computeChange<T>(
     }
 
     for (const key of Object.keys(after)) {
-      if (beforeRaw === undefined || !hasOwn(beforeRaw, key)) {
+      if (beforeRaw === undefined || !Object.hasOwn(beforeRaw, key)) {
         updated.push([key, values[key], undefined]);
       }
     }

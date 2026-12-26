@@ -50,10 +50,7 @@ export class LinkStream extends Link {
 
       const end = Math.min(offset + room, chunk.byteLength);
 
-      if (!this.append(chunk.subarray(offset, end))) {
-        this.abort();
-        return;
-      }
+      this.append(chunk.subarray(offset, end));
 
       offset = end;
 
@@ -172,10 +169,6 @@ export class LinkStream extends Link {
     const pending = this.tail - this.head;
     const needed = pending + chunk.byteLength;
 
-    if (needed > maxBufferSize) {
-      return false;
-    }
-
     if (needed > this.buffer.byteLength) {
       let capacity =
         this.buffer.byteLength === 0 ? minBufferSize : this.buffer.byteLength;
@@ -198,8 +191,6 @@ export class LinkStream extends Link {
 
     this.buffer.set(chunk, this.tail);
     this.tail += chunk.byteLength;
-
-    return true;
   }
 
   private drain() {

@@ -11,17 +11,9 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { hasOwn, isObject, isPlainObject, toArray } from "./object.ts";
+import { isObject, isPlainObject, toArray } from "./object.ts";
 
 describe("object helpers", () => {
-  test("hasOwn ignores inherited properties", () => {
-    const value = Object.assign(Object.create({ inherited: 1 }), { own: 2 });
-
-    assert.equal(hasOwn(value, "own"), true);
-    assert.equal(hasOwn(value, "inherited"), false);
-    assert.equal(hasOwn(value, "toString"), false);
-  });
-
   test("toArray normalizes a single value, a list, and nothing", () => {
     const list = [1, 2];
 

@@ -10,7 +10,7 @@
  */
 
 import { applyDelta, diffState, isDelta } from "./delta.ts";
-import { hasOwn, isObject } from "./object.ts";
+import { isObject } from "./object.ts";
 import type { Delta, StateOp } from "./delta.ts";
 
 export const snapshotMethod = "$snapshot";
@@ -27,7 +27,7 @@ export function isSnapshot(value: unknown): value is Snapshot<unknown> {
   return (
     isObject(value) &&
     Number.isInteger((value as Snapshot<unknown>).version) &&
-    hasOwn(value, "value")
+    Object.hasOwn(value, "value")
   );
 }
 

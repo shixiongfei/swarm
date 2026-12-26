@@ -9,11 +9,6 @@
  * https://github.com/shixiongfei/swarm
  */
 
-export const hasOwn =
-  Object.hasOwn ||
-  ((obj: object, key: PropertyKey) =>
-    Object.prototype.hasOwnProperty.call(obj, key));
-
 export function isObject(value: unknown): value is object {
   return value !== null && typeof value === "object";
 }

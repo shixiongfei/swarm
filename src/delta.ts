@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { hasOwn, isObject, isPlainObject } from "./object.ts";
+import { isObject, isPlainObject } from "./object.ts";
 
 export type StatePath = Array<string | number>;
 
@@ -93,7 +93,7 @@ function compareObject(
   let direct = 0;
 
   for (const key of keys) {
-    if (!hasOwn(next, key)) {
+    if (!Object.hasOwn(next, key)) {
       ops.push(["del", [...path, key]]);
       direct += 1;
 
@@ -119,7 +119,7 @@ function compareObject(
   }
 
   for (const key of Object.keys(next)) {
-    if (!hasOwn(previous, key)) {
+    if (!Object.hasOwn(previous, key)) {
       ops.push(["set", [...path, key], next[key]]);
       direct += 1;
 
