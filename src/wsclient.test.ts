@@ -210,20 +210,64 @@ describe("WsClient", () => {
     client.close();
   });
 
-  test("rejects a client when websocket is unavailable", () => {
+  test("rejects a client when websocket is unavailable", async () => {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
 
-    Object.defineProperty(globalThis, "WebSocket", {
-      value: undefined,
-      configurable: true,
-      writable: true,
-    });
+    const setWebSocket = (value: unknown) => {
+      Object.defineProperty(globalThis, "WebSocket", {
+        value,
+        configurable: true,
+        writable: true,
+      });
+    };
 
     try {
+      setWebSocket(undefined);
+
       assert.throws(() => new WsClient(`ws://${host}:1`, createEpoch()), {
         code: "FAILED",
         message: "websocket is unavailable",
       });
+
+      class FakeSocket extends EventTarget {
+        close() {
+          this.dispatchEvent(new Event("close"));
+        }
+      }
+
+      setWebSocket(FakeSocket);
+
+      const closed = new WsClient(`ws://${host}:1`, createEpoch(), {
+        reconnect: false,
+      });
+      const closing = closed.connect();
+
+      await waitFor(() => closed.socket !== undefined);
+      closed.close();
+
+      await assert.rejects(
+        closing,
+        (error: unknown) =>
+          error instanceof SwarmError && error.code === "CLOSED",
+      );
+
+      const dropped = new WsClient(`ws://${host}:1`, createEpoch(), {
+        reconnect: false,
+      });
+      const connecting = dropped.connect();
+
+      await waitFor(() => dropped.socket !== undefined);
+      dropped.socket?.dispatchEvent(new Event("close"));
+
+      await assert.rejects(
+        connecting,
+        (error: unknown) =>
+          error instanceof SwarmError &&
+          error.code === "FAILED" &&
+          error.message === "connection closed before connect",
+      );
+
+      dropped.close();
     } finally {
       if (descriptor === undefined) {
         Reflect.deleteProperty(globalThis, "WebSocket");

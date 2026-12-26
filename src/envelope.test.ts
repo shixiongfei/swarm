@@ -104,6 +104,7 @@ describe("parseEnvelope", () => {
         from: "node-a",
         members: [{ id: "node-b", addr: "tcp://127.0.0.1:9000", startup: 1 }],
       },
+      { t: "peersGone", from: "node-a", ids: ["node-b"] },
       { t: "bye", from: "node-a" },
     ];
 
@@ -139,6 +140,8 @@ describe("parseEnvelope", () => {
       { t: "changes" },
       { t: "changes", items: [] },
       { t: "changes", items: "up" },
+      { t: "changes", items: [null] },
+      { t: "changes", items: ["up"] },
       {
         t: "changes",
         items: [{ t: "up", from: "node-a", meta: instanceMeta }],
@@ -264,6 +267,7 @@ describe("parseEnvelope", () => {
       { t: "pubs" },
       { t: "pubs", items: [] },
       { t: "pubs", items: "pub" },
+      { t: "pubs", items: [null] },
       { t: "pubs", items: [{ t: "pub", from: "node-a", origin: "node-a" }] },
       { t: "pubs", items: [{ t: "pub", from: "node-a", topic: "news" }] },
       {

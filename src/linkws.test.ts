@@ -184,17 +184,7 @@ describe("LinkWS", () => {
   });
 
   test("rejects a send past the high-water mark and drains below it", async (t) => {
-    const sent: Uint8Array[] = [];
-    const socket = {
-      bufferedAmount: 0,
-      binaryType: "arraybuffer",
-      send(payload: Uint8Array) {
-        sent.push(payload);
-      },
-      addEventListener() {},
-      removeEventListener() {},
-      close() {},
-    };
+    const socket = fakeSocket();
     const link = new LinkWs(
       socket as unknown as WebSocket,
       "client-node",
@@ -215,14 +205,30 @@ describe("LinkWS", () => {
     socket.bufferedAmount = highWater - size + 1;
     assert.equal(link.writable, true);
     assert.equal(link.send(item), false);
-    assert.equal(sent.length, 0);
+    assert.equal(socket.sent.length, 0);
     assert.equal(drains, 0);
 
     socket.bufferedAmount = highWater - size - 1;
     assert.equal(await waitFor(() => drains === 1), true);
     assert.equal(link.writable, true);
     assert.equal(link.send(item), true);
-    assert.equal(sent.length, 1);
+    assert.equal(socket.sent.length, 1);
+
+    socket.bufferedAmount = highWater - size;
+    assert.equal(link.send(item), true);
+    assert.equal(socket.bufferedAmount, highWater);
+
+    socket.bufferedAmount = highWater - 1;
+    assert.equal(await waitFor(() => drains === 2), true);
+
+    socket.bufferedAmount = highWater;
+    assert.equal(link.send(item), false);
+    link.close();
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+
+    assert.equal(drains, 2);
+    assert.equal(socket.closed, true);
   });
 
   test("waits for enough space when a frame is rejected below the high-water mark", async (t) => {
@@ -253,6 +259,8 @@ describe("LinkWS", () => {
 
     socket.bufferedAmount = highWater - size + 1;
     assert.equal(link.writable, true);
+    assert.equal(link.send(item), false);
+    assert.equal(sent.length, 0);
     assert.equal(link.send(item), false);
     assert.equal(sent.length, 0);
 
@@ -287,7 +295,7 @@ describe("LinkWS", () => {
     assert.equal(socket.sent.length, 0);
   });
 
-  test("ignores a send once an ancestor epoch ends", (t) => {
+  test("ignores a send once an ancestor epoch ends", async (t) => {
     const socket = fakeSocket();
     const root = createEpoch();
     const link = new LinkWs(
@@ -296,13 +304,26 @@ describe("LinkWS", () => {
       root.child(),
       true,
     );
+    const received: Envelope[] = [];
+    let drains = 0;
 
     t.after(() => link.close());
 
+    link.events.on("envelope", (message) => received.push(message));
+    link.events.on("drain", () => (drains += 1));
+
+    socket.bufferedAmount = highWater;
+    assert.equal(link.send(frame(pubsEnvelope(1))), false);
+
     root.abort();
     link.send(frame(pubsEnvelope(1)));
+    socket.emit("message", { data: encode(pubsEnvelope(1)) });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
 
     assert.deepEqual(socket.sent, []);
+    assert.deepEqual(received, []);
+    assert.equal(drains, 0);
   });
 
   test("ignores a send after close", async (t) => {

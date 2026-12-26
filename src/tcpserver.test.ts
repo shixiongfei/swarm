@@ -19,6 +19,8 @@ import { LinkStream } from "./linkstream.ts";
 import { waitFor } from "./testutil.ts";
 import { frame } from "./frame.ts";
 import type { AddressInfo, Server as NetServer, Socket } from "node:net";
+import { encode } from "./codec.ts";
+import { protocolVersion } from "./envelope.ts";
 import type { Envelope } from "./envelope.ts";
 
 const host = "127.0.0.1";
@@ -132,6 +134,17 @@ describe("TcpServer", () => {
 
     first.close();
     second.close();
+
+    const closing = new TcpServer(host, 0, createEpoch());
+    const pending = closing.listen();
+
+    closing.close();
+
+    await assert.rejects(
+      pending,
+      (error: unknown) =>
+        error instanceof SwarmError && error.code === "CLOSED",
+    );
   });
 });
 
@@ -182,7 +195,7 @@ describe("TcpServer shared port", () => {
     link.close();
   });
 
-  test("rejects a conflicting cluster or handshake timeout on a shared port", async (t) => {
+  test("rejects a conflicting cluster, timeout or connection listener on a shared port", async (t) => {
     const shared = await sharedListener();
     const first = new TcpServer(host, 0, createEpoch(), {
       listener: {
@@ -223,6 +236,27 @@ describe("TcpServer shared port", () => {
         error instanceof SwarmError &&
         error.kind === "rejected" &&
         error.message === "handshake timeout must match the shared server",
+    );
+
+    const busy = createServer();
+
+    busy.on("connection", () => {});
+    t.after(() => busy.close());
+
+    assert.throws(
+      () =>
+        new TcpServer(host, 0, createEpoch(), {
+          listener: {
+            server: busy,
+            cluster: "busy",
+            handshakeTimeout: 1000,
+            join: () => {},
+          },
+        }),
+      (error: unknown) =>
+        error instanceof SwarmError &&
+        error.kind === "rejected" &&
+        error.message === "tcp server already has connection listeners",
     );
   });
 
@@ -302,15 +336,46 @@ describe("TcpServer shared port", () => {
     link.send(frame({ t: "ping", from: "peer-1" }));
 
     await closed;
+
+    const rawClosed = async (write: (socket: Socket) => void) => {
+      const socket = await openSocket(portOf(shared));
+
+      socket.on("error", () => {});
+
+      const done = new Promise<void>((resolve) =>
+        socket.once("close", () => resolve()),
+      );
+
+      write(socket);
+      await done;
+    };
+    const overlong = new Uint8Array(4);
+
+    new DataView(overlong.buffer).setUint32(0, 1024 * 1024, false);
+    await rawClosed((socket) => socket.write(overlong));
+
+    const hello = encode({
+      t: "hello",
+      from: "peer-1",
+      version: protocolVersion,
+      startup: 1,
+      token: "token",
+      cluster: "alpha",
+    });
+    const trailing = new Uint8Array(4 + hello.byteLength + 1);
+
+    new DataView(trailing.buffer).setUint32(0, hello.byteLength, false);
+    trailing.set(hello, 4);
+    await rawClosed((socket) => socket.write(trailing));
   });
 
-  test("drops a connection that never sends a first frame", async (t) => {
+  test("drops a connection that never completes its first frame", async (t) => {
     const shared = await sharedListener();
     const server = new TcpServer(host, 0, createEpoch(), {
       listener: {
         server: shared,
         cluster: "alpha",
-        handshakeTimeout: 20,
+        handshakeTimeout: 60,
         join: () => {},
       },
     });
@@ -327,6 +392,38 @@ describe("TcpServer shared port", () => {
     await new Promise<void>((resolve) =>
       link.events.on("close", () => resolve()),
     );
+
+    for (const bytes of [
+      new Uint8Array([0, 0]),
+      new Uint8Array([0, 0, 0, 50, 1, 2, 3]),
+    ]) {
+      const raw = await openSocket(portOf(shared));
+
+      raw.on("error", () => {});
+
+      const closed = new Promise<void>((resolve) =>
+        raw.once("close", () => resolve()),
+      );
+
+      raw.write(bytes);
+      await closed;
+    }
+
+    const raw = await openSocket(portOf(shared));
+
+    raw.on("error", () => {});
+    raw.setNoDelay(true);
+
+    const closed = new Promise<void>((resolve) =>
+      raw.once("close", () => resolve()),
+    );
+    const header = new Uint8Array(4);
+
+    new DataView(header.buffer).setUint32(0, 60000, false);
+    raw.write(header);
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    raw.write(new Uint8Array(200000));
+    await closed;
   });
 
   test("removes the connection listener when the last route closes", async (t) => {

@@ -32,6 +32,37 @@ describe("token", () => {
     assert.equal(await verifyToken("", "s3cret", "peer"), false);
     assert.equal(await verifyToken("a.b", "s3cret", "peer"), false);
     assert.equal(await verifyToken("a.b.c", "s3cret", "peer"), false);
+
+    const base64url = (data: string) => Buffer.from(data).toString("base64url");
+    const header = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+    const forged = (payload: string, signature?: string) => {
+      const digest = createHmac("sha256", "s3cret")
+        .update(`${header}.${payload}`)
+        .digest("base64url");
+
+      return `${header}.${payload}.${signature ?? digest}`;
+    };
+
+    assert.equal(await verifyToken(forged("a"), "s3cret", "peer"), false);
+    assert.equal(
+      await verifyToken(forged(base64url("not-json")), "s3cret", "peer"),
+      false,
+    );
+    assert.equal(
+      await verifyToken(forged(base64url("123")), "s3cret", "peer"),
+      false,
+    );
+    assert.equal(
+      await verifyToken(
+        forged(
+          base64url(JSON.stringify({ from: "peer", iat: 1, exp: 2 })),
+          "!!!!",
+        ),
+        "s3cret",
+        "peer",
+      ),
+      false,
+    );
   });
 
   test("enforces expiry within the clock skew", async () => {

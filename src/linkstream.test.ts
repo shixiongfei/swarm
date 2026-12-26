@@ -188,9 +188,39 @@ describe("LinkStream", () => {
     await waitFor(() => received.length === 2);
 
     assert.deepEqual(received, [first, second]);
+
+    const handlers = new Map<string, (arg?: unknown) => void>();
+    const stub = {
+      remoteAddress: "127.0.0.1",
+      setNoDelay() {},
+      on(type: string, handler: (arg?: unknown) => void) {
+        handlers.set(type, handler);
+      },
+      once() {},
+      off() {},
+      write() {
+        return true;
+      },
+      end() {},
+      destroy() {},
+    } as unknown as Socket;
+    const client = new LinkStream(stub, "client-node", createEpoch());
+    const buffered: Envelope[] = [];
+    const split = firstFrame.byteLength + 9;
+
+    t.after(() => client.close());
+
+    client.events.on("envelope", (message) => buffered.push(message));
+    handlers.get("data")?.(combined.subarray(0, split));
+
+    assert.deepEqual(buffered, [first]);
+
+    handlers.get("data")?.(combined.subarray(split));
+
+    assert.deepEqual(buffered, [first, second]);
   });
 
-  test("closes on an invalid frame header", async (t) => {
+  test("closes on an invalid frame header and drops malformed frames", async (t) => {
     const overLimit = new Uint8Array(4);
 
     new DataView(overLimit.buffer).setUint32(0, maxEnvelopeSize + 1, false);
@@ -213,6 +243,40 @@ describe("LinkStream", () => {
 
       await waitFor(() => closes === 1);
     }
+
+    const handlers = new Map<string, (arg?: unknown) => void>();
+    const stub = {
+      remoteAddress: "127.0.0.1",
+      setNoDelay() {},
+      on(type: string, handler: (arg?: unknown) => void) {
+        handlers.set(type, handler);
+      },
+      once() {},
+      off() {},
+      write() {
+        return true;
+      },
+      end() {},
+      destroy() {},
+    } as unknown as Socket;
+    const link = new LinkStream(stub, "client-node", createEpoch());
+    const dropped: SwarmError[] = [];
+    const received: Envelope[] = [];
+    let closes = 0;
+
+    t.after(() => link.close());
+    link.events.on("drop", (error) => dropped.push(error));
+    link.events.on("envelope", (message) => received.push(message));
+    link.events.on("close", () => {
+      closes += 1;
+    });
+
+    handlers.get("data")?.(new Uint8Array([0, 0, 0, 1, 0xc1]));
+    handlers.get("data")?.(packet(pubs(3)));
+
+    assert.equal(dropped.length, 1);
+    assert.equal(closes, 0);
+    assert.deepEqual(received, [pubs(3)]);
   });
 
   test("emits close once when the peer closes", async (t) => {
@@ -236,14 +300,44 @@ describe("LinkStream", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
 
     assert.equal(closes, 1);
+
+    const handlers = new Map<string, (arg?: unknown) => void>();
+    const stub = {
+      remoteAddress: "127.0.0.1",
+      setNoDelay() {},
+      on(type: string, handler: (arg?: unknown) => void) {
+        handlers.set(type, handler);
+      },
+      once() {},
+      off() {},
+      write() {
+        return true;
+      },
+      end() {},
+      destroy() {},
+    } as unknown as Socket;
+    const failed = new LinkStream(stub, "client-node", createEpoch());
+    let errorCloses = 0;
+
+    t.after(() => failed.close());
+    failed.events.on("close", () => {
+      errorCloses += 1;
+    });
+
+    handlers.get("error")?.();
+
+    assert.equal(errorCloses, 1);
   });
 
   test("ignores a send once an ancestor epoch ends", (t) => {
     const written: unknown[] = [];
+    const handlers = new Map<string, (arg?: unknown) => void>();
     const socket = {
       remoteAddress: "127.0.0.1",
       setNoDelay() {},
-      on() {},
+      on(type: string, handler: (arg?: unknown) => void) {
+        handlers.set(type, handler);
+      },
       once() {},
       off() {},
       write() {
@@ -255,13 +349,22 @@ describe("LinkStream", () => {
     } as unknown as Socket;
     const root = createEpoch();
     const link = new LinkStream(socket, "client-node", root.child());
+    const received: Envelope[] = [];
+    let drains = 0;
 
     t.after(() => link.close());
 
+    link.events.on("envelope", (message) => received.push(message));
+    link.events.on("drain", () => (drains += 1));
+
     root.abort();
     link.send(frame({ t: "ping", from: "client-node" }));
+    handlers.get("data")?.(packet(pubs(1)));
+    handlers.get("drain")?.();
 
     assert.equal(written.length, 0);
+    assert.deepEqual(received, []);
+    assert.equal(drains, 0);
   });
 
   test("decodes a small frame after a large payload", async (t) => {

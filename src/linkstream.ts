@@ -243,13 +243,7 @@ export class LinkStream extends Link {
       return;
     }
 
-    let capacity = minBufferSize;
-
-    while (capacity < pending) {
-      capacity *= 2;
-    }
-
-    const buffer = new Uint8Array(capacity);
+    const buffer = new Uint8Array(minBufferSize);
 
     buffer.set(this.buffer.subarray(this.head, this.tail), 0);
     this.buffer = buffer;

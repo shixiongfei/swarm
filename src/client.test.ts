@@ -76,7 +76,16 @@ describe("Client", () => {
       await assert.rejects(client.connect(), /boom/);
       assert.equal(await online, 1);
 
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(await client.connect(), client);
+
       client.close();
+
+      await assert.rejects(
+        () => client.connect(),
+        (err: SwarmError) => err.kind === "rejected" && err.code === "CLOSED",
+      );
     },
   );
 
@@ -161,6 +170,12 @@ describe("Client", () => {
 
     assert.equal(client.attempt, 1);
     assert.ok(delays[0] < 1500, `delay ${delays[0]}`);
+
+    client.markOnline(2);
+    client.markOffline(1);
+
+    assert.equal((client as unknown as { socket: number }).socket, 2);
+    assert.equal(delays.length, 1);
   });
 
   test("close cancels the retry scheduled by a rejected connect", async () => {
@@ -248,7 +263,14 @@ setTimeout(() => console.log("survived"), 100);
   test("times out when the connection is not established", async () => {
     const client = new HangingClient(createEpoch(), { connectTimeout: 50, reconnect: false });
 
-    await assert.rejects(client.connect(), /connect timed out/);
+    const connecting = client.connect();
+
+    await assert.rejects(
+      () => client.connect(),
+      (err: SwarmError) => err.kind === "rejected" && err.code === "REJECTED",
+    );
+
+    await assert.rejects(connecting, /connect timed out/);
 
     assert.equal(client.destroyed, true);
     assert.equal(client.socket, undefined);
@@ -261,6 +283,7 @@ setTimeout(() => console.log("survived"), 100);
     connects = 0;
     destroyed: number[] = [];
     delay = 100;
+    assignSocket = false;
 
     constructor(epoch: Epoch, options: ClientOptions = {}) {
       super(epoch, options);
@@ -277,6 +300,12 @@ setTimeout(() => console.log("survived"), 100);
 
       if (this.delay > 0) {
         await new Promise((resolve) => setTimeout(resolve, this.delay));
+      }
+
+      if (this.assignSocket) {
+        this.socket = this.opened;
+
+        return;
       }
 
       this.markOnline(this.opened);
@@ -304,6 +333,18 @@ setTimeout(() => console.log("survived"), 100);
     assert.equal(client.socket, undefined);
 
     client.close();
+
+    const late = new SlowClient(createEpoch(), { connectTimeout: 10, reconnect: false });
+
+    late.assignSocket = true;
+
+    await assert.rejects(late.connect(), /connect timed out/);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    assert.deepEqual(late.destroyed, [1]);
+    assert.equal(late.socket, undefined);
+
+    late.close();
   });
 
   test(

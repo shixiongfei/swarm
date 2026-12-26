@@ -482,6 +482,21 @@ describe("handshake helpers", () => {
       true,
     );
 
+    const dropped: SwarmError[] = [];
+
+    nodeLink.events.on("drop", (error) => dropped.push(error));
+    nodeLink.stage({
+      t: "up",
+      from: "other-node",
+      service: "h".repeat(maxEnvelopeSize + 1),
+      meta: instanceMeta,
+    });
+    nodeLink.flushChanges();
+
+    assert.equal(dropped.length, 1);
+    assert.equal(dropped[0].code, "ENVELOPE_INVALID");
+    assert.equal(nodeLink.outboxSize, 0);
+
     nodeLink.close();
     local.close();
   });
@@ -509,6 +524,24 @@ describe("handshake helpers", () => {
     link.events.emit("envelope", {
       t: "call",
       id: "call-1",
+      from: "peer-node",
+      to: "stub-node",
+      service: "missing",
+      method: "run",
+      args: [],
+    });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(unhandled, []);
+
+    link.congested = false;
+    link.failSendType = "error";
+    link.nextError = new Error("boom");
+
+    link.events.emit("envelope", {
+      t: "call",
+      id: "call-2",
       from: "peer-node",
       to: "stub-node",
       service: "missing",
@@ -709,6 +742,17 @@ describe("handshake helpers", () => {
     );
     const { link, nodeLink } = attachStub(local);
     const dropped: SwarmError[] = [];
+    const pubFrame = pubsFrame([
+      {
+        t: "pub",
+        seq: 1,
+        ttl: 1,
+        from: "stub-node",
+        origin: "peer-node",
+        topic: "news",
+        data: 1,
+      },
+    ]);
 
     t.after(() => {
       nodeLink.close();
@@ -719,23 +763,49 @@ describe("handshake helpers", () => {
 
     link.congested = true;
 
-    nodeLink.notify(
-      pubsFrame([
-        {
-          t: "pub",
-          seq: 1,
-          ttl: 1,
-          from: "stub-node",
-          origin: "peer-node",
-          topic: "news",
-          data: 1,
-        },
-      ]),
-    );
+    nodeLink.notify(pubFrame);
 
     assert.equal(link.closed, false);
     assert.equal(dropped.length, 1);
     assert.equal(dropped[0].code, "CONGESTED");
+
+    link.congested = false;
+    link.failNextSend = true;
+    link.nextError = new SwarmError(
+      "failed",
+      "ENVELOPE_INVALID",
+      "frame is not encodable",
+      false,
+    );
+
+    nodeLink.notify(pubFrame);
+
+    assert.equal(link.closed, false);
+    assert.equal(dropped.length, 2);
+    assert.equal(dropped[1].code, "ENVELOPE_INVALID");
+
+    link.failNextSend = true;
+    link.nextError = Object.assign(new Error("clone"), {
+      name: "DataCloneError",
+    });
+
+    nodeLink.notify(pubFrame);
+
+    assert.equal(link.closed, false);
+    assert.equal(dropped.length, 3);
+    assert.equal(dropped[2].code, "CLONE_FAILED");
+
+    link.failNextSend = true;
+    link.nextError = "not an error" as unknown as Error;
+
+    nodeLink.notify(pubFrame);
+
+    assert.equal(link.closed, true);
+    assert.equal(dropped.length, 3);
+
+    nodeLink.notify(pubFrame);
+
+    assert.equal(dropped.length, 3);
   });
 
   test("drops a state update that cannot be encoded", (t) => {
@@ -775,6 +845,35 @@ describe("handshake helpers", () => {
     assert.equal(dropped.length, 1);
     assert.equal(dropped[0].code, "ENVELOPE_INVALID");
     assert.equal(nodeLink.outboxSize, 0);
+
+    const pubFrame = pubsFrame([
+      {
+        t: "pub",
+        seq: 1,
+        ttl: 1,
+        from: "stub-node",
+        origin: "peer-node",
+        topic: "news",
+        data: 1,
+      },
+    ]);
+
+    link.congested = true;
+
+    assert.equal(nodeLink.publish(pubFrame), true);
+    assert.equal(nodeLink.pendingSize, 1);
+
+    link.congested = false;
+    link.failSendType = "pubs";
+    link.nextError = Object.assign(new Error("clone"), {
+      name: "DataCloneError",
+    });
+    link.events.emit("drain");
+
+    assert.equal(link.closed, false);
+    assert.equal(nodeLink.pendingSize, 0);
+    assert.equal(dropped.length, 2);
+    assert.equal(dropped[1].code, "CLONE_FAILED");
   });
 
   test("closes the link after repeated send failures", (t) => {
@@ -795,6 +894,12 @@ describe("handshake helpers", () => {
       nodeLink.close();
       local.close();
     });
+
+    link.failNextSend = true;
+    link.nextError = new Error("boom");
+
+    assert.doesNotThrow(() => nodeLink.bye());
+    assert.equal(link.closed, false);
 
     const fail = () => {
       link.failNextSend = true;
@@ -1035,6 +1140,93 @@ describe("NodeLink", () => {
         err.retriable === true &&
         err.message === "link is closed",
     );
+
+    assert.equal(
+      link.publish(
+        pubsFrame([
+          {
+            t: "pub",
+            seq: 1,
+            ttl: 1,
+            from: "local-node",
+            origin: "local-node",
+            topic: "news",
+            data: 1,
+          },
+        ]),
+      ),
+      false,
+    );
+    assert.doesNotThrow(() => link.hello());
+    assert.doesNotThrow(() =>
+      link.forget({ service: "math", nodeId: "peer", meta: instanceMeta }),
+    );
+  });
+
+  test("ignores frames and calls once an ancestor epoch ends", (t) => {
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
+    const root = createEpoch();
+    const link = new StubLink();
+    const nodeLink = new NodeLink(link, {
+      epoch: root.child(),
+      registry: new Registry(createEpoch()),
+      provider: new LocalProvider(local),
+      cluster: "default",
+      passive: false,
+      startup: 1,
+      secret: "",
+      heartbeatInterval: 15000,
+      heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
+    });
+
+    t.after(() => {
+      nodeLink.close();
+      local.close();
+    });
+
+    root.abort();
+
+    link.events.emit("envelope", { t: "ping", from: "peer-node" });
+    nodeLink.hello();
+    nodeLink.notify(
+      pubsFrame([
+        {
+          t: "pub",
+          seq: 1,
+          ttl: 1,
+          from: "stub-node",
+          origin: "peer-node",
+          topic: "news",
+          data: 1,
+        },
+      ]),
+    );
+    nodeLink.forget({ service: "math", nodeId: "peer-node", meta: instanceMeta });
+
+    assert.deepEqual(link.sent, []);
+    assert.equal(link.closed, false);
+    assert.equal(
+      nodeLink.publish(
+        pubsFrame([
+          {
+            t: "pub",
+            seq: 2,
+            ttl: 1,
+            from: "stub-node",
+            origin: "peer-node",
+            topic: "news",
+            data: 2,
+          },
+        ]),
+      ),
+      false,
+    );
+    assert.deepEqual(link.sent, []);
   });
 
   test("propagates the handler error kind, code and retriable over a link", async (t) => {
@@ -1437,6 +1629,44 @@ describe("NodeLink", () => {
     });
 
     assert.deepEqual(nodeLink.instances(), []);
+
+    const stub = new StubLink();
+    const leaf = new NodeLink(stub, {
+      epoch: createEpoch(),
+      registry: new Registry(createEpoch()),
+      provider: new LocalProvider(local),
+      cluster: "default",
+      passive: false,
+      startup: 1,
+      secret: "",
+      heartbeatInterval: 15000,
+      heartbeatTimeout: 45000,
+      handshakeTimeout: 15000,
+    });
+
+    t.after(() => leaf.close());
+    leaf.stage({
+      t: "up",
+      from: "other-node",
+      service: "math",
+      meta: instanceMeta,
+    });
+
+    assert.equal(leaf.outboxSize, 1);
+
+    stub.events.emit("envelope", {
+      t: "hello",
+      cluster: "default",
+      from: "peer-node",
+      version: protocolVersion,
+      startup: 1,
+      token: signToken("", "peer-node"),
+      passive: "leaf",
+    });
+    leaf.flushChanges();
+
+    assert.equal(leaf.outboxSize, 0);
+    assert.equal(stub.sent.some((message) => message.t === "changes"), false);
   });
 
   test("ignores a changes frame from an unauthenticated link", (t) => {
@@ -1458,8 +1688,10 @@ describe("NodeLink", () => {
       heartbeatTimeout: 45000,
       handshakeTimeout: 15000,
     });
+    const dropped: SwarmError[] = [];
 
     t.after(() => nodeLink.close());
+    nodeLink.events.on("drop", (error) => dropped.push(error));
 
     link.events.emit("envelope", {
       t: "changes",
@@ -1467,6 +1699,24 @@ describe("NodeLink", () => {
     });
 
     assert.deepEqual(nodeLink.instances(), []);
+    assert.equal(
+      nodeLink.publish(
+        pubsFrame([
+          {
+            t: "pub",
+            seq: 1,
+            ttl: 1,
+            from: "stub-node",
+            origin: "peer-node",
+            topic: "news",
+            data: 1,
+          },
+        ]),
+      ),
+      false,
+    );
+    assert.equal(dropped.length, 1);
+    assert.equal(dropped[0].code, "PUB_DROPPED");
   });
 
   test("drops a publish that returns to its origin or spoofs the sender", async (t) => {
@@ -1721,8 +1971,8 @@ describe("NodeLink", () => {
     );
   });
 
-  test("sends a cancel frame when the caller aborts or the call times out", async (t) => {
-    for (const mode of ["abort", "timeout"] as const) {
+  test("sends or stages a cancel frame when the caller aborts or the call times out", async (t) => {
+    for (const mode of ["abort", "timeout", "congested", "throwing"] as const) {
       const local = new NodeLocal(
         "local-node",
         createEpoch(),
@@ -1736,9 +1986,16 @@ describe("NodeLink", () => {
         local.close();
       });
 
+      if (mode === "congested") {
+        link.congested = true;
+      }
+
       let done: Promise<unknown>;
 
-      if (mode === "abort") {
+      if (mode === "timeout") {
+        done = nodeLink.call("peer-node", "math", "add", [], 20);
+        await assert.rejects(done, (err: SwarmError) => err.code === "TIMEOUT");
+      } else {
         done = nodeLink.call(
           "peer-node",
           "math",
@@ -1749,21 +2006,37 @@ describe("NodeLink", () => {
           undefined,
           controller.signal,
         );
+
+        if (mode === "throwing") {
+          link.failSendType = "cancel";
+          link.nextError = new Error("boom");
+        }
+
         controller.abort();
-        await assert.rejects(done, (err: SwarmError) => err.code === "CANCELLED");
-      } else {
-        done = nodeLink.call("peer-node", "math", "add", [], 20);
-        await assert.rejects(done, (err: SwarmError) => err.code === "TIMEOUT");
+        await assert.rejects(
+          done,
+          (err: SwarmError) => err.code === "CANCELLED",
+        );
+      }
+
+      if (mode === "congested") {
+        link.congested = false;
+        link.events.emit("drain");
       }
 
       const sent = link.sent.find((message) => message.t === "call");
       const cancel = link.sent.find((message) => message.t === "cancel");
 
       assert.ok(sent !== undefined && sent.t === "call");
-      assert.ok(cancel !== undefined && cancel.t === "cancel");
-      assert.equal(cancel.id, sent.id);
-      assert.equal(cancel.to, "peer-node");
-      assert.equal(cancel.code, mode === "abort" ? undefined : "TIMEOUT");
+
+      if (mode === "throwing") {
+        assert.equal(cancel, undefined);
+      } else {
+        assert.ok(cancel !== undefined && cancel.t === "cancel");
+        assert.equal(cancel.id, sent.id);
+        assert.equal(cancel.to, "peer-node");
+        assert.equal(cancel.code, mode === "timeout" ? "TIMEOUT" : undefined);
+      }
     }
   });
 
@@ -2115,6 +2388,16 @@ describe("NodeLink", () => {
     const pings = stub.sent.filter((message) => message.t === "ping");
 
     assert.equal(pings.length, 1);
+
+    stub.congested = true;
+    mock.timers.tick(15000);
+
+    assert.equal(stub.sent.filter((message) => message.t === "ping").length, 1);
+
+    stub.congested = false;
+    stub.events.emit("drain");
+
+    assert.equal(stub.sent.filter((message) => message.t === "ping").length, 2);
   });
 
   test("beat resends a ping when the previous pong is lost", (t) => {
@@ -2155,6 +2438,11 @@ describe("NodeLink", () => {
     });
 
     mock.timers.tick(15000);
+
+    (link as unknown as { beat(): void }).beat();
+
+    assert.equal(stub.sent.filter((message) => message.t === "ping").length, 1);
+
     mock.timers.tick(15000);
 
     const pings = stub.sent.filter((message) => message.t === "ping");
@@ -2410,6 +2698,34 @@ describe("NodeLink", () => {
     });
 
     assert.equal(await call, 3);
+
+    register(local, "echo", { run: () => 7 });
+    link.congested = true;
+    link.events.emit("envelope", {
+      t: "call",
+      id: "call-reply",
+      from: "peer-node",
+      to: "stub-node",
+      service: "echo",
+      method: "run",
+      args: [],
+    });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(
+      link.sent.some((message) => message.t === "reply"),
+      false,
+    );
+
+    link.congested = false;
+    link.events.emit("drain");
+
+    const reply = link.sent.find((message) => message.t === "reply");
+
+    assert.ok(reply !== undefined && reply.t === "reply");
+    assert.equal(reply.id, "call-reply");
+    assert.equal(reply.value, 7);
   });
 
   test("admits pubs past the queue budget and closes the gate for the next delivery", (t) => {

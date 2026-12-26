@@ -834,8 +834,8 @@ export class NodeLink {
     this.registry.retract(this, instance.service, instance.nodeId);
   }
 
-  instances() {
-    return this.registry.from(this);
+  instances(service?: string) {
+    return this.registry.from(this, service);
   }
 
   has(service: string, nodeId: string) {

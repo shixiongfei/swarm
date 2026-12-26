@@ -361,6 +361,7 @@ describe("codec", () => {
   test("rejects unknown type codes and malformed rows", () => {
     const rows: unknown[][] = [
       [99],
+      [10, [[99, "node-a", "math", instanceMeta]]],
       [6.5, "c", "a", "b", "s", "m", []],
       [6],
       [6, "c", "a", "b", "s", "m"],
@@ -685,6 +686,18 @@ describe("codec", () => {
         to: "node-a",
         value: Symbol("nope"),
       },
+      { t: "bogus" } as unknown as Envelope,
+      {
+        t: "changes",
+        items: [
+          {
+            t: "bogus",
+            from: "node-a",
+            service: "math",
+            meta: instanceMeta,
+          },
+        ],
+      } as unknown as Envelope,
     ];
 
     for (const value of values) {
