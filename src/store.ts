@@ -41,8 +41,8 @@ export type Revision<T> = {
 export type Store<T> = {
   readonly version: number;
   readonly raw: T | undefined;
-  readonly lastOps: readonly StateOp[] | undefined;
   apply(input: unknown): StoreResult;
+  takeOps(): readonly StateOp[] | undefined;
   reset(): void;
 };
 
@@ -58,8 +58,11 @@ export function createStore<T>(): Store<T> {
     get raw() {
       return revision?.value;
     },
-    get lastOps() {
-      return lastOps;
+
+    takeOps() {
+      const ops = lastOps;
+      lastOps = undefined;
+      return ops;
     },
 
     apply(input) {

@@ -41,6 +41,7 @@ describe("store helpers", () => {
     const store = createStore<{ hp: number; tags: string[] }>();
 
     store.apply({ version: 5, value: { hp: 100, tags: ["a"] } });
+    assert.equal(store.takeOps(), undefined);
 
     assert.equal(
       store.apply({
@@ -55,11 +56,17 @@ describe("store helpers", () => {
     );
     assert.deepEqual(store.raw, { hp: 90, tags: ["a", "b"] });
     assert.equal(store.version, 6);
+    assert.deepEqual(store.takeOps(), [
+      ["set", ["hp"], 90],
+      ["push", ["tags"], ["b"]],
+    ]);
+    assert.equal(store.takeOps(), undefined);
 
     assert.equal(
       store.apply({ version: 6, since: 5, ops: [["set", ["hp"], 1]] }),
       "stale",
     );
+    assert.equal(store.takeOps(), undefined);
     assert.equal(
       store.apply({ version: 7, since: 6, ops: [["set", ["hp"], 80]] }),
       "applied",

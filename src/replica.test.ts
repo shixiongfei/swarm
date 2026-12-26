@@ -34,7 +34,10 @@ function fakeNode(call: (...args: unknown[]) => unknown) {
 
 test("tracks a snapshot and a delta as one revision", () => {
   const { node } = fakeNode(() => Promise.reject(new Error("unused")));
-  const replica = createReplica<{ v: number }>(node, "state");
+  const ops: unknown[] = [];
+  const replica = createReplica<{ v: number }>(node, "state", {
+    onUpdate: (_value, _changed, received) => ops.push(received),
+  });
 
   replica.receive({ version: 1, value: { v: 1 } });
 
@@ -49,6 +52,7 @@ test("tracks a snapshot and a delta as one revision", () => {
     version: 2,
     value: { v: 2 },
   });
+  assert.deepEqual(ops, [undefined, [["set", ["v"], 2]]]);
 });
 
 test("reports the pull failure and a throwing error handler", async () => {

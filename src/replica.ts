@@ -153,7 +153,7 @@ export function createReplica<T>(
 
       const value = store.raw;
 
-      onUpdate?.(value, value !== before, store.lastOps);
+      onUpdate?.(value, value !== before, store.takeOps());
     },
 
     sync() {
