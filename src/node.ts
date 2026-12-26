@@ -25,12 +25,7 @@ import { Router, maxHopsLimit } from "./router.ts";
 import { Transport } from "./transport.ts";
 import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
-import {
-  changeFrame,
-  changesFrame,
-  peersGoneFrame,
-  peersFrame,
-} from "./frame.ts";
+import { changeFrame, peersGoneFrame, peersFrame } from "./frame.ts";
 import { chunk, envelopeLimit } from "./chunk.ts";
 import { Registry, isInstanceMeta } from "./registry.ts";
 import type { ErrorCode } from "./errors.ts";
@@ -44,7 +39,6 @@ import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./nodelocal.ts";
 import type { MulticastOptions } from "./multicast.ts";
 import type { DiscoveryOptions } from "./discovery.ts";
-import type { Change } from "./envelope.ts";
 import type {
   Instance,
   InstanceMeta,
@@ -192,7 +186,6 @@ export class Node {
   private readonly pubsub: PubSub;
   private readonly router: Router;
   private readonly discovery: Discovery;
-  private readonly relayQueue: Change[] = [];
   private readonly drops = new Map<string, number>();
   private relayScheduled = false;
   private readonly callTimeout: number;
@@ -487,7 +480,10 @@ export class Node {
       unix: this.discovery.unixActive,
       health: {
         inflight: this.inflight,
-        relay: this.relayQueue.length,
+        relay: this.nodeLinks.reduce(
+          (total, { link }) => total + link.pendingSize,
+          0,
+        ),
         drops: Object.fromEntries(this.drops),
       },
     };
@@ -789,7 +785,7 @@ export class Node {
       assertHops(options.ttl);
     }
 
-    this.pubsub.publish(
+    return this.pubsub.publish(
       topic,
       data,
       undefined,
@@ -874,7 +870,9 @@ export class Node {
   }
 
   private relay(event: WatchEvent) {
-    this.relayQueue.push(changeFrame(event.type, event.instance));
+    const change = changeFrame(event.type, event.instance);
+
+    this.eachPeerLink((nodeLink) => nodeLink.stage(change));
 
     if (this.relayScheduled) {
       return;
@@ -888,48 +886,10 @@ export class Node {
     this.relayScheduled = false;
 
     if (!this.epoch.live) {
-      this.relayQueue.length = 0;
       return;
     }
 
-    let limit = Infinity;
-
-    this.eachPeerLink((nodeLink) => {
-      limit = Math.min(limit, envelopeLimit(nodeLink.transport));
-    });
-
-    const { chunks, dropped } = chunk(this.relayQueue, changesFrame, limit);
-
-    for (const { error } of dropped) {
-      this.reportDrop(error);
-    }
-
-    for (const batch of chunks) {
-      this.eachPeerLink((nodeLink, peerId) => {
-        if (nodeLink.peerPassive === "leaf") {
-          return;
-        }
-
-        const items = batch.items.filter(
-          (change) =>
-            change.from !== peerId &&
-            !nodeLink.has(change.service, change.from),
-        );
-
-        if (items.length === 0) {
-          return;
-        }
-
-        if (items.length === batch.items.length) {
-          nodeLink.notify(batch.frame);
-          return;
-        }
-
-        nodeLink.notify(changesFrame(items));
-      });
-    }
-
-    this.relayQueue.length = 0;
+    this.eachPeerLink((nodeLink) => nodeLink.flush());
   }
 
   private forget(instance: Instance) {
@@ -1070,7 +1030,8 @@ export class Node {
       if (
         addr !== undefined &&
         (nodeLink.closeCode === "HANDSHAKE_REJECTED" ||
-          nodeLink.closeCode === "HANDSHAKE_TIMEOUT")
+          nodeLink.closeCode === "HANDSHAKE_TIMEOUT" ||
+          nodeLink.closeCode === "HANDSHAKE_FAILED")
       ) {
         this.transport.drop(addr);
       }

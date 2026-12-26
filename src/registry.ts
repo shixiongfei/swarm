@@ -67,6 +67,16 @@ function stronger(candidate: Instance, current: Instance) {
   return startup > 0;
 }
 
+function claimed(entry: Entry, meta: InstanceMeta) {
+  for (const claim of entry.claims.values()) {
+    if (sameMeta(claim.meta, meta)) {
+      return claim;
+    }
+  }
+
+  return undefined;
+}
+
 export class Registry {
   private readonly table = new Map<string, Map<string, Entry>>();
   private readonly events = eventlite<RegistryEvents>({
@@ -107,7 +117,7 @@ export class Registry {
     }
 
     const before = this.current(service, nodeId);
-    const instance: Instance = { service, nodeId, meta };
+    const instance = entry === undefined ? undefined : claimed(entry, meta);
 
     if (bucket === undefined) {
       bucket = new Map();
@@ -119,7 +129,9 @@ export class Registry {
       bucket.set(nodeId, entry);
     }
 
-    entry.claims.set(source, instance);
+    const claim = instance ?? { service, nodeId, meta };
+
+    entry.claims.set(source, claim);
 
     const after = this.current(service, nodeId);
 
@@ -127,7 +139,13 @@ export class Registry {
       this.emitGlobal({ type: "up", instance: after });
     }
 
-    return instance;
+    return claim;
+  }
+
+  knows(source: Source, service: string, nodeId: string) {
+    return (
+      this.table.get(service)?.get(nodeId)?.claims.has(source) ?? false
+    );
   }
 
   retract(

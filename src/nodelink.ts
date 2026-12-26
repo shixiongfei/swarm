@@ -10,22 +10,18 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { isRetriable, messageOf, SwarmError } from "./errors.ts";
+import { isRetriable, messageOf, SwarmError, toSwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
 import { signToken, verifyToken } from "./token.ts";
 import { changeFrame, changesFrame, frame } from "./frame.ts";
-import { chunk, envelopeLimit } from "./chunk.ts";
+import { chunk, envelopeLimit, maxChunkItems } from "./chunk.ts";
+import { maxEnvelopeSize } from "./codec.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { Frame } from "./frame.ts";
 import type { Link } from "./link.ts";
-import type {
-  Envelope,
-  PassiveMode,
-  PeerEntry,
-  UpEnvelope,
-} from "./envelope.ts";
+import type { Change, Envelope, PassiveMode, PeerEntry } from "./envelope.ts";
 import type { Instance, Registry } from "./registry.ts";
 import type { Epoch } from "./epoch.ts";
 
@@ -41,6 +37,7 @@ type NodeLinkEvents = {
 
 const defaultMaxInboundTimeout = 60000;
 const maxSendFailures = 3;
+const maxPubQueueBytes = maxEnvelopeSize * 2;
 
 function isDataFailure(error: unknown) {
   if (!(error instanceof Error)) {
@@ -57,8 +54,12 @@ function isDataFailure(error: unknown) {
   );
 }
 
-function isCongestion(error: unknown): error is SwarmError {
-  return error instanceof SwarmError && error.code === "CONGESTED";
+function changeKey(service: string, from: string) {
+  return `${service.length}:${service}${from}`;
+}
+
+export function congestedError() {
+  return new SwarmError("failed", "CONGESTED", "link is congested", true);
 }
 
 export type LinkCloseReason = "error" | "bye" | "timeout" | "dedupe" | "close";
@@ -144,6 +145,13 @@ export class NodeLink {
   private pingAt?: number;
   private rtt?: number;
   private failures = 0;
+  private readonly outbox = new Map<string, Change>();
+  private readonly controlQueue: Frame[] = [];
+  private controlHead = 0;
+  private readonly pubQueue: Frame[] = [];
+  private pubHead = 0;
+  private pubBytes = 0;
+  private flushScheduled = false;
 
   private readonly onEnvelope = (message: Envelope) => {
     if (!this.epoch.live) {
@@ -347,7 +355,7 @@ export class NodeLink {
       case "ping":
         if (this.peer !== undefined && message.from === this.peer) {
           try {
-            this.transmit(() =>
+            this.write(() =>
               this.link.send(frame({ t: "pong", from: this.link.nodeId })),
             );
           } catch {
@@ -415,6 +423,7 @@ export class NodeLink {
     this.unsubscribes = [
       link.events.on("envelope", this.onEnvelope),
       link.events.on("drop", (error) => this.events.emit("drop", error)),
+      link.events.on("drain", () => this.flush()),
       link.events.on("close", () => {
         this.dispose("link is closed", "error", "CLOSED");
       }),
@@ -499,6 +508,22 @@ export class NodeLink {
     return this.inbound.size;
   }
 
+  get outboxSize() {
+    return this.outbox.size;
+  }
+
+  get pendingSize() {
+    return (
+      this.outbox.size +
+      (this.controlQueue.length - this.controlHead) +
+      (this.pubQueue.length - this.pubHead)
+    );
+  }
+
+  get pubQueueBytes() {
+    return this.pubBytes;
+  }
+
   drainInbound() {
     for (const controller of this.inbound.values()) {
       controller.abort();
@@ -506,18 +531,299 @@ export class NodeLink {
   }
 
   hello() {
-    this.transmit(() =>
-      this.link.hello(
-        this.startup,
-        this.token(),
-        this.cluster,
-        this.passive === false ? undefined : this.passive,
-      ),
-    );
+    if (!this.epoch.live) {
+      return;
+    }
+
+    if (
+      !this.write(() =>
+        this.link.hello(
+          this.startup,
+          this.token(),
+          this.cluster,
+          this.passive === false ? undefined : this.passive,
+        ),
+      )
+    ) {
+      this.failHandshake();
+      throw new SwarmError(
+        "failed",
+        "HANDSHAKE_FAILED",
+        "link is not writable",
+        false,
+      );
+    }
   }
 
   notify(frame: Frame) {
-    this.sync(() => this.link.send(frame), frame.durable);
+    if (!this.epoch.live) {
+      return;
+    }
+
+    try {
+      if (this.write(() => this.link.send(frame))) {
+        return;
+      }
+    } catch (err) {
+      if (isDataFailure(err)) {
+        this.events.emit(
+          "drop",
+          err instanceof SwarmError
+            ? err
+            : new SwarmError(
+                "failed",
+                "CLONE_FAILED",
+                "frame is not cloneable",
+                false,
+              ),
+        );
+        return;
+      }
+
+      this.dispose("link is not writable", "error", this.sendCloseCode);
+      this.link.close();
+      return;
+    }
+
+    this.events.emit("drop", congestedError());
+  }
+
+  stage(change: Change) {
+    if (
+      !this.epoch.live ||
+      this.peerPassive === "leaf" ||
+      change.from === this.peer
+    ) {
+      return;
+    }
+
+    this.outbox.set(changeKey(change.service, change.from), change);
+  }
+
+  flush() {
+    if (!this.epoch.live || !this.link.writable) {
+      return;
+    }
+
+    this.flushControl();
+    this.flushChanges();
+    this.flushPubs();
+  }
+
+  private scheduleFlush() {
+    if (this.flushScheduled) {
+      return;
+    }
+
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      this.flush();
+    });
+  }
+
+  private stageControl(frame: Frame) {
+    if (!this.epoch.live) {
+      return;
+    }
+
+    this.controlQueue.push(frame);
+    this.scheduleFlush();
+  }
+
+  acceptsPub() {
+    return (
+      this.epoch.live &&
+      this.pubBytes < maxPubQueueBytes &&
+      (this.peer !== undefined || this.transport === "port")
+    );
+  }
+
+  private stagePub(frame: Frame) {
+    if (!this.epoch.live) {
+      return;
+    }
+
+    this.pubBytes += frame.bytes().byteLength;
+    this.pubQueue.push(frame);
+    this.scheduleFlush();
+  }
+
+  private flushControl() {
+    while (this.link.writable && this.controlHead < this.controlQueue.length) {
+      const staged = this.controlQueue[this.controlHead];
+
+      try {
+        if (!this.write(() => this.link.send(staged))) {
+          return;
+        }
+      } catch (err) {
+        if (!isDataFailure(err)) {
+          this.dispose("link is not writable", "error", this.sendCloseCode);
+          this.link.close();
+          return;
+        }
+
+        this.controlHead += 1;
+        this.events.emit("drop", this.asDropError(err));
+        continue;
+      }
+
+      this.controlHead += 1;
+    }
+
+    this.compactControl();
+  }
+
+  private flushPubs() {
+    while (this.link.writable && this.pubHead < this.pubQueue.length) {
+      const staged = this.pubQueue[this.pubHead];
+
+      try {
+        if (!this.write(() => this.link.send(staged))) {
+          return;
+        }
+      } catch (err) {
+        if (!isDataFailure(err)) {
+          this.dispose("link is not writable", "error", this.sendCloseCode);
+          this.link.close();
+          return;
+        }
+
+        this.pubBytes -= staged.bytes().byteLength;
+        this.pubHead += 1;
+        this.events.emit("drop", this.asDropError(err));
+        continue;
+      }
+
+      this.pubBytes -= staged.bytes().byteLength;
+      this.pubHead += 1;
+    }
+
+    this.compactPubs();
+  }
+
+  private asDropError(err: unknown) {
+    return err instanceof SwarmError
+      ? err
+      : new SwarmError(
+          "failed",
+          "CLONE_FAILED",
+          "frame is not cloneable",
+          false,
+        );
+  }
+
+  private compactControl() {
+    if (
+      this.controlHead > 0 &&
+      this.controlHead * 2 >= this.controlQueue.length
+    ) {
+      this.controlQueue.splice(0, this.controlHead);
+      this.controlHead = 0;
+    }
+  }
+
+  private compactPubs() {
+    if (this.pubHead > 0 && this.pubHead * 2 >= this.pubQueue.length) {
+      this.pubQueue.splice(0, this.pubHead);
+      this.pubHead = 0;
+    }
+  }
+
+  flushChanges() {
+    if (!this.epoch.live || this.outbox.size === 0) {
+      return;
+    }
+
+    if (this.peerPassive === "leaf") {
+      this.outbox.clear();
+      return;
+    }
+
+    const limit = envelopeLimit(this.transport);
+
+    while (this.link.writable) {
+      if (!this.flushBatch(limit)) {
+        return;
+      }
+    }
+  }
+
+  private flushBatch(limit: number) {
+    const batch: Change[] = [];
+    const entries = this.outbox.entries();
+
+    while (batch.length < maxChunkItems) {
+      const next = entries.next();
+
+      if (next.done) {
+        break;
+      }
+
+      const [, change] = next.value;
+
+      if (this.has(change.service, change.from)) {
+        this.removeChange(change);
+        continue;
+      }
+
+      batch.push(change);
+    }
+
+    if (batch.length === 0) {
+      return false;
+    }
+
+    const { chunks, dropped } = chunk(batch, changesFrame, limit);
+
+    for (const { item, error } of dropped) {
+      this.removeChange(item);
+      this.events.emit("drop", error);
+    }
+
+    for (const part of chunks) {
+      let accepted = false;
+
+      try {
+        accepted = this.write(() => this.link.send(part.frame));
+      } catch (err) {
+        if (!isDataFailure(err)) {
+          if (this.epoch.live) {
+            this.dispose("link is not writable", "error", this.sendCloseCode);
+            this.link.close();
+          }
+          return false;
+        }
+
+        const error =
+          err instanceof SwarmError
+            ? err
+            : new SwarmError(
+                "failed",
+                "CLONE_FAILED",
+                "frame is not cloneable",
+                false,
+              );
+
+        for (const item of part.items) {
+          this.removeChange(item);
+        }
+
+        this.events.emit("drop", error);
+        continue;
+      }
+
+      if (!accepted) {
+        return false;
+      }
+
+      for (const item of part.items) {
+        this.removeChange(item);
+      }
+    }
+
+    return true;
   }
 
   forget(instance: Instance) {
@@ -533,9 +839,11 @@ export class NodeLink {
   }
 
   has(service: string, nodeId?: string) {
-    return this.registry
-      .from(this, service)
-      .some((item) => (nodeId === undefined ? true : item.nodeId === nodeId));
+    if (nodeId !== undefined) {
+      return this.registry.knows(this, service, nodeId);
+    }
+
+    return this.registry.from(this, service).length > 0;
   }
 
   owned(service: string, nodeId?: string) {
@@ -580,9 +888,30 @@ export class NodeLink {
 
     return this.pending.call(
       (id) => {
-        this.transmit(() =>
-          this.link.call(id, to, service, method, args, timeout, ttl, target),
-        );
+        const message: Extract<Envelope, { t: "call" }> = {
+          t: "call",
+          id,
+          from: this.link.nodeId,
+          to,
+          service,
+          method,
+          args,
+          timeout,
+        };
+
+        if (target !== undefined) {
+          message.target = target;
+        }
+
+        if (ttl !== undefined) {
+          message.ttl = ttl;
+        }
+
+        const callFrame = frame(message);
+
+        if (!this.write(() => this.link.send(callFrame))) {
+          this.stageControl(callFrame);
+        }
 
         return (code?: ErrorCode) => this.sendCancel(id, to, code);
       },
@@ -609,6 +938,10 @@ export class NodeLink {
   }
 
   publish(frame: Frame) {
+    if (!this.epoch.live) {
+      return false;
+    }
+
     if (this.peer === undefined && this.transport !== "port") {
       this.events.emit(
         "drop",
@@ -619,10 +952,14 @@ export class NodeLink {
           false,
         ),
       );
-      return;
+      return false;
     }
 
-    this.transmit(() => this.link.send(frame));
+    if (!this.write(() => this.link.send(frame))) {
+      this.stagePub(frame);
+    }
+
+    return true;
   }
 
   bye() {
@@ -631,7 +968,7 @@ export class NodeLink {
     }
 
     try {
-      this.transmit(() =>
+      this.write(() =>
         this.link.send(frame({ t: "bye", from: this.link.nodeId })),
       );
     } catch {
@@ -655,14 +992,19 @@ export class NodeLink {
 
     try {
       if (reply) {
-        this.transmit(() =>
-          this.link.accept(
-            this.startup,
-            this.token(),
-            this.cluster,
-            this.passive === false ? undefined : this.passive,
-          ),
-        );
+        if (
+          !this.write(() =>
+            this.link.accept(
+              this.startup,
+              this.token(),
+              this.cluster,
+              this.passive === false ? undefined : this.passive,
+            ),
+          )
+        ) {
+          this.failHandshake();
+          return;
+        }
       }
 
       this.announce();
@@ -708,11 +1050,12 @@ export class NodeLink {
     }
 
     this.pingAt = Date.now();
+    const pingFrame = frame({ t: "ping", from: this.link.nodeId });
 
     try {
-      this.transmit(() =>
-        this.link.send(frame({ t: "ping", from: this.link.nodeId })),
-      );
+      if (!this.write(() => this.link.send(pingFrame))) {
+        this.stageControl(pingFrame);
+      }
     } catch {
       this.pingAt = undefined;
     }
@@ -795,33 +1138,19 @@ export class NodeLink {
       return;
     }
 
-    const items: UpEnvelope[] = [];
-
     for (const instance of this.provider.registrations()) {
       if (instance.nodeId !== this.peer) {
-        items.push(changeFrame("up", instance));
+        this.stage(changeFrame("up", instance));
       }
     }
 
-    const { chunks, dropped } = chunk(
-      items,
-      changesFrame,
-      envelopeLimit(this.link.transport),
-    );
-
-    for (const { error } of dropped) {
-      this.events.emit("drop", error);
-    }
-
-    for (const { frame } of chunks) {
-      this.notify(frame);
-    }
+    this.flush();
   }
 
   private connect(nodeId: string) {
     if (nodeId === this.link.nodeId) {
       try {
-        this.transmit(() =>
+        this.write(() =>
           this.link.accept(
             this.startup,
             this.token(),
@@ -859,12 +1188,17 @@ export class NodeLink {
     return this.opened ? "CLOSED" : "HANDSHAKE_FAILED";
   }
 
-  private transmit(update: () => void) {
+  private write(update: () => boolean) {
     try {
-      update();
-      this.failures = 0;
+      const accepted = update();
+
+      if (accepted) {
+        this.failures = 0;
+      }
+
+      return accepted;
     } catch (err) {
-      if (isRetriable(err) && !isCongestion(err)) {
+      if (isRetriable(err)) {
         this.failures += 1;
 
         if (this.failures >= maxSendFailures) {
@@ -877,82 +1211,90 @@ export class NodeLink {
     }
   }
 
-  private sync(update: () => void, durable = false) {
-    if (!this.epoch.live) {
-      return;
-    }
+  private failHandshake() {
+    this.dispose("link is not writable", "error", "HANDSHAKE_FAILED");
+    this.link.close();
+  }
 
-    try {
-      this.transmit(update);
-    } catch (err) {
-      if (isDataFailure(err)) {
-        this.events.emit(
-          "drop",
-          err instanceof SwarmError
-            ? err
-            : new SwarmError(
-                "failed",
-                "CLONE_FAILED",
-                "frame is not cloneable",
-                false,
-              ),
-        );
-        return;
-      }
+  private removeChange(change: Change) {
+    const key = changeKey(change.service, change.from);
 
-      if (isCongestion(err) && this.opened) {
-        this.events.emit("drop", err);
-
-        if (durable) {
-          this.dispose("link is congested", "error", "CONGESTED");
-          this.link.close();
-        }
-        return;
-      }
-
-      this.dispose("link is not writable", "error", this.sendCloseCode);
-      this.link.close();
+    if (this.outbox.get(key) === change) {
+      this.outbox.delete(key);
     }
   }
 
   private sendReply(id: string, to: string, value: unknown) {
+    const replyFrame = frame({
+      t: "reply",
+      id,
+      from: this.link.nodeId,
+      to,
+      value,
+    });
+
     try {
-      this.transmit(() => this.link.reply(id, to, value));
+      if (!this.write(() => this.link.send(replyFrame))) {
+        this.stageControl(replyFrame);
+      }
     } catch (err) {
       if (isRetriable(err)) {
         return;
       }
 
-      try {
-        this.transmit(() =>
-          this.link.fail(
-            id,
-            to,
-            new SwarmError(
-              "failed",
-              "CLONE_FAILED",
-              "reply is not cloneable",
-              false,
-            ),
-          ),
-        );
-      } catch {
-        // The reply cannot be encoded or sent; the caller times out.
-      }
+      this.sendFailure(
+        id,
+        to,
+        new SwarmError(
+          "failed",
+          "CLONE_FAILED",
+          "reply is not cloneable",
+          false,
+        ),
+      );
     }
   }
 
   private sendFailure(id: string, to: string, error: unknown) {
+    const failure = toSwarmError(error, "FAILED");
+    const failureFrame = frame({
+      t: "error",
+      id,
+      from: this.link.nodeId,
+      to,
+      kind: failure.kind,
+      code: failure.code,
+      retriable: failure.retriable,
+      message: failure.message,
+    });
+
     try {
-      this.transmit(() => this.link.fail(id, to, error));
+      if (!this.write(() => this.link.send(failureFrame))) {
+        this.stageControl(failureFrame);
+      }
     } catch {
       // Delivering the failure is best-effort; the caller times out.
     }
   }
 
   private sendCancel(id: string, to: string, code?: ErrorCode) {
+    const message: Extract<Envelope, { t: "cancel" }> = {
+      t: "cancel",
+      id,
+      from: this.link.nodeId,
+      to,
+    };
+
+    if (code !== undefined) {
+      message.code = code;
+    }
+
+    const cancelFrame = frame(message);
+
     try {
-      this.transmit(() => this.link.cancel(id, to, code));
+      if (!this.write(() => this.link.send(cancelFrame))) {
+        this.stageControl(cancelFrame);
+      }
     } catch {
       // The peer detects the abandoned call by its own timeout.
     }
@@ -983,6 +1325,12 @@ export class NodeLink {
     }
 
     this.pending.clear(() => new SwarmError("failed", code, message, false));
+    this.outbox.clear();
+    this.controlQueue.length = 0;
+    this.controlHead = 0;
+    this.pubQueue.length = 0;
+    this.pubHead = 0;
+    this.pubBytes = 0;
 
     for (const controller of this.inbound.values()) {
       controller.abort(new SwarmError("failed", code, message, false));

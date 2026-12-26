@@ -18,12 +18,9 @@ import type { Socket } from "node:net";
 import type { Frame } from "./frame.ts";
 import type { Epoch } from "./epoch.ts";
 
-const bulkTypes = new Set(["changes", "pubs", "peers", "bye"]);
-
 const minBufferSize = 16;
 const shrinkBufferSize = 64 * 1024;
 const maxBufferSize = frameHeaderSize + maxEnvelopeSize;
-const maxQueueSize = maxEnvelopeSize * 2;
 const closeDrainTimeout = 100;
 
 export class LinkStream extends Link {
@@ -34,12 +31,7 @@ export class LinkStream extends Link {
   private head = 0;
   private tail = 0;
   private readonly epoch: Epoch;
-  private writable = true;
-  private queued = 0;
-  private readonly queue: Uint8Array[] = [];
-  private readonly controlQueue: Uint8Array[] = [];
-  private queueHead = 0;
-  private controlHead = 0;
+  private flowing = true;
 
   private readonly onData = (chunk: Uint8Array) => {
     if (!this.epoch.live) {
@@ -90,17 +82,13 @@ export class LinkStream extends Link {
       return;
     }
 
-    this.writable = true;
-
-    while (this.writable && this.pendingPackets > 0) {
-      const packet = this.dequeue();
-
-      this.queued -= packet.byteLength;
-      this.writable = this.socket.write(packet) !== false;
-    }
-
-    this.compact();
+    this.flowing = true;
+    this.events.emit("drain");
   };
+
+  get writable() {
+    return this.epoch.live && this.flowing;
+  }
 
   constructor(
     socket: Socket,
@@ -124,14 +112,12 @@ export class LinkStream extends Link {
   }
 
   send(frame: Frame) {
-    if (!this.epoch.live) {
-      return;
+    if (!this.epoch.live || !this.flowing) {
+      return false;
     }
 
-    this.write(frame.bytes(), !bulkTypes.has(frame.message.t));
-  }
+    const payload = frame.bytes();
 
-  private write(payload: Uint8Array, control: boolean) {
     if (payload.byteLength > maxEnvelopeSize) {
       throw new SwarmError(
         "failed",
@@ -141,26 +127,18 @@ export class LinkStream extends Link {
       );
     }
 
-    const packet = new Uint8Array(frameHeaderSize + payload.byteLength);
-    const length = payload.byteLength;
+    const p = payload.byteLength;
+    const packet = new Uint8Array(frameHeaderSize + p);
 
-    packet[0] = (length >>> 24) & 0xff;
-    packet[1] = (length >>> 16) & 0xff;
-    packet[2] = (length >>> 8) & 0xff;
-    packet[3] = length & 0xff;
+    packet[0] = (p >>> 24) & 0xff;
+    packet[1] = (p >>> 16) & 0xff;
+    packet[2] = (p >>> 8) & 0xff;
+    packet[3] = p & 0xff;
     packet.set(payload, frameHeaderSize);
 
-    if (this.writable === false) {
-      if (this.queued + packet.byteLength > maxQueueSize) {
-        throw new SwarmError("failed", "CONGESTED", "link is congested", true);
-      }
+    this.flowing = this.socket.write(packet) !== false;
 
-      this.queued += packet.byteLength;
-      (control ? this.controlQueue : this.queue).push(packet);
-      return;
-    }
-
-    this.writable = this.socket.write(packet) !== false;
+    return true;
   }
 
   close() {
@@ -179,60 +157,15 @@ export class LinkStream extends Link {
     this.socket.off("drain", this.onDrain);
 
     if (this.socket.destroyed) {
-      this.clearQueues();
       return;
     }
 
     this.socket.once("error", () => this.socket.destroy());
-
-    while (this.pendingPackets > 0) {
-      this.socket.write(this.dequeue());
-    }
-
-    this.clearQueues();
-
     this.socket.end();
 
     const timer = setTimeout(() => this.socket.destroy(), closeDrainTimeout);
 
     this.socket.once("close", () => clearTimeout(timer));
-  }
-
-  private get pendingPackets() {
-    return (
-      this.controlQueue.length -
-      this.controlHead +
-      (this.queue.length - this.queueHead)
-    );
-  }
-
-  private dequeue() {
-    return this.controlHead < this.controlQueue.length
-      ? this.controlQueue[this.controlHead++]
-      : this.queue[this.queueHead++];
-  }
-
-  private compact() {
-    if (
-      this.controlHead > 0 &&
-      this.controlHead * 2 >= this.controlQueue.length
-    ) {
-      this.controlQueue.splice(0, this.controlHead);
-      this.controlHead = 0;
-    }
-
-    if (this.queueHead > 0 && this.queueHead * 2 >= this.queue.length) {
-      this.queue.splice(0, this.queueHead);
-      this.queueHead = 0;
-    }
-  }
-
-  private clearQueues() {
-    this.queue.length = 0;
-    this.controlQueue.length = 0;
-    this.queueHead = 0;
-    this.controlHead = 0;
-    this.queued = 0;
   }
 
   private append(chunk: Uint8Array) {

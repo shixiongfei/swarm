@@ -459,6 +459,40 @@ describe("Registry sources", () => {
     );
   });
 
+  test("shares one instance between sources that claim the same meta", () => {
+    const registry = new Registry(createEpoch());
+    const a = {};
+    const b = {};
+    const events: WatchEvent[] = [];
+
+    registry.watch((event) => events.push(event));
+
+    const first = registry.assert(a, "math", "node-x", instanceMeta);
+    const second = registry.assert(b, "math", "node-x", {
+      ...instanceMeta,
+    });
+
+    assert.equal(second, first);
+    assert.equal(events.length, 1);
+  });
+
+  test("knows reports whether a source claimed an instance", () => {
+    const registry = new Registry(createEpoch());
+    const a = {};
+    const b = {};
+
+    registry.assert(a, "math", "node-x", instanceMeta);
+
+    assert.equal(registry.knows(a, "math", "node-x"), true);
+    assert.equal(registry.knows(b, "math", "node-x"), false);
+    assert.equal(registry.knows(a, "math", "node-y"), false);
+    assert.equal(registry.knows(a, "other", "node-x"), false);
+
+    registry.retract(a, "math", "node-x");
+
+    assert.equal(registry.knows(a, "math", "node-x"), false);
+  });
+
   test("re-asserting identical meta from the same source does not repeat up", () => {
     const registry = new Registry(createEpoch());
     const a = {};

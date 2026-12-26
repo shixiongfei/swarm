@@ -98,6 +98,7 @@ class FrameLink extends Link {
   readonly frames: Frame[] = [];
   readonly transport: LinkTransport;
   closed = false;
+  congested = false;
 
   constructor(nodeId: string, transport: LinkTransport = "port") {
     super(nodeId);
@@ -105,8 +106,18 @@ class FrameLink extends Link {
     this.transport = transport;
   }
 
+  get writable() {
+    return !this.congested;
+  }
+
   send(frame: Frame) {
+    if (this.congested) {
+      return false;
+    }
+
     this.frames.push(frame);
+
+    return true;
   }
 
   close() {
@@ -1037,7 +1048,7 @@ setTimeout(() => console.log("survived"), 500);
     );
   });
 
-  test("encodes a broadcast once for every link", async (t) => {
+  test("broadcasts the same changes to every link", async (t) => {
     const node = new Node({ secret: "test", cluster: "frame-share" });
     const internals = node as unknown as {
       attachLink: (link: Link) => void;
@@ -1069,10 +1080,10 @@ setTimeout(() => console.log("survived"), 500);
     const changes = updates[0];
 
     assert.equal(changes?.message.t, "changes");
-    assert.equal(updates[1], changes);
-    assert.equal(updates[2], changes);
-    assert.equal(updates[1]?.bytes(), changes?.bytes());
-    assert.equal(updates[2]?.bytes(), changes?.bytes());
+    assert.deepEqual(updates[1]?.message, changes?.message);
+    assert.deepEqual(updates[2]?.message, changes?.message);
+    assert.deepEqual(updates[1]?.bytes(), changes?.bytes());
+    assert.deepEqual(updates[2]?.bytes(), changes?.bytes());
 
     internals.broadcastPeers(
       [{ id: "peer-a", addr: "tcp://127.0.0.1:1", startup: 1 }],
@@ -1397,7 +1408,7 @@ setTimeout(() => console.log("survived"), 500);
 
     const members = Array.from({ length: 20 }, (_, i) => ({
       id: `peer-${i}`,
-      addr: `tcp://10.0.0.1:${1000 + i}?${"x".repeat(450000)}`,
+      addr: `tcp://10.0.0.1:${1000 + i}?${"x".repeat(30 * 1024)}`,
       startup: 1,
     }));
     const internals2 = node as unknown as {
@@ -6343,5 +6354,59 @@ setTimeout(() => console.log("survived"), 500);
     assert.deepEqual(await received, { data: "hello", from: b.nodeId });
     assert.deepEqual(await hubReceived, { data: "hello", from: b.nodeId });
     assert.equal(bLocal, 1);
+  });
+
+  test("accepts publishes until the pub queue gate closes, then rejects the next one", async (t) => {
+    const node = makeNode();
+    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const link = new FrameLink(node.nodeId, "port");
+
+    internals.attachLink(link);
+    link.congested = true;
+
+    t.after(() => node.close());
+
+    const received: unknown[] = [];
+    const errors: SwarmError[] = [];
+
+    node.subscribe("news", (data) => received.push(data));
+    node.events.on("error", (error) => errors.push(error as SwarmError));
+
+    const payload = "x".repeat(Math.floor(maxEnvelopeSize * 0.9));
+
+    assert.equal(node.publish("news", payload), true);
+    await runRelay();
+    assert.equal(node.publish("news", payload), true);
+    await runRelay();
+    assert.equal(node.publish("news", payload), true);
+    await runRelay();
+    assert.equal(node.publish("news", "blocked"), false);
+
+    assert.equal(received.length, 3);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].code, "PUB_DROPPED");
+    assert.equal(errors[0].message, "link is congested");
+    assert.equal(
+      link.frames.filter((frame) => frame.message.t === "pubs").length,
+      0,
+    );
+
+    link.congested = false;
+    link.events.emit("drain");
+    await runRelay();
+
+    assert.equal(
+      link.frames.filter((frame) => frame.message.t === "pubs").length,
+      3,
+    );
+
+    assert.equal(node.publish("news", "blocked"), true);
+    await runRelay();
+
+    assert.deepEqual(received, [payload, payload, payload, "blocked"]);
+    assert.equal(
+      link.frames.filter((frame) => frame.message.t === "pubs").length,
+      4,
+    );
   });
 });

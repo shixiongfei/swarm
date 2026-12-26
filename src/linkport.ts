@@ -100,9 +100,13 @@ export class LinkPort extends Link {
     this.port.start();
   }
 
+  get writable() {
+    return this.epoch.live;
+  }
+
   send(frame: Frame) {
     if (!this.epoch.live) {
-      return;
+      return false;
     }
 
     try {
@@ -114,6 +118,8 @@ export class LinkPort extends Link {
 
       throw new SwarmError("failed", "CLOSED", messageOf(err), true);
     }
+
+    return true;
   }
 
   close() {

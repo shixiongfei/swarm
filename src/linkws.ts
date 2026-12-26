@@ -15,7 +15,8 @@ import { decode, maxEnvelopeSize } from "./codec.ts";
 import type { Frame } from "./frame.ts";
 import type { Epoch } from "./epoch.ts";
 
-const maxQueueSize = maxEnvelopeSize * 2;
+const maxBufferedBytes = maxEnvelopeSize * 2;
+const drainPollInterval = 10;
 
 function toBytes(data: unknown): Uint8Array | undefined {
   if (data instanceof ArrayBuffer) {
@@ -51,6 +52,8 @@ export class LinkWs extends Link {
   readonly local: boolean;
   private readonly socket: WebSocket;
   private readonly epoch: Epoch;
+  private drainTimer: ReturnType<typeof setTimeout> | undefined;
+  private drainBytes = 0;
 
   private readonly onMessage = (event: unknown) => {
     if (!this.epoch.live) {
@@ -102,15 +105,17 @@ export class LinkWs extends Link {
     socket.addEventListener("close", this.onClose);
   }
 
-  send(frame: Frame) {
-    if (!this.epoch.live) {
-      return;
-    }
-
-    this.write(frame.bytes());
+  get writable() {
+    return this.epoch.live && this.socket.bufferedAmount < maxBufferedBytes;
   }
 
-  private write(payload: Uint8Array) {
+  send(frame: Frame) {
+    if (!this.epoch.live) {
+      return false;
+    }
+
+    const payload = frame.bytes();
+
     if (payload.byteLength > maxEnvelopeSize) {
       throw new SwarmError(
         "failed",
@@ -120,11 +125,44 @@ export class LinkWs extends Link {
       );
     }
 
-    if (this.socket.bufferedAmount > maxQueueSize) {
-      throw new SwarmError("failed", "CONGESTED", "link is congested", true);
+    if (this.socket.bufferedAmount + payload.byteLength > maxBufferedBytes) {
+      this.watchDrain(payload.byteLength);
+      return false;
     }
 
     this.socket.send(payload as Uint8Array<ArrayBuffer>);
+
+    if (this.socket.bufferedAmount >= maxBufferedBytes) {
+      this.watchDrain(0);
+    }
+
+    return true;
+  }
+
+  private watchDrain(needed: number) {
+    if (needed > this.drainBytes) {
+      this.drainBytes = needed;
+    }
+
+    if (this.drainTimer !== undefined) {
+      return;
+    }
+
+    this.drainTimer = setTimeout(() => {
+      this.drainTimer = undefined;
+
+      if (!this.epoch.live) {
+        return;
+      }
+
+      if (this.socket.bufferedAmount + this.drainBytes >= maxBufferedBytes) {
+        this.watchDrain(this.drainBytes);
+        return;
+      }
+
+      this.drainBytes = 0;
+      this.events.emit("drain");
+    }, drainPollInterval);
   }
 
   close() {
@@ -133,6 +171,11 @@ export class LinkWs extends Link {
     }
 
     this.epoch.abort();
+
+    if (this.drainTimer !== undefined) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = undefined;
+    }
 
     this.socket.removeEventListener("message", this.onMessage);
     this.socket.removeEventListener("error", this.onError);

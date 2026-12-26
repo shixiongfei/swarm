@@ -11,6 +11,7 @@
 
 import { chunk, envelopeLimit } from "./chunk.ts";
 import { SwarmError } from "./errors.ts";
+import { congestedError } from "./nodelink.ts";
 import { pubsFrame } from "./frame.ts";
 import type { PubEnvelope } from "./envelope.ts";
 import type { NodeLink } from "./nodelink.ts";
@@ -61,9 +62,9 @@ export class PubSub {
     from?: string,
     seq?: number,
     ttl?: number,
-  ) {
+  ): boolean {
     if (!this.epoch.live) {
-      return;
+      return false;
     }
 
     const source = origin ?? this.nodeId;
@@ -87,44 +88,55 @@ export class PubSub {
           false,
         ),
       );
-    } else {
-      if (pubSeq <= (this.seen.get(source) ?? 0)) {
-        return;
+      return false;
+    }
+
+    if (pubSeq <= (this.seen.get(source) ?? 0)) {
+      return false;
+    }
+
+    if (
+      from === undefined &&
+      !this.links().every((link) => link.acceptsPub())
+    ) {
+      this.reportDrop(congestedError());
+      return false;
+    }
+
+    this.seen.delete(source);
+    this.seen.set(source, pubSeq);
+
+    if (this.seen.size > maxSeenPubs) {
+      const oldest = this.seen.keys().next().value;
+
+      if (oldest !== undefined) {
+        this.seen.delete(oldest);
       }
+    }
 
-      this.seen.delete(source);
-      this.seen.set(source, pubSeq);
+    if (remaining > 0) {
+      this.queue.push({
+        skip: from,
+        item: {
+          t: "pub",
+          from: this.nodeId,
+          origin: source,
+          topic,
+          seq: pubSeq,
+          ttl: remaining - 1,
+          data,
+        },
+      });
 
-      if (this.seen.size > maxSeenPubs) {
-        const oldest = this.seen.keys().next().value;
-
-        if (oldest !== undefined) {
-          this.seen.delete(oldest);
-        }
-      }
-
-      if (remaining > 0) {
-        this.queue.push({
-          skip: from,
-          item: {
-            t: "pub",
-            from: this.nodeId,
-            origin: source,
-            topic,
-            seq: pubSeq,
-            ttl: remaining - 1,
-            data,
-          },
-        });
-
-        if (!this.scheduled) {
-          this.scheduled = true;
-          queueMicrotask(() => this.flush());
-        }
+      if (!this.scheduled) {
+        this.scheduled = true;
+        queueMicrotask(() => this.flush());
       }
     }
 
     this.local(topic, data, source);
+
+    return true;
   }
 
   close() {

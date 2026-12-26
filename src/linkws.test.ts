@@ -22,6 +22,7 @@ import type { Envelope } from "./envelope.ts";
 import type { SwarmError } from "./errors.ts";
 
 const host = "127.0.0.1";
+const highWater = maxEnvelopeSize * 2;
 
 function createPair() {
   return new Promise<{
@@ -63,6 +64,7 @@ function fakeSocket() {
     },
     send(payload: Uint8Array) {
       socket.sent.push(payload);
+      socket.bufferedAmount += payload.byteLength;
     },
     close() {
       socket.closed = true;
@@ -155,10 +157,36 @@ describe("LinkWS", () => {
     assert.equal(closes, 1);
   });
 
-  test("rejects a send when the socket is congested", () => {
+  test("sends consecutive frames while bufferedAmount stays below the high-water mark", (t) => {
+    const socket = fakeSocket();
+    const link = new LinkWs(
+      socket as unknown as WebSocket,
+      "client-node",
+      createEpoch(),
+      false,
+    );
+    const small = frame(pubsEnvelope("x".repeat(1024)));
+    const chunk = frame(pubsEnvelope("x".repeat(32 * 1024)));
+
+    t.after(() => link.close());
+
+    for (let i = 0; i < 500; i += 1) {
+      assert.equal(link.send(small), true);
+    }
+
+    for (let i = 0; i < 600; i += 1) {
+      assert.equal(link.send(chunk), true);
+    }
+
+    assert.equal(socket.sent.length, 1100);
+    assert.ok(socket.bufferedAmount > maxEnvelopeSize);
+    assert.equal(link.writable, true);
+  });
+
+  test("rejects a send past the high-water mark and drains below it", async (t) => {
     const sent: Uint8Array[] = [];
     const socket = {
-      bufferedAmount: maxEnvelopeSize * 2 + 1,
+      bufferedAmount: 0,
       binaryType: "arraybuffer",
       send(payload: Uint8Array) {
         sent.push(payload);
@@ -166,17 +194,97 @@ describe("LinkWS", () => {
       addEventListener() {},
       removeEventListener() {},
       close() {},
-    } as unknown as WebSocket;
+    };
+    const link = new LinkWs(
+      socket as unknown as WebSocket,
+      "client-node",
+      createEpoch(),
+      false,
+    );
+    const item = frame(pubsEnvelope(1));
+    const size = item.bytes().byteLength;
+    let drains = 0;
 
-    const link = new LinkWs(socket, "client-node", createEpoch(), false);
+    t.after(() => link.close());
 
-    assert.throws(
-      () => link.send(frame(pubsEnvelope(1))),
-      (err: SwarmError) =>
-        err.kind === "failed" && err.message === "link is congested",
+    link.events.on("drain", () => (drains += 1));
+
+    socket.bufferedAmount = highWater;
+    assert.equal(link.writable, false);
+
+    socket.bufferedAmount = highWater - size + 1;
+    assert.equal(link.writable, true);
+    assert.equal(link.send(item), false);
+    assert.equal(sent.length, 0);
+    assert.equal(drains, 0);
+
+    socket.bufferedAmount = highWater - size - 1;
+    assert.equal(await waitFor(() => drains === 1), true);
+    assert.equal(link.writable, true);
+    assert.equal(link.send(item), true);
+    assert.equal(sent.length, 1);
+  });
+
+  test("waits for enough space when a frame is rejected below the high-water mark", async (t) => {
+    const sent: Uint8Array[] = [];
+    const socket = {
+      bufferedAmount: 0,
+      binaryType: "arraybuffer",
+      send(payload: Uint8Array) {
+        sent.push(payload);
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      close() {},
+    };
+    const link = new LinkWs(
+      socket as unknown as WebSocket,
+      "client-node",
+      createEpoch(),
+      false,
+    );
+    const item = frame(pubsEnvelope("x".repeat(15 * 1024 * 1024)));
+    const size = item.bytes().byteLength;
+    let drains = 0;
+
+    t.after(() => link.close());
+
+    link.events.on("drain", () => (drains += 1));
+
+    socket.bufferedAmount = highWater - size + 1;
+    assert.equal(link.writable, true);
+    assert.equal(link.send(item), false);
+    assert.equal(sent.length, 0);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 130));
+
+    assert.equal(drains, 0);
+
+    socket.bufferedAmount = highWater - size - 1;
+    assert.equal(await waitFor(() => drains === 1), true);
+    assert.equal(link.send(item), true);
+    assert.equal(sent.length, 1);
+  });
+
+  test("rejects a frame above the protocol envelope limit", (t) => {
+    const socket = fakeSocket();
+    const link = new LinkWs(
+      socket as unknown as WebSocket,
+      "client-node",
+      createEpoch(),
+      true,
     );
 
-    assert.equal(sent.length, 0);
+    t.after(() => link.close());
+
+    assert.throws(
+      () => link.send(frame(pubsEnvelope("x".repeat(maxEnvelopeSize + 1)))),
+      (err: SwarmError) =>
+        err.code === "ENVELOPE_INVALID" &&
+        err.kind === "failed" &&
+        err.message === "envelope is too large",
+    );
+    assert.equal(socket.sent.length, 0);
   });
 
   test("ignores a send once an ancestor epoch ends", (t) => {
@@ -301,22 +409,5 @@ describe("LinkWS", () => {
     socket.emit("error");
 
     assert.equal(closes, 1);
-  });
-
-  test("throws when the envelope is too large", () => {
-    const socket = fakeSocket();
-    const link = new LinkWs(
-      socket as unknown as WebSocket,
-      "client-node",
-      createEpoch(),
-      true,
-    );
-
-    assert.throws(
-      () => link.send(frame(pubsEnvelope("x".repeat(maxEnvelopeSize)))),
-      (err: SwarmError) =>
-        err.kind === "failed" && err.message === "envelope is too large",
-    );
-    assert.equal(socket.sent.length, 0);
   });
 });

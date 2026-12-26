@@ -10,7 +10,7 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { SwarmError, toSwarmError } from "./errors.ts";
+import { SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { frame } from "./frame.ts";
 import { protocolVersion } from "./envelope.ts";
@@ -21,6 +21,7 @@ import type { Envelope, EnvelopeHandler, PassiveMode } from "./envelope.ts";
 export type LinkEvents = {
   envelope: EnvelopeHandler;
   drop: (error: SwarmError) => void;
+  drain: () => void;
   close: () => void;
 };
 
@@ -30,9 +31,10 @@ export abstract class Link {
   readonly nodeId: string;
   abstract readonly transport: LinkTransport;
   abstract readonly local: boolean;
+  abstract readonly writable: boolean;
   readonly events: EventLite<LinkEvents>;
 
-  abstract send(frame: Frame): void;
+  abstract send(frame: Frame): boolean;
   abstract close(): void;
 
   constructor(
@@ -59,7 +61,7 @@ export abstract class Link {
     cluster: string,
     passive?: PassiveMode,
   ) {
-    this.handshake("hello", startup, token, cluster, passive);
+    return this.handshake("hello", startup, token, cluster, passive);
   }
 
   accept(
@@ -68,7 +70,7 @@ export abstract class Link {
     cluster: string,
     passive?: PassiveMode,
   ) {
-    this.handshake("accept", startup, token, cluster, passive);
+    return this.handshake("accept", startup, token, cluster, passive);
   }
 
   private handshake(
@@ -78,7 +80,7 @@ export abstract class Link {
     cluster: string,
     passive?: PassiveMode,
   ) {
-    this.send(
+    return this.send(
       frame({
         t,
         from: this.nodeId,
@@ -88,74 +90,6 @@ export abstract class Link {
         cluster,
         passive,
       } as Envelope),
-    );
-  }
-
-  call(
-    id: string,
-    to: string,
-    service: string,
-    method: string,
-    args: unknown[],
-    timeout: number,
-    ttl?: number,
-    target?: string,
-  ) {
-    const message: Extract<Envelope, { t: "call" }> = {
-      t: "call",
-      id,
-      from: this.nodeId,
-      to,
-      service,
-      method,
-      args,
-      timeout,
-    };
-
-    if (target !== undefined) {
-      message.target = target;
-    }
-
-    if (ttl !== undefined) {
-      message.ttl = ttl;
-    }
-
-    this.send(frame(message));
-  }
-
-  cancel(id: string, to: string, code?: string) {
-    const message: Extract<Envelope, { t: "cancel" }> = {
-      t: "cancel",
-      id,
-      from: this.nodeId,
-      to,
-    };
-
-    if (code !== undefined) {
-      message.code = code;
-    }
-
-    this.send(frame(message));
-  }
-
-  reply(id: string, to: string, value: unknown) {
-    this.send(frame({ t: "reply", id, from: this.nodeId, to, value }));
-  }
-
-  fail(id: string, to: string, error: unknown) {
-    const failure = toSwarmError(error, "FAILED");
-
-    this.send(
-      frame({
-        t: "error",
-        id,
-        from: this.nodeId,
-        to,
-        kind: failure.kind,
-        code: failure.code,
-        retriable: failure.retriable,
-        message: failure.message,
-      }),
     );
   }
 }

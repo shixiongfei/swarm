@@ -22,7 +22,6 @@ import type { Instance } from "./registry.ts";
 
 export type Frame = {
   readonly message: Envelope;
-  readonly durable: boolean;
   bytes(): Uint8Array;
 };
 
@@ -38,12 +37,11 @@ export function frameLength(bytes: Uint8Array, offset = 0) {
   );
 }
 
-export function frame(message: Envelope, durable = false) {
+export function frame(message: Envelope) {
   let payload: Uint8Array | undefined;
 
   return {
     message,
-    durable,
     bytes() {
       payload ??= encode(message);
 
@@ -62,7 +60,7 @@ export function changeFrame(type: "up" | "down", instance: Instance): Change {
 }
 
 export function changesFrame(items: Change[]) {
-  return frame({ t: "changes", items }, true);
+  return frame({ t: "changes", items });
 }
 
 export function peersFrame(from: string, members: PeerEntry[]) {

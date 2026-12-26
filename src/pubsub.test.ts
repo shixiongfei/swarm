@@ -32,10 +32,12 @@ function makeLink(
   sent: Sent[],
   fail?: Error,
   transport: string = "tcp",
+  acceptsPub: () => boolean = () => true,
 ) {
   return {
     peerId,
     transport,
+    acceptsPub,
     publish(frame: Frame) {
       if (fail !== undefined) {
         throw fail;
@@ -123,7 +125,7 @@ describe("PubSub", () => {
     assert.equal(sent[0].ttl, 2);
   });
 
-  test("publish forwards to every link and publishes locally", async () => {
+  test("publish forwards coalesced bursts to every link and publishes locally", async () => {
     const first: Sent[] = [];
     const second: Sent[] = [];
     const { pubsub, local } = makePubSub([
@@ -131,40 +133,35 @@ describe("PubSub", () => {
       makeLink("b", second),
     ]);
 
-    pubsub.publish("topic", { value: 1 }, undefined, undefined, 1);
-
-    await flush();
-
-    assert.deepEqual(first, [
-      {
-        topic: "topic",
-        data: { value: 1 },
-        origin: "self",
-        seq: 1,
-        ttl: 2,
-      },
-    ]);
-    assert.deepEqual(second, first);
-    assert.deepEqual(local, [
-      { topic: "topic", data: { value: 1 }, origin: "self" },
-    ]);
-  });
-
-  test("publish coalesces a burst into one frame per link", async () => {
-    const sent: Sent[] = [];
-    const { pubsub } = makePubSub([makeLink("a", sent)]);
-
     for (let i = 1; i <= 3; i += 1) {
-      pubsub.publish("topic", i, undefined, undefined, i);
+      assert.equal(
+        pubsub.publish("topic", { value: i }, undefined, undefined, i),
+        true,
+      );
     }
 
-    assert.equal(sent.length, 0);
+    assert.equal(first.length, 0);
+    assert.equal(second.length, 0);
 
     await flush();
 
+    const expected = [1, 2, 3].map((value) => ({
+      topic: "topic",
+      data: { value },
+      origin: "self",
+      seq: value,
+      ttl: 2,
+    }));
+
+    assert.deepEqual(first, expected);
+    assert.deepEqual(second, expected);
     assert.deepEqual(
-      sent.map((item) => item.data),
-      [1, 2, 3],
+      local,
+      [1, 2, 3].map((value) => ({
+        topic: "topic",
+        data: { value },
+        origin: "self",
+      })),
     );
   });
 
@@ -185,22 +182,29 @@ describe("PubSub", () => {
     assert.equal(second[0].origin, "origin");
   });
 
-  test("publish accepts only seqs newer than the last one seen per source", async () => {
+  test("publish tracks seq per source and accepts only newer ones", async () => {
     const sent: Sent[] = [];
     const { pubsub, local } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "first", undefined, undefined, 6);
-    pubsub.publish("topic", "older", undefined, undefined, 5);
-    pubsub.publish("topic", "same", undefined, undefined, 6);
-    pubsub.publish("topic", "newer", undefined, undefined, 7);
+    assert.equal(pubsub.publish("topic", "first", undefined, undefined, 6), true);
+    assert.equal(pubsub.publish("topic", "older", undefined, undefined, 5), false);
+    assert.equal(pubsub.publish("topic", "same", undefined, undefined, 6), false);
+    assert.equal(pubsub.publish("topic", "newer", undefined, undefined, 7), true);
+    assert.equal(pubsub.publish("topic", "a", "origin-a", undefined, 5), true);
+    assert.equal(pubsub.publish("topic", "b", "origin-b", undefined, 5), true);
 
     await flush();
 
     assert.deepEqual(
-      sent.map((item) => item.seq),
-      [6, 7],
+      sent.map((item) => [item.origin, item.seq]),
+      [
+        ["self", 6],
+        ["self", 7],
+        ["origin-a", 5],
+        ["origin-b", 5],
+      ],
     );
-    assert.equal(local.length, 2);
+    assert.equal(local.length, 4);
   });
 
   test("refreshes the position of an active origin before eviction", () => {
@@ -224,18 +228,6 @@ describe("PubSub", () => {
 
     assert.equal(seen.size, 1024);
     assert.equal(seen.has("keep"), true);
-  });
-
-  test("publish tracks seq separately for each origin", async () => {
-    const sent: Sent[] = [];
-    const { pubsub } = makePubSub([makeLink("a", sent)]);
-
-    pubsub.publish("topic", "a", "origin-a", undefined, 5);
-    pubsub.publish("topic", "b", "origin-b", undefined, 5);
-
-    await flush();
-
-    assert.equal(sent.length, 2);
   });
 
   test("publish does not forward when the ttl is exhausted", async () => {
@@ -359,6 +351,7 @@ describe("PubSub", () => {
     const link = {
       peerId: "a",
       transport: "tcp",
+      acceptsPub: () => true,
       publish(frame: Frame) {
         if (fail !== undefined) {
           const error = fail;
@@ -407,19 +400,72 @@ describe("PubSub", () => {
     const sent: Sent[] = [];
     const { pubsub, local, dropped } = makePubSub([makeLink("a", sent)]);
 
-    pubsub.publish("topic", "bad-seq", undefined, undefined, -1);
-    pubsub.publish("topic", "bad-ttl", undefined, undefined, 2, 1.5);
-    pubsub.publish("topic", "good", undefined, undefined, 3);
+    assert.equal(pubsub.publish("topic", "bad-seq", undefined, undefined, -1), false);
+    assert.equal(pubsub.publish("topic", "bad-ttl", undefined, undefined, 2, 1.5), false);
+    assert.equal(pubsub.publish("topic", "good", undefined, undefined, 3), true);
 
     await flush();
 
     assert.equal(sent.length, 1);
     assert.equal(sent[0].seq, 3);
-    assert.equal(local.length, 3);
+    assert.equal(local.length, 1);
     assert.equal(dropped.length, 2);
     assert.deepEqual(
       dropped.map((item) => item.message),
       ["invalid seq", "invalid ttl"],
     );
+  });
+
+  test("returns false without local delivery when a link gate is closed and keeps the seq retryable", async () => {
+    const sent: Sent[] = [];
+    let accepts = false;
+    const { pubsub, local, dropped } = makePubSub([
+      makeLink("a", sent, undefined, "tcp", () => accepts),
+    ]);
+
+    assert.equal(
+      pubsub.publish("topic", "first", undefined, undefined, 1),
+      false,
+    );
+    await flush();
+
+    assert.equal(sent.length, 0);
+    assert.deepEqual(local, []);
+    assert.equal(dropped.length, 1);
+    assert.equal(dropped[0].message, "link is congested");
+
+    assert.equal(
+      pubsub.publish("topic", "relayed", "origin-a", "other", 1),
+      true,
+    );
+    await flush();
+
+    assert.deepEqual(
+      sent.map((item) => item.data),
+      ["relayed"],
+    );
+    assert.deepEqual(local, [
+      { topic: "topic", data: "relayed", origin: "origin-a" },
+    ]);
+    assert.equal(dropped.length, 1);
+
+    sent.length = 0;
+    local.length = 0;
+    accepts = true;
+
+    assert.equal(
+      pubsub.publish("topic", "retry", undefined, undefined, 1),
+      true,
+    );
+    await flush();
+
+    assert.deepEqual(
+      sent.map((item) => item.data),
+      ["retry"],
+    );
+    assert.deepEqual(local, [
+      { topic: "topic", data: "retry", origin: "self" },
+    ]);
+    assert.equal(dropped.length, 1);
   });
 });

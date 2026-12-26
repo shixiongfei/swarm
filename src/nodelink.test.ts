@@ -17,10 +17,11 @@ import { NodeLink } from "./nodelink.ts";
 import { Registry } from "./registry.ts";
 import { NodeLocal } from "./nodelocal.ts";
 import { Link } from "./link.ts";
-import { changesFrame, pubsFrame } from "./frame.ts";
+import { pubsFrame } from "./frame.ts";
 import { LinkPort } from "./linkport.ts";
 import { SwarmError } from "./errors.ts";
 import { protocolVersion } from "./envelope.ts";
+import { maxEnvelopeSize } from "./codec.ts";
 import { signToken } from "./token.ts";
 import {
   instanceMeta,
@@ -40,12 +41,18 @@ class StubLink extends Link {
   readonly local = true;
   readonly sent: Envelope[] = [];
   closed = false;
+  congested = false;
+  congestedType: Envelope["t"] | undefined;
   failNextSend = false;
   failSendType: Envelope["t"] | undefined;
   nextError: Error | undefined;
 
   constructor() {
     super("stub-node");
+  }
+
+  get writable() {
+    return !this.congested;
   }
 
   send(frame: Frame) {
@@ -56,7 +63,13 @@ class StubLink extends Link {
       throw this.nextError !== undefined ? this.nextError : new Error("boom");
     }
 
+    if (this.congested || this.congestedType === message.t) {
+      return false;
+    }
+
     this.sent.push(message);
+
+    return true;
   }
 
   close() {
@@ -283,7 +296,42 @@ describe("handshake helpers", () => {
     assert.equal(nodeLink.closeCode, "HANDSHAKE_FAILED");
   });
 
-  test("disposes the link when the handshake announcement fails", () => {
+  test("fails the handshake when the link cannot take its first frame", () => {
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
+    const link = new StubLink();
+    const nodeLink = new NodeLink(link, {
+      epoch: createEpoch(),
+      registry: new Registry(createEpoch()),
+      provider: new LocalProvider(local),
+      cluster: "default",
+      passive: false,
+      startup: 1,
+      secret: "",
+      heartbeatInterval: 15000,
+      heartbeatTimeout: 45000,
+      handshakeTimeout: 50,
+    });
+    let closes = 0;
+
+    nodeLink.events.on("close", () => (closes += 1));
+
+    link.congested = true;
+
+    assert.throws(
+      () => nodeLink.hello(),
+      (err: SwarmError) => err.code === "HANDSHAKE_FAILED",
+    );
+
+    assert.equal(closes, 1);
+    assert.equal(link.closed, true);
+    assert.equal(nodeLink.closeCode, "HANDSHAKE_FAILED");
+  });
+
+  test("retains and coalesces staged changes until the link drains", (t) => {
     const registry = new Registry(createEpoch());
     const local = new NodeLocal("local-node", createEpoch(), registry);
     const link = new StubLink();
@@ -300,17 +348,18 @@ describe("handshake helpers", () => {
       handshakeTimeout: 50,
     });
     let closes = 0;
+    const dropped: SwarmError[] = [];
 
     register(local, "math", { run: () => 1 });
     nodeLink.events.on("close", () => (closes += 1));
+    nodeLink.events.on("drop", (error) => dropped.push(error));
 
-    link.failSendType = "changes";
-    link.nextError = new SwarmError(
-      "failed",
-      "CONGESTED",
-      "link is congested",
-      true,
-    );
+    t.after(() => {
+      nodeLink.close();
+      local.close();
+    });
+
+    link.congestedType = "changes";
 
     link.events.emit("envelope", {
       t: "hello",
@@ -321,9 +370,89 @@ describe("handshake helpers", () => {
       token: signToken("", "peer-node"),
     });
 
-    assert.equal(closes, 1);
-    assert.equal(link.closed, true);
-    assert.equal(nodeLink.closeCode, "HANDSHAKE_FAILED");
+    assert.equal(closes, 0);
+    assert.equal(link.closed, false);
+    assert.equal(
+      link.sent.some((message) => message.t === "changes"),
+      false,
+    );
+
+    link.congestedType = undefined;
+    link.events.emit("drain");
+
+    assert.equal(
+      link.sent.some((message) => message.t === "changes"),
+      true,
+    );
+
+    link.sent.length = 0;
+    link.congested = true;
+    nodeLink.stage({
+      t: "up",
+      from: "other-node",
+      service: "math",
+      meta: instanceMeta,
+    });
+    nodeLink.flushChanges();
+
+    assert.equal(closes, 0);
+    assert.equal(dropped.length, 0);
+    assert.equal(nodeLink.outboxSize, 1);
+    assert.equal(
+      link.sent.filter((message) => message.t === "changes").length,
+      0,
+    );
+
+    link.congested = false;
+    link.events.emit("drain");
+
+    assert.equal(
+      link.sent.filter((message) => message.t === "changes").length,
+      1,
+    );
+    assert.equal(nodeLink.outboxSize, 0);
+
+    link.sent.length = 0;
+    nodeLink.stage({
+      t: "up",
+      from: "other-node",
+      service: "math",
+      meta: instanceMeta,
+    });
+    nodeLink.stage({
+      t: "down",
+      from: "other-node",
+      service: "math",
+      meta: instanceMeta,
+    });
+    nodeLink.stage({
+      t: "up",
+      from: "other-node",
+      service: "late",
+      meta: { ...instanceMeta, startup: 2 },
+    });
+
+    assert.equal(nodeLink.outboxSize, 2);
+
+    nodeLink.flushChanges();
+
+    const frames = link.sent.filter((message) => message.t === "changes");
+
+    assert.equal(frames.length, 1);
+    assert.deepEqual(frames[0]?.t === "changes" ? frames[0].items : [], [
+      {
+        t: "down",
+        from: "other-node",
+        service: "math",
+        meta: instanceMeta,
+      },
+      {
+        t: "up",
+        from: "other-node",
+        service: "late",
+        meta: { ...instanceMeta, startup: 2 },
+      },
+    ]);
   });
 
   test("announces a large registration set in several frames", () => {
@@ -375,13 +504,7 @@ describe("handshake helpers", () => {
 
     process.on("unhandledRejection", onUnhandled);
 
-    link.failNextSend = true;
-    link.nextError = new SwarmError(
-      "failed",
-      "CONGESTED",
-      "link is congested",
-      true,
-    );
+    link.congested = true;
 
     link.events.emit("envelope", {
       t: "call",
@@ -516,49 +639,66 @@ describe("handshake helpers", () => {
     );
   });
 
-  test("closes the link when a state change cannot be delivered", async (t) => {
+  test("does not stage a change back to its origin", (t) => {
     const local = new NodeLocal(
       "local-node",
       createEpoch(),
       new Registry(createEpoch()),
     );
-    const { link, nodeLink } = attachStub(local);
-    let closes = 0;
-    const dropped: SwarmError[] = [];
+    const { nodeLink } = attachStub(local);
 
     t.after(() => {
       nodeLink.close();
       local.close();
     });
 
-    nodeLink.events.on("close", () => (closes += 1));
-    nodeLink.events.on("drop", (error) => dropped.push(error));
+    nodeLink.stage({
+      t: "up",
+      from: "peer-node",
+      service: "math",
+      meta: instanceMeta,
+    });
 
-    const pending = nodeLink.call("peer-node", "math", "add", [1, 2], 5000);
+    assert.equal(nodeLink.outboxSize, 0);
+  });
 
-    link.failNextSend = true;
-    link.nextError = new SwarmError(
-      "failed",
-      "CONGESTED",
-      "link is congested",
-      true,
+  test("skips a change the peer already knows when flushing", (t) => {
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
+    const registry = new Registry(createEpoch());
+    const { link, nodeLink } = attachStub(
+      local,
+      {},
+      new LocalProvider(local),
+      registry,
     );
 
-    nodeLink.notify(
-      changesFrame([
-        { t: "up", from: "other-node", service: "math", meta: instanceMeta },
-      ]),
-    );
+    t.after(() => {
+      nodeLink.close();
+      local.close();
+      registry.close();
+    });
 
-    await assert.rejects(
-      pending,
-      (err: SwarmError) => err.code === "CONGESTED" && err.retriable === false,
-    );
+    registry.assert(nodeLink, "math", "other-node", instanceMeta);
+    nodeLink.stage({
+      t: "up",
+      from: "other-node",
+      service: "math",
+      meta: instanceMeta,
+    });
 
-    assert.equal(link.closed, true);
-    assert.equal(closes, 1);
-    assert.equal(dropped.length, 1);
-    assert.equal(dropped[0].code, "CONGESTED");
+    assert.equal(nodeLink.outboxSize, 1);
+
+    nodeLink.flushChanges();
+
+    assert.equal(nodeLink.outboxSize, 0);
+    assert.equal(
+      link.sent.filter((message) => message.t === "changes").length,
+      0,
+    );
   });
 
   test("keeps the link when a pub frame is congested", (t) => {
@@ -577,13 +717,7 @@ describe("handshake helpers", () => {
 
     nodeLink.events.on("drop", (error) => dropped.push(error));
 
-    link.failNextSend = true;
-    link.nextError = new SwarmError(
-      "failed",
-      "CONGESTED",
-      "link is congested",
-      true,
-    );
+    link.congested = true;
 
     nodeLink.notify(
       pubsFrame([
@@ -620,7 +754,7 @@ describe("handshake helpers", () => {
 
     nodeLink.events.on("drop", (error) => dropped.push(error));
 
-    link.failNextSend = true;
+    link.failSendType = "changes";
     link.nextError = new SwarmError(
       "failed",
       "ENVELOPE_INVALID",
@@ -628,16 +762,19 @@ describe("handshake helpers", () => {
       false,
     );
 
-    nodeLink.notify(
-      changesFrame([
-        { t: "up", from: "other-node", service: "math", meta: instanceMeta },
-      ]),
-    );
+    nodeLink.stage({
+      t: "up",
+      from: "other-node",
+      service: "math",
+      meta: instanceMeta,
+    });
+    nodeLink.flushChanges();
 
     assert.equal(link.closed, false);
     assert.equal(nodeLink.peerId, "peer-node");
     assert.equal(dropped.length, 1);
     assert.equal(dropped[0].code, "ENVELOPE_INVALID");
+    assert.equal(nodeLink.outboxSize, 0);
   });
 
   test("closes the link after repeated send failures", (t) => {
@@ -1584,67 +1721,50 @@ describe("NodeLink", () => {
     );
   });
 
-  test("sends a cancel frame when the caller aborts", async (t) => {
-    const local = new NodeLocal(
-      "local-node",
-      createEpoch(),
-      new Registry(createEpoch()),
-    );
-    const { link, nodeLink } = attachStub(local);
-    const controller = new AbortController();
+  test("sends a cancel frame when the caller aborts or the call times out", async (t) => {
+    for (const mode of ["abort", "timeout"] as const) {
+      const local = new NodeLocal(
+        "local-node",
+        createEpoch(),
+        new Registry(createEpoch()),
+      );
+      const { link, nodeLink } = attachStub(local);
+      const controller = new AbortController();
 
-    t.after(() => {
-      nodeLink.close();
-      local.close();
-    });
+      t.after(() => {
+        nodeLink.close();
+        local.close();
+      });
 
-    const call = nodeLink.call(
-      "peer-node",
-      "math",
-      "add",
-      [],
-      5000,
-      undefined,
-      undefined,
-      controller.signal,
-    );
+      let done: Promise<unknown>;
 
-    controller.abort();
+      if (mode === "abort") {
+        done = nodeLink.call(
+          "peer-node",
+          "math",
+          "add",
+          [],
+          5000,
+          undefined,
+          undefined,
+          controller.signal,
+        );
+        controller.abort();
+        await assert.rejects(done, (err: SwarmError) => err.code === "CANCELLED");
+      } else {
+        done = nodeLink.call("peer-node", "math", "add", [], 20);
+        await assert.rejects(done, (err: SwarmError) => err.code === "TIMEOUT");
+      }
 
-    await assert.rejects(call, (err: SwarmError) => err.code === "CANCELLED");
+      const sent = link.sent.find((message) => message.t === "call");
+      const cancel = link.sent.find((message) => message.t === "cancel");
 
-    const sent = link.sent.find((message) => message.t === "call");
-    const cancel = link.sent.find((message) => message.t === "cancel");
-
-    assert.ok(sent !== undefined && sent.t === "call");
-    assert.ok(cancel !== undefined && cancel.t === "cancel");
-    assert.equal(cancel.id, sent.id);
-    assert.equal(cancel.to, "peer-node");
-    assert.equal(cancel.code, undefined);
-  });
-
-  test("sends a cancel frame when the call times out", async (t) => {
-    const local = new NodeLocal(
-      "local-node",
-      createEpoch(),
-      new Registry(createEpoch()),
-    );
-    const { link, nodeLink } = attachStub(local);
-
-    t.after(() => {
-      nodeLink.close();
-      local.close();
-    });
-
-    await assert.rejects(
-      nodeLink.call("peer-node", "math", "add", [], 20),
-      (err: SwarmError) => err.code === "TIMEOUT",
-    );
-
-    assert.equal(
-      link.sent.find((message) => message.t === "cancel")?.code,
-      "TIMEOUT",
-    );
+      assert.ok(sent !== undefined && sent.t === "call");
+      assert.ok(cancel !== undefined && cancel.t === "cancel");
+      assert.equal(cancel.id, sent.id);
+      assert.equal(cancel.to, "peer-node");
+      assert.equal(cancel.code, mode === "abort" ? undefined : "TIMEOUT");
+    }
   });
 
   test("passes the frame's arrival time so a relayed call keeps its budget", async (t) => {
@@ -2233,6 +2353,113 @@ describe("NodeLink", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     assert.deepEqual(timeouts, [60000, 5000, 60000]);
+  });
+
+  test("flushes staged control frames ahead of staged pubs", async (t) => {
+    const local = new NodeLocal("local-node", createEpoch(), new Registry(createEpoch()));
+    const { link, nodeLink } = attachStub(local);
+    link.sent.length = 0;
+    const pubFrame = pubsFrame([
+      {
+        t: "pub",
+        seq: 1,
+        ttl: 8,
+        from: "local-node",
+        origin: "local-node",
+        topic: "news",
+        data: "hello",
+      },
+    ]);
+
+    t.after(() => {
+      nodeLink.close();
+      local.close();
+    });
+
+    link.congested = true;
+    nodeLink.publish(pubFrame);
+    const call = nodeLink.call(
+      "peer-node",
+      "math",
+      "add",
+      [],
+      5000,
+      8,
+      "peer-node",
+    );
+
+    link.congested = false;
+    link.events.emit("drain");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const types = link.sent.map((message) => message.t);
+
+    assert.equal(types.indexOf("call") < types.indexOf("pubs"), true);
+    assert.equal(nodeLink.pendingSize, 0);
+
+    const callMessage = link.sent.find((message) => message.t === "call");
+
+    assert.ok(callMessage !== undefined && callMessage.t === "call");
+
+    link.events.emit("envelope", {
+      t: "reply",
+      id: callMessage.id,
+      from: "peer-node",
+      to: "stub-node",
+      value: 3,
+    });
+
+    assert.equal(await call, 3);
+  });
+
+  test("admits pubs past the queue budget and closes the gate for the next delivery", (t) => {
+    const local = new NodeLocal(
+      "local-node",
+      createEpoch(),
+      new Registry(createEpoch()),
+    );
+    const { link, nodeLink } = attachStub(local);
+    link.sent.length = 0;
+    const drops: SwarmError[] = [];
+
+    t.after(() => {
+      nodeLink.close();
+      local.close();
+    });
+
+    nodeLink.events.on("drop", (error) => drops.push(error));
+    link.congested = true;
+
+    const pubFrame = pubsFrame([
+      {
+        t: "pub",
+        seq: 1,
+        ttl: 8,
+        from: "local-node",
+        origin: "local-node",
+        topic: "news",
+        data: "x".repeat(15 * 1024 * 1024),
+      },
+    ]);
+
+    assert.equal(nodeLink.acceptsPub(), true);
+    assert.equal(nodeLink.publish(pubFrame), true);
+    assert.equal(nodeLink.publish(pubFrame), true);
+    assert.equal(nodeLink.acceptsPub(), true);
+    assert.equal(nodeLink.publish(pubFrame), true);
+    assert.equal(nodeLink.acceptsPub(), false);
+    assert.equal(nodeLink.pubQueueBytes > maxEnvelopeSize * 2, true);
+    assert.equal(nodeLink.pendingSize, 3);
+    assert.equal(drops.length, 0);
+    assert.equal(link.sent.length, 0);
+
+    link.congested = false;
+    link.events.emit("drain");
+
+    assert.equal(nodeLink.pendingSize, 0);
+    assert.equal(nodeLink.acceptsPub(), true);
+    assert.equal(drops.length, 0);
+    assert.equal(link.sent.filter((message) => message.t === "pubs").length, 3);
   });
 });
 
