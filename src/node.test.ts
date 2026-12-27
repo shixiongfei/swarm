@@ -4582,9 +4582,9 @@ describe("Node transport and mesh", () => {
     serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
 
     const { port } = await hub.listen({
-      url: "wss://127.0.0.1:0",
-      advertise: "wss://127.0.0.1:0",
-      ws: { path: "/ws", tls: { key: tlsKey, cert: tlsCert } },
+      url: "wss://127.0.0.1:0/ws",
+      advertise: "wss://127.0.0.1:0/ws",
+      ws: { tls: { key: tlsKey, cert: tlsCert } },
     });
     const origin = `wss://127.0.0.1:${port}`;
     const url = `${origin}/ws`;
@@ -4655,9 +4655,9 @@ describe("Node transport and mesh", () => {
     t.after(() => hub.close());
 
     const { port } = await hub.listen({
-      url: "wss://127.0.0.1:0",
-      advertise: "wss://127.0.0.1:0",
-      ws: { path: "/ws", tls: { key: tlsKey, cert: tlsCert } },
+      url: "wss://127.0.0.1:0/ws",
+      advertise: "wss://127.0.0.1:0/ws",
+      ws: { tls: { key: tlsKey, cert: tlsCert } },
     });
     const origin = `wss://127.0.0.1:${port}`;
     const url = `${origin}/ws`;
@@ -5259,7 +5259,7 @@ describe("Node transport and mesh", () => {
 
     const listening = await provider.listen({
       url: `ws://127.0.0.1:${port}/swarm`,
-      advertise: `ws://127.0.0.1:${port}`,
+      advertise: `ws://127.0.0.1:${port}/swarm`,
       ws: { server: http },
     });
 
@@ -5285,6 +5285,10 @@ describe("Node transport and mesh", () => {
     await up;
 
     assert.equal(await consumer.call("math", "add", [1, 2]), 3);
+
+    await consumer.connect({ url: `ws://127.0.0.1:${port}/swarm/` });
+
+    assert.equal(consumer.info().links.length, 1);
 
     await provider.listen({
       url: `ws://127.0.0.1:${port}/second`,

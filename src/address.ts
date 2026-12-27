@@ -17,7 +17,6 @@ export type ParsedUrl = {
   host: string;
   port: number;
   portOmitted: boolean;
-  pathOmitted: boolean;
   path: string;
   origin: string;
   address: string;
@@ -81,7 +80,6 @@ export function parseUrl(url: string | URL): ParsedUrl {
     host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
     port,
     portOmitted,
-    pathOmitted: pathOmitted(url),
     path,
     protocol: parsed.protocol === "tcp:" ? "tcp:" : "ws:",
     secure: parsed.protocol === "wss:",
@@ -90,26 +88,12 @@ export function parseUrl(url: string | URL): ParsedUrl {
   };
 }
 
-function pathOmitted(url: string | URL) {
-  if (typeof url !== "string") {
-    return url.pathname === "/";
-  }
-
-  const rest = url.slice(url.indexOf("//") + 2);
-  const path = rest.indexOf("/");
-  const query = rest.indexOf("?");
-
-  return path === -1 || (query !== -1 && query < path);
-}
-
-export function normalizePath(path: string | undefined) {
-  if (path === undefined || path === "") {
+function normalizePath(path: string) {
+  if (path === "") {
     return "/";
   }
 
-  const value = path.startsWith("/") ? path : `/${path}`;
-
-  return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
+  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
 }
 
 export function isAdvertisable(host: string) {

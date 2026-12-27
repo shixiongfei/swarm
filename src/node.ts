@@ -14,7 +14,7 @@ import { randomId } from "./random.ts";
 import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
 import { reportError, rethrowAsync } from "./events.ts";
-import { isAdvertisable, normalizePath, parseUrl } from "./address.ts";
+import { isAdvertisable, parseUrl } from "./address.ts";
 import { NodeLocal } from "./nodelocal.ts";
 import { LinkPort } from "./linkport.ts";
 import { NodeLink } from "./nodelink.ts";
@@ -609,21 +609,13 @@ export class Node {
         advertised.port = server.port;
       }
 
-      const path = options.url !== undefined ? parseUrl(options.url).path : "/";
-      const ws = options.ws;
-      const listenPath = ws?.path !== undefined ? normalizePath(ws.path) : path;
       const scheme = advertised.secure ? "wss:" : advertised.protocol;
 
       const name = advertised.host.includes(":")
         ? `[${advertised.host}]`
         : advertised.host;
 
-      const advertisedPath = advertised.pathOmitted
-        ? listenPath
-        : advertised.path;
-
-      const suffix =
-        scheme === "tcp:" || advertisedPath === "/" ? "" : advertisedPath;
+      const suffix = advertised.path === "/" ? "" : advertised.path;
 
       const self = {
         id: this.nodeId,

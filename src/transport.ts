@@ -11,7 +11,7 @@
 
 import { SwarmError } from "./errors.ts";
 import { cancelled, withTimeout } from "./timeout.ts";
-import { isLoopback, normalizePath, parseUrl } from "./address.ts";
+import { isLoopback, parseUrl } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
 import type { Server as HttpServer } from "node:http";
@@ -26,18 +26,8 @@ import type { NodeLink } from "./nodelink.ts";
 import type { Epoch } from "./epoch.ts";
 
 export type WsListenOptions =
-  | {
-      path?: string;
-      backlog?: number;
-      tls?: HttpsServerOptions;
-      server?: never;
-    }
-  | {
-      path?: string;
-      server: HttpServer;
-      tls?: never;
-      backlog?: never;
-    };
+  | { backlog?: number; tls?: HttpsServerOptions; server?: never }
+  | { server: HttpServer; tls?: never; backlog?: never };
 
 export type TcpListenOptions =
   | { backlog?: number; server?: never }
@@ -46,13 +36,13 @@ export type TcpListenOptions =
 export type ListenOptions =
   | {
       url?: string | URL;
-      advertise?: string | URL;
+      advertise?: string;
       ws?: WsListenOptions;
       tcp?: never;
     }
   | {
       url?: string | URL;
-      advertise?: string | URL;
+      advertise?: string;
       tcp?: TcpListenOptions;
       ws?: never;
     };
@@ -208,7 +198,7 @@ export class Transport {
       }
     }
 
-    const { pending } = this.begin(addr, { url }, "connect");
+    const { pending } = this.begin(addr, { url: addr }, "connect");
 
     return await withTimeout(pending, { signal: options.signal });
   }
@@ -533,8 +523,6 @@ export class Transport {
     const ws = options.ws;
     const tls = ws?.tls;
     const server = ws?.server;
-    const listenPath =
-      ws !== undefined && ws.path !== undefined ? normalizePath(ws.path) : path;
 
     if (secure && server === undefined && tls === undefined) {
       throw new SwarmError(
@@ -608,7 +596,7 @@ export class Transport {
     const { WsServer } = await import("./wsserver.ts");
     const wsServer = new WsServer(host, port, this.epoch.child(), {
       backlog: ws?.backlog,
-      path: listenPath,
+      path,
       server,
       tls,
     });
