@@ -393,8 +393,8 @@ export class Node {
       discovery: config.discovery,
       learn: (entries, local) => this.learn(entries, local),
       self: () => this.membership.self(),
-      link: (link, inbound) =>
-        this.attachLink({ link, inbound, managed: true }),
+      stream: (socket, inbound, addr) =>
+        this.transport.stream(socket, inbound, addr),
       onError: (error) => reportError(this.events, error),
       onReady: (directory) => this.events.emit("discovery", directory),
     });

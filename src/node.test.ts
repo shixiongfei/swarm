@@ -5755,6 +5755,25 @@ describe("Node transport and mesh", () => {
 
     assert.equal(await a.call("math", "add", [1, 2]), 3);
 
+    const dialer = a.nodeId.slice(0, 16) < b.nodeId.slice(0, 16) ? a : b;
+    const receiver = dialer === a ? b : a;
+    const dials = (
+      node: Node
+    ): Map<string, { addr: string; owner: string }> =>
+      (node as unknown as {
+        transport: { dials: Map<string, { addr: string; owner: string }> };
+      }).transport.dials;
+
+    assert.equal(dials(dialer).size, 1);
+    assert.equal(dials(receiver).size, 0);
+    const [record] = [...dials(dialer).values()];
+
+    assert.equal(record.owner, "auto");
+    assert.equal(
+      record.addr === join(dir, `${receiver.nodeId.slice(0, 16)}.sock`),
+      true,
+    );
+
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
     assert.equal(a.info().links.length, 1);

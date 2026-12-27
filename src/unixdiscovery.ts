@@ -40,7 +40,7 @@ export type UnixDiscoveryConfig = {
 
 export type UnixDiscoveryEvents = {
   accept: (socket: Socket) => void;
-  connect: (socket: Socket) => void;
+  connect: (socket: Socket, path: string) => void;
   error: (error: Error) => void;
 };
 
@@ -324,7 +324,7 @@ export class UnixDiscovery {
         return;
       }
 
-      this.events.emit("connect", socket);
+      this.events.emit("connect", socket, path);
     });
   }
 }

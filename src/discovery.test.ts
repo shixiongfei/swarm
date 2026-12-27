@@ -37,7 +37,7 @@ function makeDiscovery(
     discovery,
     learn: () => {},
     self: () => [],
-    link: () => {},
+    stream: () => {},
     onError: (error) => errors.push(error as Error),
     onReady: (directory) => ready.push(directory),
   });
@@ -155,7 +155,7 @@ describe("Discovery", () => {
       multicast: { port: 0 },
       learn: () => {},
       self: () => [],
-      link: () => {},
+      stream: () => {},
       onError: (error) => errors.push(error as Error),
       onReady: (directory) => ready.push(directory),
     });

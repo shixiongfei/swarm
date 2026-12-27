@@ -14,7 +14,7 @@ import { cancelled, withTimeout } from "./timeout.ts";
 import { isLoopback, normalizePath, parseUrl } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
-import type { Server as NetServer } from "node:net";
+import type { Server as NetServer, Socket as NetSocket } from "node:net";
 import type { Client } from "./client.ts";
 import type { WsClientOptions } from "./wsclient.ts";
 import type { Server } from "./server.ts";
@@ -83,6 +83,7 @@ export type Dial = {
   client?: Client;
   nodeLink?: NodeLink;
   pending?: Promise<NodeLink | undefined>;
+  close?: () => void;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -231,6 +232,8 @@ export class Transport {
 
     if (record.client !== undefined) {
       record.client.close();
+    } else {
+      record.close?.();
     }
   }
 
@@ -246,6 +249,47 @@ export class Transport {
     }
 
     this.servers.length = 0;
+  }
+
+  stream(socket: NetSocket, inbound: boolean, addr?: string) {
+    const link = new LinkStream(
+      socket,
+      this.nodeId,
+      this.epoch.child(),
+      true,
+      this.onError,
+    );
+    const record =
+      !inbound && addr !== undefined ? this.lease(addr, link) : undefined;
+    let nodeLink: NodeLink | undefined;
+
+    try {
+      nodeLink = this.link({ link, inbound, managed: true, addr });
+    } catch (error) {
+      if (record !== undefined) {
+        this.clear(record);
+      }
+
+      throw error;
+    }
+
+    if (record === undefined) {
+      return;
+    }
+
+    if (nodeLink === undefined) {
+      this.clear(record);
+      link.close();
+      return;
+    }
+
+    record.nodeLink = nodeLink;
+
+    nodeLink.events.on("close", () => {
+      if (record.nodeLink === nodeLink) {
+        this.clear(record);
+      }
+    });
   }
 
   async createClient(
@@ -379,6 +423,18 @@ export class Transport {
     }
 
     return record.nodeLink;
+  }
+
+  private lease(addr: string, link: Link): Dial {
+    if (this.dials.has(addr)) {
+      this.drop(addr);
+    }
+
+    const record: Dial = { addr, owner: "auto", close: () => link.close() };
+
+    this.dials.set(addr, record);
+
+    return record;
   }
 
   private cancelTimer(record: Dial) {

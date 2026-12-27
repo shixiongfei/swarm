@@ -11,8 +11,7 @@
 
 import { SwarmError, messageOf } from "./errors.ts";
 import { isTimeout } from "./timeout.ts";
-import { LinkStream } from "./linkstream.ts";
-import type { Link } from "./link.ts";
+import type { Socket } from "node:net";
 import type { PeerEntry } from "./envelope.ts";
 import type { Multicast, MulticastOptions } from "./multicast.ts";
 import type { UnixDiscovery } from "./unixdiscovery.ts";
@@ -32,7 +31,7 @@ export type DiscoveryHostOptions = {
   discovery?: boolean | DiscoveryOptions;
   learn: (entries: PeerEntry[], local: boolean) => void;
   self: () => PeerEntry[];
-  link: (link: Link, inbound: boolean) => void;
+  stream: (socket: Socket, inbound: boolean, addr?: string) => void;
   onError: (error: unknown) => void;
   onReady: (directory: string) => void;
 };
@@ -46,7 +45,7 @@ export class Discovery {
   private readonly epoch: Epoch;
   private readonly learn: DiscoveryHostOptions["learn"];
   private readonly self: DiscoveryHostOptions["self"];
-  private readonly link: DiscoveryHostOptions["link"];
+  private readonly stream: DiscoveryHostOptions["stream"];
   private readonly onError: DiscoveryHostOptions["onError"];
   private readonly onReady: DiscoveryHostOptions["onReady"];
   private multicast: Multicast | undefined;
@@ -70,7 +69,7 @@ export class Discovery {
 
     this.learn = options.learn;
     this.self = options.self;
-    this.link = options.link;
+    this.stream = options.stream;
     this.onError = options.onError;
     this.onReady = options.onReady;
   }
@@ -171,28 +170,10 @@ export class Discovery {
       });
 
       discovery.events.on("accept", (socket) => {
-        this.link(
-          new LinkStream(
-            socket,
-            this.nodeId,
-            this.epoch.child(),
-            true,
-            this.onError,
-          ),
-          true,
-        );
+        this.stream(socket, true);
       });
-      discovery.events.on("connect", (socket) => {
-        this.link(
-          new LinkStream(
-            socket,
-            this.nodeId,
-            this.epoch.child(),
-            true,
-            this.onError,
-          ),
-          false,
-        );
+      discovery.events.on("connect", (socket, path) => {
+        this.stream(socket, false, path);
       });
       discovery.events.on("error", (error) => this.onError(error));
 
