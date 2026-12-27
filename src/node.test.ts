@@ -4434,7 +4434,7 @@ describe("Node transport and mesh", () => {
     const node = new Node({
       secret: "test",
       cluster: "multicast-fail",
-      multicast: { group: "not-an-ip" },
+      multicast: { interface: "192.0.2.1" },
     });
 
     t.after(() => node.close());
@@ -6761,6 +6761,15 @@ describe("Node transport and mesh", () => {
           err.message === `duplicate tls address: ${keys[1]}`,
       );
     }
+    assert.throws(
+      () =>
+        new Node({
+          secret: "test",
+          cluster: "node",
+          multicast: { group: "not-an-ip" },
+        }),
+      rejected,
+    );
   });
 
   test("a multicast failure crashes the process when nobody listens", () => {
@@ -6769,7 +6778,7 @@ import { Node } from "./node.ts";
 
 const node = new Node({ secret: "test",
   cluster: "no-error-listener",
-  multicast: { group: "not-an-ip" },
+  multicast: { interface: "192.0.2.1" },
 });
 
 await node.listen({

@@ -64,7 +64,7 @@ describe("Discovery", () => {
     discovery.close();
   });
 
-  test("rejects a non-positive interval", () => {
+  test("rejects invalid discovery and multicast options", () => {
     for (const interval of [0, -1, NaN, Infinity]) {
       assert.throws(
         () => makeDiscovery({ interval }),
@@ -73,6 +73,32 @@ describe("Discovery", () => {
       assert.throws(
         () => makeDiscovery(true, { interval }),
         (err: SwarmError) => err.code === "INVALID_TIMEOUT",
+      );
+    }
+
+    const rejected = (err: SwarmError) =>
+      err.kind === "rejected" && err.code === "REJECTED";
+
+    const invalid: unknown[] = [
+      { family: 5 },
+      { group: "not-an-ip" },
+      { group: "127.0.0.1" },
+      { group: "ff02::1" },
+      { family: 6, group: "239.83.104.105" },
+      { port: 0 },
+      { port: 65536 },
+      { port: 1.5 },
+      { ttl: -1 },
+      { ttl: 256 },
+      { interface: "eth0" },
+      { interface: "::1" },
+      { family: 6, interface: "127.0.0.1" },
+    ];
+
+    for (const multicast of invalid) {
+      assert.throws(
+        () => makeDiscovery(undefined, multicast as MulticastOptions),
+        rejected,
       );
     }
   });
@@ -153,7 +179,7 @@ describe("Discovery", () => {
       cluster: `discovery-${randomUUID()}`,
       secret: "",
       discovery: { dir: root },
-      multicast: { port: 0 },
+      multicast: {},
       learn: () => {},
       self: () => [],
       accept: () => {},

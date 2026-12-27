@@ -10,8 +10,10 @@
  */
 
 import { createSocket } from "node:dgram";
+import { isIP } from "node:net";
 import { eventlite } from "eventlite.js";
 import { rethrowAsync } from "./events.ts";
+import { SwarmError } from "./errors.ts";
 import { sign, verify } from "./jwt.ts";
 import { isLoopback, parseUrl } from "./address.ts";
 import { isPassiveMode } from "./envelope.ts";
@@ -29,6 +31,73 @@ export type MulticastOptions = {
   interface?: string;
   ttl?: number;
 };
+
+export function assertMulticastOptions(options?: MulticastOptions) {
+  const family = options?.family ?? 4;
+
+  if (family !== 4 && family !== 6) {
+    throw new SwarmError(
+      "rejected",
+      "REJECTED",
+      "multicast.family must be 4 or 6",
+    );
+  }
+
+  const group = options?.group;
+  const port = options?.port;
+  const ttl = options?.ttl;
+  const iface = options?.interface;
+
+  if (group !== undefined) {
+    const version = isIP(group);
+
+    if (version !== family || !isMulticastGroup(group, version)) {
+      throw new SwarmError(
+        "rejected",
+        "REJECTED",
+        `multicast.group must be an IPv${family} multicast address`,
+      );
+    }
+  }
+
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw new SwarmError(
+      "rejected",
+      "REJECTED",
+      "multicast.port must be an integer between 1 and 65535",
+    );
+  }
+
+  if (ttl !== undefined && (!Number.isInteger(ttl) || ttl < 0 || ttl > 255)) {
+    throw new SwarmError(
+      "rejected",
+      "REJECTED",
+      "multicast.ttl must be an integer between 0 and 255",
+    );
+  }
+
+  if (iface !== undefined && isIP(iface) !== family) {
+    throw new SwarmError(
+      "rejected",
+      "REJECTED",
+      `multicast.interface must be an IPv${family} address`,
+    );
+  }
+}
+
+function isMulticastGroup(group: string, version: number) {
+  if (version === 4) {
+    const first = Number(group.split(".", 1)[0]);
+    return first >= 224 && first <= 239;
+  }
+
+  if (version === 6) {
+    const head = parseInt(group.split(":", 1)[0], 16);
+    return head >= 0xff00 && head <= 0xffff;
+  }
+
+  return false;
+}
 
 export type MulticastConfig = MulticastOptions & {
   cluster: string;

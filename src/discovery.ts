@@ -11,6 +11,7 @@
 
 import { SwarmError, messageOf } from "./errors.ts";
 import { isTimeout } from "./timeout.ts";
+import { assertMulticastOptions } from "./multicast.ts";
 import type { Socket } from "node:net";
 import type { PassiveMode, PeerEntry } from "./envelope.ts";
 import type { Multicast, MulticastOptions } from "./multicast.ts";
@@ -76,6 +77,7 @@ export class Discovery {
           ? {}
           : options.discovery;
 
+    assertMulticastOptions(this.multicastConfig);
     assertInterval("multicast.interval", this.multicastConfig?.interval);
     assertInterval("discovery.interval", this.config?.interval);
 
