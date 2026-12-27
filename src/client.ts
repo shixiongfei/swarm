@@ -27,7 +27,11 @@ export type ClientOptions = {
   signal?: AbortSignal;
 };
 
-const defaultConnectTimeout = 15000;
+export const defaultClientOptions = {
+  retryDelay: 1000,
+  maxRetryDelay: 30000,
+  connectTimeout: 15000,
+};
 
 export abstract class Client<S = any> {
   readonly events = eventlite<ClientEvents<S>>({
@@ -53,9 +57,11 @@ export abstract class Client<S = any> {
 
   constructor(epoch: Epoch, options?: ClientOptions) {
     this.epoch = epoch;
-    this.retryDelay = options?.retryDelay ?? 1000;
-    this.maxRetryDelay = options?.maxRetryDelay ?? 30000;
-    this.connectTimeout = options?.connectTimeout ?? defaultConnectTimeout;
+    this.retryDelay = options?.retryDelay ?? defaultClientOptions.retryDelay;
+    this.maxRetryDelay =
+      options?.maxRetryDelay ?? defaultClientOptions.maxRetryDelay;
+    this.connectTimeout =
+      options?.connectTimeout ?? defaultClientOptions.connectTimeout;
     this.signal = options?.signal;
 
     assertTimeout(this.connectTimeout);

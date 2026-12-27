@@ -38,7 +38,10 @@ export type ListenOptions = {
   tcp?: TcpListenOptions;
 };
 
-export type ConnectOptions = { url: string | URL } & WsClientOptions;
+export type ConnectOptions = { url: string | URL } & Omit<
+  WsClientOptions,
+  "retryDelay" | "maxRetryDelay" | "connectTimeout"
+>;
 
 function listenUrl(server: NetServer | undefined) {
   if (server === undefined) {
@@ -74,6 +77,9 @@ export type TransportOptions = {
   cluster: string;
   handshakeTimeout: number;
   dialTtl: number;
+  connectTimeout: number;
+  retryDelay: number;
+  maxRetryDelay: number;
   link: (candidate: Candidate) => NodeLink;
   onError: (error: unknown) => void;
   epoch: Epoch;
@@ -92,8 +98,11 @@ export type Dial = {
 export class Transport {
   private readonly nodeId: string;
   private readonly cluster: string;
-  private readonly handshakeTimeout: number;
-  private readonly dialTtl: number;
+  private readonly handshakeTimeout: TransportOptions["handshakeTimeout"];
+  private readonly dialTtl: TransportOptions["dialTtl"];
+  private readonly connectTimeout: TransportOptions["connectTimeout"];
+  private readonly retryDelay: TransportOptions["retryDelay"];
+  private readonly maxRetryDelay: TransportOptions["maxRetryDelay"];
   private readonly link: TransportOptions["link"];
   private readonly onError: TransportOptions["onError"];
   private readonly epoch: Epoch;
@@ -105,6 +114,9 @@ export class Transport {
     this.cluster = options.cluster;
     this.handshakeTimeout = options.handshakeTimeout;
     this.dialTtl = options.dialTtl;
+    this.connectTimeout = options.connectTimeout;
+    this.retryDelay = options.retryDelay;
+    this.maxRetryDelay = options.maxRetryDelay;
     this.link = options.link;
     this.onError = options.onError;
     this.epoch = options.epoch;
@@ -203,10 +215,13 @@ export class Transport {
     }
 
     this.cancelTimer(record);
-    record.timer = setTimeout(() => {
-      record.timer = undefined;
-      this.drop(addr, "auto");
-    }, Math.max(0, this.dialTtl));
+    record.timer = setTimeout(
+      () => {
+        record.timer = undefined;
+        this.drop(addr, "auto");
+      },
+      Math.max(0, this.dialTtl),
+    );
   }
 
   drop(addr: string | undefined, owner?: DialOwner) {
@@ -355,7 +370,13 @@ export class Transport {
 
     this.dials.set(addr, record);
 
-    const pending = this.dialOnce(record, target, options).finally(() => {
+    const clientOptions: WsClientOptions = {
+      connectTimeout: this.connectTimeout,
+      retryDelay: this.retryDelay,
+      maxRetryDelay: this.maxRetryDelay,
+      ...options,
+    };
+    const pending = this.dialOnce(record, target, clientOptions).finally(() => {
       record.pending = undefined;
     });
 
@@ -373,36 +394,32 @@ export class Transport {
     let client: Client;
 
     try {
-      client = await this.createClient(
-        target,
-        options,
-        (link) => {
-          let nodeLink: NodeLink;
+      client = await this.createClient(target, options, (link) => {
+        let nodeLink: NodeLink;
 
-          try {
-            nodeLink = this.link({
-              link,
-              inbound: false,
-              managed: true,
-              addr: record.addr,
-              expected: record.expected,
-            });
-          } catch (error) {
-            this.closeRecord(record);
-            throw error;
+        try {
+          nodeLink = this.link({
+            link,
+            inbound: false,
+            managed: true,
+            addr: record.addr,
+            expected: record.expected,
+          });
+        } catch (error) {
+          this.closeRecord(record);
+          throw error;
+        }
+
+        record.nodeLink = nodeLink;
+
+        nodeLink.events.on("close", () => {
+          if (record.nodeLink !== nodeLink) {
+            return;
           }
 
-          record.nodeLink = nodeLink;
-
-          nodeLink.events.on("close", () => {
-            if (record.nodeLink !== nodeLink) {
-              return;
-            }
-
-            record.nodeLink = undefined;
-          });
-        },
-      );
+          record.nodeLink = undefined;
+        });
+      });
     } catch (error) {
       this.clear(record);
       throw error;

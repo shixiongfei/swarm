@@ -43,6 +43,9 @@ function makeTransport(dialTtl = 60000) {
     cluster: "test",
     handshakeTimeout: 15000,
     dialTtl,
+    connectTimeout: 15000,
+    retryDelay: 1000,
+    maxRetryDelay: 30000,
     link: ({ link, addr, expected }) => {
       if (addr === undefined) {
         joins.push(link);
@@ -504,6 +507,9 @@ describe("Transport", () => {
       cluster: "alpha",
       handshakeTimeout: 15000,
       dialTtl: 60000,
+      connectTimeout: 15000,
+      retryDelay: 1000,
+      maxRetryDelay: 30000,
       link: ({ link }) => {
         joins.push(link);
         link.events.on("envelope", (message) => frames.push(message));

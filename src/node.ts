@@ -23,6 +23,7 @@ import { Membership } from "./membership.ts";
 import { PubSub } from "./pubsub.ts";
 import { Router, maxHopsLimit } from "./router.ts";
 import { Transport } from "./transport.ts";
+import { defaultClientOptions } from "./client.ts";
 import { assertTimeout, isTimeout, withTimeout } from "./timeout.ts";
 import { isPassiveMode } from "./envelope.ts";
 import { changeFrame, peersGoneFrame, peersFrame } from "./frame.ts";
@@ -67,6 +68,9 @@ export type NodeConfig = {
   heartbeatInterval?: number;
   heartbeatTimeout?: number;
   handshakeTimeout?: number;
+  connectTimeout?: number;
+  retryDelay?: number;
+  maxRetryDelay?: number;
   maxInflight?: number;
   maxInbound?: number;
   maxInboundTimeout?: number;
@@ -346,10 +350,45 @@ export class Node {
       assertTimeout(this.maxInboundTimeout);
     }
 
+    const connectTimeout =
+      config.connectTimeout ?? defaultClientOptions.connectTimeout;
+    const retryDelay = config.retryDelay ?? defaultClientOptions.retryDelay;
+    const maxRetryDelay =
+      config.maxRetryDelay ?? defaultClientOptions.maxRetryDelay;
+
+    assertTimeout(connectTimeout);
+
+    if (!isTimeout(retryDelay)) {
+      throw new SwarmError(
+        "rejected",
+        "INVALID_TIMEOUT",
+        "invalid retry delay",
+      );
+    }
+
+    if (!isTimeout(maxRetryDelay)) {
+      throw new SwarmError(
+        "rejected",
+        "INVALID_TIMEOUT",
+        "invalid retry delay",
+      );
+    }
+
+    if (maxRetryDelay < retryDelay) {
+      throw new SwarmError(
+        "rejected",
+        "INVALID_TIMEOUT",
+        "invalid retry delay",
+      );
+    }
+
     this.transport = new Transport({
       cluster: this.cluster,
       handshakeTimeout: this.handshakeTimeout,
       dialTtl,
+      connectTimeout,
+      retryDelay,
+      maxRetryDelay,
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
       link: (candidate) => this.attachLink(candidate),
@@ -1011,7 +1050,11 @@ export class Node {
     nodeLink.events.on("drop", (error) => this.reportDrop(error));
 
     nodeLink.events.on("close", () => {
-      if (!nodeLink.adopted) {
+      if (
+        !nodeLink.adopted &&
+        nodeLink.addr !== undefined &&
+        this.transport.ownerOf(nodeLink.addr) !== "auto"
+      ) {
         this.transport.release(nodeLink);
       }
 

@@ -380,6 +380,54 @@ describe("Node", () => {
     assert.equal(hub.info().links.length, 0);
   });
 
+  test("an auto dial backs off after a rejected handshake", async (t) => {
+    const server = createServer();
+    const sockets: Socket[] = [];
+    const port = await freePort();
+    let connections = 0;
+
+    server.on("connection", (socket) => {
+      connections += 1;
+      sockets.push(socket);
+      socket.on("data", () => {});
+      socket.on("error", () => {});
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(port, "127.0.0.1", resolve),
+    );
+
+    const node = new Node({
+      secret: "test",
+      cluster: "handshake-backoff",
+      handshakeTimeout: 5,
+      retryDelay: 80,
+      maxRetryDelay: 80,
+    });
+
+    t.after(() => {
+      node.close();
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      server.close();
+    });
+
+    (
+      node as unknown as {
+        learn: (entries: NodeMember[], local: boolean) => void;
+      }
+    ).learn([{ id: "ghost", addr: `tcp://127.0.0.1:${port}`, startup: 1 }], true);
+
+    await waitFor(() => connections === 1);
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    assert.equal(connections, 1);
+
+    await waitFor(() => connections === 2);
+  });
+
   test("authenticates peers by the node secret", async (t) => {
     const hub = new Node({ cluster: "secret-hub", secret: "s3cr3t" });
     const peer = new Node({ cluster: "secret-hub", secret: "s3cr3t" });
@@ -2892,7 +2940,11 @@ setTimeout(() => console.log("survived"), 500);
 
   test("leave removes a member and closes its link", async (t) => {
     const hub = new Node({ secret: "test", cluster: "leave-hub" });
-    const peer = new Node({ secret: "test", cluster: "leave-hub" });
+    const peer = new Node({
+      secret: "test",
+      cluster: "leave-hub",
+      retryDelay: 20,
+    });
 
     t.after(() => {
       hub.close();
@@ -2907,7 +2959,6 @@ setTimeout(() => console.log("survived"), 500);
 
     await peer.connect({
       url: `tcp://127.0.0.1:${address.port}`,
-      retryDelay: 20,
     });
 
     await waitFor(
@@ -2963,6 +3014,7 @@ setTimeout(() => console.log("survived"), 500);
       cluster: "leave-ttl",
       memberTtl: 120,
       heartbeatInterval: 20,
+      retryDelay: 20,
     });
 
     t.after(() => {
@@ -2978,7 +3030,6 @@ setTimeout(() => console.log("survived"), 500);
     });
     await peer.connect({
       url: `tcp://127.0.0.1:${address.port}`,
-      retryDelay: 20,
     });
 
     assert.equal(
@@ -4580,7 +4631,11 @@ describe("Node transport and mesh", () => {
 
   test("connecting to the same address twice reuses one outbound client", async (t) => {
     const hub = new Node({ secret: "test", cluster: "connect-twice" });
-    const peer = new Node({ secret: "test", cluster: "connect-twice" });
+    const peer = new Node({
+      secret: "test",
+      cluster: "connect-twice",
+      retryDelay: 20,
+    });
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
     let ups = 0;
@@ -4596,10 +4651,10 @@ describe("Node transport and mesh", () => {
     hub.events.on("link-up", () => (ups += 1));
     hub.events.on("link-down", () => (downs += 1));
 
-    await peer.connect({ url, retryDelay: 20 });
+    await peer.connect({ url });
     await waitFor(() => ups === 1);
 
-    await peer.connect({ url, retryDelay: 20 });
+    await peer.connect({ url });
 
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
@@ -4651,7 +4706,11 @@ describe("Node transport and mesh", () => {
 
   test("leave drops the outbound client instead of letting it reconnect", async (t) => {
     const hub = new Node({ secret: "test", cluster: "leave-outbound" });
-    const peer = new Node({ secret: "test", cluster: "leave-outbound" });
+    const peer = new Node({
+      secret: "test",
+      cluster: "leave-outbound",
+      retryDelay: 20,
+    });
     const port = await freePort();
     const url = `tcp://127.0.0.1:${port}`;
     let ups = 0;
@@ -4667,7 +4726,7 @@ describe("Node transport and mesh", () => {
     hub.events.on("link-up", () => (ups += 1));
     peer.events.on("link-down", (link) => messages.push(link.message));
 
-    await peer.connect({ url, retryDelay: 20 });
+    await peer.connect({ url });
     await waitFor(() => ups === 1);
 
     peer.leave(hub.nodeId);
@@ -6484,6 +6543,35 @@ describe("Node transport and mesh", () => {
       }
     }
 
+    for (const connectTimeout of [0, -1, NaN, Infinity]) {
+      assert.throws(
+        () => new Node({ secret: "test", cluster: "node", connectTimeout }),
+        timeout,
+      );
+    }
+
+    for (const [retryDelay, maxRetryDelay] of [
+      [0, 1000],
+      [-1, 1000],
+      [NaN, 1000],
+      [Infinity, 1000],
+      [1000, 0],
+      [1000, NaN],
+      [1000, 500],
+      [undefined, 500],
+    ] as const) {
+      assert.throws(
+        () =>
+          new Node({
+            secret: "test",
+            cluster: "node",
+            retryDelay,
+            maxRetryDelay,
+          }),
+        timeout,
+      );
+    }
+
     for (const maxInflight of [0, -1, 1.5, NaN]) {
       assert.throws(
         () => new Node({ secret: "test", cluster: "node", maxInflight }),
@@ -6616,6 +6704,7 @@ setTimeout(() => console.log("survived"), 500);
       secret: "test",
       cluster: "connect-stop",
       handshakeTimeout: 50,
+      retryDelay: 50,
     });
 
     t.after(() => {
@@ -6624,7 +6713,7 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     await assert.rejects(
-      node.connect({ url: `tcp://127.0.0.1:${port}`, retryDelay: 50 }),
+      node.connect({ url: `tcp://127.0.0.1:${port}` }),
       (err: SwarmError) => err.code === "HANDSHAKE_TIMEOUT",
     );
 
