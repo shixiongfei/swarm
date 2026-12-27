@@ -40,6 +40,7 @@ import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./nodelocal.ts";
 import type { MulticastOptions } from "./multicast.ts";
 import type { DiscoveryEndpoint, DiscoveryOptions } from "./discovery.ts";
+import type { WsTlsOptions } from "./wsclient.ts";
 import type {
   Instance,
   InstanceMeta,
@@ -76,6 +77,9 @@ export type NodeConfig = {
   maxInboundTimeout?: number;
   multicast?: boolean | MulticastOptions;
   discovery?: boolean | DiscoveryOptions;
+  tls?:
+    | Record<string, WsTlsOptions>
+    | ((origin: string) => WsTlsOptions | undefined);
 };
 
 export type NodeLinkInfo = {
@@ -184,6 +188,7 @@ export class Node {
   private readonly router: Router;
   private readonly discovery: Discovery;
   private readonly drops = new Map<string, number>();
+  private readonly connecting = new Map<string, number>();
   private relayScheduled = false;
   private readonly callTimeout: number;
   private readonly maxHops: number;
@@ -382,6 +387,8 @@ export class Node {
       );
     }
 
+    const tlsFor = this.tlsResolver(config.tls);
+
     this.transport = new Transport({
       cluster: this.cluster,
       handshakeTimeout: this.handshakeTimeout,
@@ -393,6 +400,7 @@ export class Node {
       nodeId: this.nodeId,
       link: (candidate) => this.attachLink(candidate),
       onError: (error) => reportError(this.events, error),
+      tlsFor,
     });
 
     this.membership = new Membership({
@@ -634,38 +642,62 @@ export class Node {
   async connect(options: ConnectOptions) {
     this.checkOpen();
 
-    const nodeLink = await this.transport.connect(options);
+    const addr = parseUrl(options.url).address;
+    const pending = this.connecting.get(addr) ?? 0;
+
+    this.connecting.set(addr, pending + 1);
 
     try {
-      await nodeLink.ready();
-    } catch (err) {
-      const peer = nodeLink.peerId;
+      const nodeLink = await this.transport.connect(options);
 
-      if (
-        nodeLink.closeReason !== "dedupe" ||
-        peer === undefined ||
-        !this.linkedPeers().has(peer)
-      ) {
-        throw err;
+      try {
+        await withTimeout(nodeLink.ready(), { signal: options.signal });
+      } catch (err) {
+        const peer = nodeLink.peerId;
+
+        if (
+          nodeLink.closeReason !== "dedupe" ||
+          peer === undefined ||
+          !this.linkedPeers().has(peer)
+        ) {
+          throw err;
+        }
+      }
+
+      if (!this.isOpen) {
+        const reason = this.isClosed ? "node is closed" : "node is draining";
+
+        nodeLink.close("close", reason);
+        throw new SwarmError("rejected", "CLOSED", reason, false);
+      }
+
+      this.transport.claim(nodeLink);
+      this.scheduleReconcile();
+
+      return this;
+    } finally {
+      const remaining = (this.connecting.get(addr) ?? 1) - 1;
+
+      if (remaining > 0) {
+        this.connecting.set(addr, remaining);
+      } else {
+        this.connecting.delete(addr);
+        this.transport.discard(addr);
       }
     }
-
-    if (!this.isOpen) {
-      const reason = this.isClosed ? "node is closed" : "node is draining";
-
-      nodeLink.close("close", reason);
-      throw new SwarmError("rejected", "CLOSED", reason, false);
-    }
-
-    this.scheduleReconcile();
-
-    return this;
   }
 
   disconnect(url: string | URL) {
     this.checkNotClosed();
 
-    this.transport.drop(String(url), "connect");
+    const addr = parseUrl(url).address;
+
+    if (this.connecting.has(addr)) {
+      this.transport.drop(addr);
+    } else {
+      this.transport.drop(addr, "connect");
+    }
+
     this.scheduleReconcile();
 
     return this;
@@ -1004,7 +1036,8 @@ export class Node {
       const explicit =
         !nodeLink.managed ||
         (nodeLink.addr !== undefined &&
-          this.transport.ownerOf(nodeLink.addr) === "connect");
+          (this.transport.ownerOf(nodeLink.addr) === "connect" ||
+            this.connecting.has(nodeLink.addr)));
 
       if (!explicit && this.membership.isExcluded(peer)) {
         nodeLink.close("error", "peer is excluded");
@@ -1257,6 +1290,44 @@ export class Node {
         this.membership.depart(id);
       }
     }
+  }
+
+  private tlsResolver(
+    tls: NodeConfig["tls"],
+  ): (origin: string) => WsTlsOptions | undefined {
+    if (typeof tls === "function") {
+      return tls;
+    }
+
+    const table = new Map<string, WsTlsOptions>();
+
+    if (tls !== undefined) {
+      for (const [addr, options] of Object.entries(tls)) {
+        const parsed = parseUrl(addr);
+
+        if (!parsed.secure) {
+          throw new SwarmError(
+            "rejected",
+            "REJECTED",
+            `tls requires a wss address: ${addr}`,
+          );
+        }
+
+        const key = parsed.origin;
+
+        if (table.has(key)) {
+          throw new SwarmError(
+            "rejected",
+            "REJECTED",
+            `duplicate tls address: ${addr}`,
+          );
+        }
+
+        table.set(key, { ...options });
+      }
+    }
+
+    return (origin) => table.get(origin);
   }
 
   private memberDown(member: NodeMember, reason: "forget" | "expire") {

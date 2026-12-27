@@ -417,7 +417,10 @@ describe("Node", () => {
       node as unknown as {
         learn: (entries: NodeMember[], local: boolean) => void;
       }
-    ).learn([{ id: "ghost", addr: `tcp://127.0.0.1:${port}`, startup: 1 }], true);
+    ).learn(
+      [{ id: "ghost", addr: `tcp://127.0.0.1:${port}`, startup: 1 }],
+      true,
+    );
 
     await waitFor(() => connections === 1);
 
@@ -426,6 +429,68 @@ describe("Node", () => {
     assert.equal(connections, 1);
 
     await waitFor(() => connections === 2);
+  });
+
+  test("a cancelled connect leaves an auto dial under automatic retry", async (t) => {
+    const server = createServer();
+    const sockets: Socket[] = [];
+    const port = await freePort();
+    const url = `tcp://127.0.0.1:${port}`;
+    let connections = 0;
+
+    server.on("connection", (socket) => {
+      connections += 1;
+      sockets.push(socket);
+      socket.on("data", () => {});
+      socket.on("error", () => {});
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(port, "127.0.0.1", resolve),
+    );
+
+    const node = new Node({
+      secret: "test",
+      cluster: "auto-stays-auto",
+      handshakeTimeout: 100,
+      retryDelay: 40,
+      maxRetryDelay: 40,
+    });
+    const internals = node as unknown as {
+      learn: (entries: NodeMember[], local: boolean) => void;
+      transport: {
+        dials: Map<string, { owner: string; nodeLink?: NodeLink }>;
+      };
+    };
+
+    t.after(() => {
+      node.close();
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      server.close();
+    });
+
+    internals.learn([{ id: "ghost", addr: url, startup: 1 }], true);
+
+    await waitFor(
+      () =>
+        connections === 1 &&
+        internals.transport.dials.get(url)?.nodeLink !== undefined,
+    );
+
+    const controller = new AbortController();
+    const connecting = node.connect({ url, signal: controller.signal });
+
+    controller.abort();
+
+    await assert.rejects(
+      connecting,
+      (err: SwarmError) => err.kind === "cancelled",
+    );
+    assert.equal(internals.transport.dials.get(url)?.owner, "auto");
+
+    await waitFor(() => connections >= 2);
   });
 
   test("authenticates peers by the node secret", async (t) => {
@@ -822,9 +887,7 @@ describe("Node", () => {
       server.close();
     });
 
-    void node
-      .connect({ url: `tcp://127.0.0.1:${port}` })
-      .catch(() => {});
+    void node.connect({ url: `tcp://127.0.0.1:${port}` }).catch(() => {});
     await waitFor(() => chunks.length > 0);
 
     const before = Buffer.concat(chunks).length;
@@ -2646,7 +2709,9 @@ setTimeout(() => console.log("survived"), 500);
     const internals = node as unknown as {
       learn: (entries: NodeMember[], local: boolean) => void;
       membership: { isExcluded: (id: string) => boolean };
-      transport: { dials: Map<string, { nodeLink?: NodeLink }> };
+      transport: {
+        dials: Map<string, { owner: string; nodeLink?: NodeLink }>;
+      };
     };
 
     server.on("connection", (socket) => {
@@ -2701,6 +2766,7 @@ setTimeout(() => console.log("survived"), 500);
     await connecting;
     await waitFor(() => node.info().links.length === 1);
 
+    assert.equal(internals.transport.dials.get(url)?.owner, "connect");
     assert.equal(internals.membership.isExcluded("ghost"), false);
     assert.deepEqual(ups, ["ghost"]);
     assert.deepEqual(downs, []);
@@ -4130,6 +4196,12 @@ describe("Node transport and mesh", () => {
         () => node.connect({ url: "wss://127.0.0.1:1" }),
         (err: SwarmError) => err.kind === "failed",
       );
+
+      const dials = (
+        node as unknown as { transport: { dials: Map<string, unknown> } }
+      ).transport.dials;
+
+      assert.equal(dials.size, 0);
     },
   );
 
@@ -4504,33 +4576,118 @@ describe("Node transport and mesh", () => {
 
   test("connects to wss with a custom ca", async (t) => {
     const hub = new Node({ secret: "test", cluster: "wss-ca-hub" });
-    const peer = new Node({ secret: "test", cluster: "wss-ca-hub" });
 
-    t.after(() => {
-      hub.close();
-      peer.close();
-    });
+    t.after(() => hub.close());
 
     serve(hub, "math", { add: (_ctx, a: number, b: number) => a + b });
+
+    const { port } = await hub.listen({
+      url: "wss://127.0.0.1:0",
+      advertise: "wss://127.0.0.1:0",
+      ws: { path: "/ws", tls: { key: tlsKey, cert: tlsCert } },
+    });
+    const origin = `wss://127.0.0.1:${port}`;
+    const url = `${origin}/ws`;
+    const peer = new Node({
+      secret: "test",
+      cluster: "wss-ca-hub",
+      tls: { [`${origin}/`]: { ca: tlsCert } },
+    });
+
+    t.after(() => peer.close());
 
     const ready = new Promise<void>((resolve) =>
       peer.watch("math", () => resolve()),
     );
+
+    await peer.connect({ url });
+    await ready;
+
+    assert.equal(await peer.call("math", "add", [1, 2]), 3);
+    assert.equal(hub.info().links[0].transport, "websocket");
+
+    await peer.connect({ url });
+
+    assert.equal(peer.info().links.length, 1);
+    assert.equal(await peer.call("math", "add", [1, 2]), 3);
+  });
+
+  test("auto dial uses tls configured for the discovered address", async (t) => {
+    const hub = new Node({ secret: "test", cluster: "wss-auto-tls" });
+
+    t.after(() => hub.close());
 
     const { port } = await hub.listen({
       url: "wss://127.0.0.1:0",
       advertise: "wss://127.0.0.1:0",
       ws: { tls: { key: tlsKey, cert: tlsCert } },
     });
-
-    await peer.connect({
-      url: `wss://127.0.0.1:${port}`,
-      tls: { ca: tlsCert },
+    const url = `wss://127.0.0.1:${port}`;
+    const peer = new Node({
+      secret: "test",
+      cluster: "wss-auto-tls",
+      retryDelay: 20,
+      maxRetryDelay: 20,
+      tls: { [url]: { ca: tlsCert } },
     });
-    await ready;
 
-    assert.equal(await peer.call("math", "add", [1, 2]), 3);
-    assert.equal(hub.info().links[0].transport, "websocket");
+    t.after(() => peer.close());
+
+    const internals = peer as unknown as {
+      learn: (entries: NodeMember[], local: boolean) => void;
+      transport: { dials: Map<string, { owner: string }> };
+    };
+
+    internals.learn(
+      [{ id: hub.nodeId, addr: url, startup: hub.startup }],
+      true,
+    );
+
+    await waitFor(() => peer.info().links.length === 1);
+
+    assert.equal(internals.transport.dials.get(url)?.owner, "auto");
+    assert.equal(hub.info().links.length, 1);
+  });
+
+  test("tls lookup runs on every connection attempt", async (t) => {
+    const hub = new Node({ secret: "test", cluster: "wss-dynamic-tls" });
+
+    t.after(() => hub.close());
+
+    const { port } = await hub.listen({
+      url: "wss://127.0.0.1:0",
+      advertise: "wss://127.0.0.1:0",
+      ws: { path: "/ws", tls: { key: tlsKey, cert: tlsCert } },
+    });
+    const origin = `wss://127.0.0.1:${port}`;
+    const url = `${origin}/ws`;
+    const asked: string[] = [];
+    const peer = new Node({
+      secret: "test",
+      cluster: "wss-dynamic-tls",
+      retryDelay: 20,
+      maxRetryDelay: 20,
+      tls: (addr) => {
+        asked.push(addr);
+
+        return addr === origin ? { ca: tlsCert } : undefined;
+      },
+    });
+
+    t.after(() => peer.close());
+
+    await peer.connect({ url });
+    await waitFor(() => peer.info().links.length === 1);
+
+    assert.equal(asked[0], origin);
+
+    const hubLinks = (hub as unknown as { nodeLinks: NodeLink[] }).nodeLinks;
+
+    hubLinks[0].close("close", "rotate");
+
+    await waitFor(() => peer.info().links.length === 0);
+    await waitFor(() => asked.length >= 2);
+    await waitFor(() => peer.info().links.length === 1);
   });
 
   test("delivers a publish once across a mesh", async (t) => {
@@ -4651,8 +4808,12 @@ describe("Node transport and mesh", () => {
     hub.events.on("link-up", () => (ups += 1));
     hub.events.on("link-down", () => (downs += 1));
 
-    await peer.connect({ url });
+    const controller = new AbortController();
+
+    await peer.connect({ url, signal: controller.signal });
     await waitFor(() => ups === 1);
+
+    controller.abort();
 
     await peer.connect({ url });
 
@@ -5144,8 +5305,7 @@ describe("Node transport and mesh", () => {
     );
 
     await assert.rejects(
-      () =>
-        consumer.connect({ url: `ws://127.0.0.1:${port}` }),
+      () => consumer.connect({ url: `ws://127.0.0.1:${port}` }),
       (err: SwarmError) => err.kind === "failed",
     );
 
@@ -6588,6 +6748,35 @@ describe("Node transport and mesh", () => {
         }),
       rejected,
     );
+
+    assert.throws(
+      () =>
+        new Node({
+          secret: "test",
+          cluster: "node",
+          tls: { "tcp://127.0.0.1:1": {} },
+        }),
+      (err: SwarmError) =>
+        rejected(err) &&
+        err.message === "tls requires a wss address: tcp://127.0.0.1:1",
+    );
+
+    for (const keys of [
+      ["wss://example.com", "wss://example.com:443/"],
+      ["wss://example.com/a", "wss://example.com/b"],
+    ]) {
+      assert.throws(
+        () =>
+          new Node({
+            secret: "test",
+            cluster: "node",
+            tls: { [keys[0]]: {}, [keys[1]]: {} },
+          }),
+        (err: SwarmError) =>
+          rejected(err) &&
+          err.message === `duplicate tls address: ${keys[1]}`,
+      );
+    }
   });
 
   test("a multicast failure crashes the process when nobody listens", () => {
@@ -6718,6 +6907,61 @@ setTimeout(() => console.log("survived"), 500);
     );
 
     await new Promise((resolve) => setTimeout(resolve, 200));
+
+    assert.equal(connections, 1);
+  });
+
+  test("connect cancels while waiting for the handshake", async (t) => {
+    const server = createServer();
+    const sockets: Socket[] = [];
+    const port = await freePort();
+    const url = `tcp://127.0.0.1:${port}`;
+    let connections = 0;
+
+    server.on("connection", (socket) => {
+      connections += 1;
+      sockets.push(socket);
+      socket.on("data", () => {});
+      socket.on("error", () => {});
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(port, "127.0.0.1", resolve),
+    );
+
+    const node = new Node({
+      secret: "test",
+      cluster: "connect-cancel-handshake",
+      handshakeTimeout: 5000,
+      retryDelay: 20,
+      maxRetryDelay: 20,
+    });
+    const dials = (
+      node as unknown as { transport: { dials: Map<string, unknown> } }
+    ).transport.dials;
+
+    t.after(() => {
+      node.close();
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      server.close();
+    });
+
+    const controller = new AbortController();
+    const connecting = node.connect({ url, signal: controller.signal });
+
+    await waitFor(() => connections === 1);
+    controller.abort();
+
+    await assert.rejects(
+      connecting,
+      (err: SwarmError) => err.kind === "cancelled",
+    );
+
+    assert.equal(dials.size, 0);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     assert.equal(connections, 1);
   });

@@ -18,9 +18,11 @@ export type ParsedUrl = {
   port: number;
   portOmitted: boolean;
   path: string;
+  origin: string;
+  address: string;
 };
 
-function resolveUrl(url: string | URL) {
+export function parseUrl(url: string | URL): ParsedUrl {
   let parsed: URL;
 
   try {
@@ -72,15 +74,7 @@ function resolveUrl(url: string | URL) {
     );
   }
 
-  return { parsed, port, portOmitted, path };
-}
-
-export function parseUrlObject(url: string | URL): URL {
-  return resolveUrl(url).parsed;
-}
-
-export function parseUrl(url: string | URL): ParsedUrl {
-  const { parsed, port, portOmitted, path } = resolveUrl(url);
+  const suffix = path === "/" ? "" : path;
 
   return {
     host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
@@ -89,6 +83,8 @@ export function parseUrl(url: string | URL): ParsedUrl {
     path,
     protocol: parsed.protocol === "tcp:" ? "tcp:" : "ws:",
     secure: parsed.protocol === "wss:",
+    origin: `${parsed.protocol}//${parsed.hostname}:${port}`,
+    address: `${parsed.protocol}//${parsed.hostname}:${port}${suffix}${parsed.search}`,
   };
 }
 

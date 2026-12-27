@@ -63,6 +63,8 @@ describe("parseUrl and address helpers", () => {
       port: 9000,
       portOmitted: false,
       path: "/",
+      origin: "tcp://127.0.0.1:9000",
+      address: "tcp://127.0.0.1:9000",
     });
 
     assert.deepEqual(parseUrl("ws://example.com/ws"), {
@@ -72,6 +74,8 @@ describe("parseUrl and address helpers", () => {
       port: 80,
       portOmitted: true,
       path: "/ws",
+      origin: "ws://example.com:80",
+      address: "ws://example.com:80/ws",
     });
 
     assert.deepEqual(parseUrl("wss://[::1]:9443/a/b/"), {
@@ -81,9 +85,29 @@ describe("parseUrl and address helpers", () => {
       port: 9443,
       portOmitted: false,
       path: "/a/b",
+      origin: "wss://[::1]:9443",
+      address: "wss://[::1]:9443/a/b",
     });
 
     assert.equal(parseUrl("tcp://user:p%40ss@127.0.0.1:9000").host, "127.0.0.1");
+
+    assert.equal(parseUrl("wss://Example.com").address, "wss://example.com:443");
+    assert.equal(
+      parseUrl("wss://example.com:443/").address,
+      "wss://example.com:443",
+    );
+    assert.equal(
+      parseUrl("ws://example.com/ws/").address,
+      "ws://example.com:80/ws",
+    );
+    assert.equal(
+      parseUrl(new URL("wss://example.com/a?x=1")).address,
+      "wss://example.com:443/a?x=1",
+    );
+    assert.equal(
+      parseUrl("wss://example.com/a?x=1").origin,
+      "wss://example.com:443",
+    );
   });
 
   test("parseUrl rejects malformed urls", () => {

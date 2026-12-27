@@ -17,7 +17,7 @@ import { LinkWs } from "./linkws.ts";
 import type { Server as NetServer, Socket as NetSocket } from "node:net";
 import type { Client } from "./client.ts";
 import type { StreamTarget } from "./streamclient.ts";
-import type { WsClientOptions } from "./wsclient.ts";
+import type { WsClientOptions, WsTlsOptions } from "./wsclient.ts";
 import type { Server } from "./server.ts";
 import type { Link } from "./link.ts";
 import type { NodeLink } from "./nodelink.ts";
@@ -38,10 +38,10 @@ export type ListenOptions = {
   tcp?: TcpListenOptions;
 };
 
-export type ConnectOptions = { url: string | URL } & Omit<
-  WsClientOptions,
-  "retryDelay" | "maxRetryDelay" | "connectTimeout"
->;
+export type ConnectOptions = {
+  url: string | URL;
+  signal?: AbortSignal;
+};
 
 function listenUrl(server: NetServer | undefined) {
   if (server === undefined) {
@@ -82,6 +82,7 @@ export type TransportOptions = {
   maxRetryDelay: number;
   link: (candidate: Candidate) => NodeLink;
   onError: (error: unknown) => void;
+  tlsFor: (origin: string) => WsTlsOptions | undefined;
   epoch: Epoch;
 };
 
@@ -89,6 +90,7 @@ export type Dial = {
   addr: string;
   owner: DialOwner;
   expected?: string;
+  established?: boolean;
   client?: Client;
   nodeLink?: NodeLink;
   pending?: Promise<NodeLink>;
@@ -105,6 +107,7 @@ export class Transport {
   private readonly maxRetryDelay: TransportOptions["maxRetryDelay"];
   private readonly link: TransportOptions["link"];
   private readonly onError: TransportOptions["onError"];
+  private readonly tlsFor: TransportOptions["tlsFor"];
   private readonly epoch: Epoch;
   private readonly servers: Server[] = [];
   private readonly dials = new Map<string, Dial>();
@@ -119,6 +122,7 @@ export class Transport {
     this.maxRetryDelay = options.maxRetryDelay;
     this.link = options.link;
     this.onError = options.onError;
+    this.tlsFor = options.tlsFor;
     this.epoch = options.epoch;
   }
 
@@ -166,13 +170,10 @@ export class Transport {
 
   async connect(options: ConnectOptions) {
     const { url } = options;
-    const addr = String(url);
+    const addr = parseUrl(url).address;
     const existing = this.dials.get(addr);
 
     if (existing !== undefined) {
-      existing.owner = "connect";
-      this.cancelTimer(existing);
-
       if (existing.pending !== undefined) {
         return await withTimeout(existing.pending, {
           signal: options.signal,
@@ -188,11 +189,41 @@ export class Transport {
       }
     }
 
-    return await this.begin(addr, { url }, options, "connect").pending;
+    const { pending } = this.begin(addr, { url }, "connect");
+
+    return await withTimeout(pending, { signal: options.signal });
+  }
+
+  claim(nodeLink: NodeLink) {
+    if (nodeLink.addr === undefined) {
+      return;
+    }
+
+    const record = this.dials.get(nodeLink.addr);
+
+    if (record?.nodeLink !== nodeLink) {
+      return;
+    }
+
+    record.owner = "connect";
+    record.established = true;
+    this.cancelTimer(record);
+  }
+
+  discard(addr: string) {
+    const record = this.dials.get(addr);
+
+    if (record?.owner !== "connect" || record.established) {
+      return;
+    }
+
+    this.closeRecord(record);
   }
 
   dial(addr: string, expected?: string) {
-    return this.dialAuto(addr, { url: addr }, expected);
+    const key = parseUrl(addr).address;
+
+    return this.dialAuto(key, { url: key }, expected);
   }
 
   dialPath(addr: string, target: string, expected?: string) {
@@ -218,7 +249,7 @@ export class Transport {
     record.timer = setTimeout(
       () => {
         record.timer = undefined;
-        this.drop(addr, "auto");
+        this.drop(record.addr, "auto");
       },
       Math.max(0, this.dialTtl),
     );
@@ -356,17 +387,17 @@ export class Transport {
       return existing;
     }
 
-    return this.begin(addr, target, {}, "auto", expected).record;
+    return this.begin(addr, target, "auto", expected).record;
   }
 
   private begin(
     addr: string,
     target: DialTarget,
-    options: WsClientOptions,
     owner: DialOwner,
     expected?: string,
   ) {
     const record: Dial = { addr, owner, expected };
+    const url = "url" in target ? parseUrl(target.url) : undefined;
 
     this.dials.set(addr, record);
 
@@ -374,7 +405,7 @@ export class Transport {
       connectTimeout: this.connectTimeout,
       retryDelay: this.retryDelay,
       maxRetryDelay: this.maxRetryDelay,
-      ...options,
+      tls: url?.secure ? () => this.tlsFor(url.origin) : undefined,
     };
     const pending = this.dialOnce(record, target, clientOptions).finally(() => {
       record.pending = undefined;
@@ -438,21 +469,7 @@ export class Transport {
 
     record.client = client;
 
-    if (options.signal !== undefined) {
-      options.signal.addEventListener("abort", () => this.closeRecord(record), {
-        once: true,
-      });
-    }
-
-    try {
-      await client.connect();
-    } catch (error) {
-      if (options.signal?.aborted) {
-        this.closeRecord(record);
-      }
-
-      throw error;
-    }
+    await client.connect();
 
     return this.linkOf(record);
   }

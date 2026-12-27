@@ -56,6 +56,7 @@ function makeTransport(dialTtl = 60000) {
       return link as unknown as NodeLink;
     },
     onError: (error) => errors.push(error as Error),
+    tlsFor: () => undefined,
   });
 
   return { transport, joins, attaches, errors };
@@ -516,6 +517,7 @@ describe("Transport", () => {
         return link as unknown as NodeLink;
       },
       onError: () => {},
+      tlsFor: () => undefined,
     });
 
     t.after(() => {

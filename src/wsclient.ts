@@ -23,11 +23,13 @@ export type WsTlsOptions = {
   servername?: string;
 };
 
-export type WsClientOptions = ClientOptions & { tls?: WsTlsOptions };
+export type WsClientOptions = ClientOptions & {
+  tls?: WsTlsOptions | (() => WsTlsOptions | undefined);
+};
 
 export class WsClient extends Client<WebSocket> {
   private readonly url: string | URL;
-  private readonly tls: WsTlsOptions | undefined;
+  private readonly tls: WsClientOptions["tls"];
 
   constructor(url: string | URL, epoch: Epoch, options?: WsClientOptions) {
     super(epoch, options);
@@ -42,13 +44,18 @@ export class WsClient extends Client<WebSocket> {
 
   protected async open() {
     let socket: WebSocket;
+    const tls = typeof this.tls === "function" ? this.tls() : this.tls;
 
-    if (this.tls === undefined) {
+    if (tls === undefined) {
+      if (typeof WebSocket === "undefined") {
+        throw new SwarmError("failed", "FAILED", "websocket is unavailable");
+      }
+
       socket = new WebSocket(this.url);
     } else {
-      const tls = await import("./wsclient.tls.ts");
+      const tlsModule = await import("./wsclient.tls.ts");
 
-      if (tls.openTls === undefined) {
+      if (tlsModule.openTls === undefined) {
         throw new SwarmError(
           "rejected",
           "REJECTED",
@@ -56,7 +63,7 @@ export class WsClient extends Client<WebSocket> {
         );
       }
 
-      socket = await tls.openTls(this.url, this.tls);
+      socket = await tlsModule.openTls(this.url, tls);
     }
 
     this.socket = socket;

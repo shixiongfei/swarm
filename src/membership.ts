@@ -81,12 +81,12 @@ export class Membership {
       const record = this.peers.get(entry.id);
       const existing = record?.member;
       let host: string;
+      let addr: string;
 
       try {
-        host =
-          existing !== undefined && existing.addr === entry.addr
-            ? this.hostOf(existing)
-            : parseUrl(entry.addr).host;
+        const parsed = parseUrl(entry.addr);
+        host = parsed.host;
+        addr = parsed.address;
       } catch {
         continue;
       }
@@ -99,9 +99,9 @@ export class Membership {
         record.seen = now;
         record.host = host;
 
-        if (existing.addr !== entry.addr) {
+        if (existing.addr !== addr) {
           result.replaced.push(existing.addr);
-          existing.addr = entry.addr;
+          existing.addr = addr;
           existing.startup = entry.startup;
           existing.passive = entry.passive;
           result.ups.push(existing);
@@ -117,9 +117,11 @@ export class Membership {
         continue;
       }
 
-      this.peers.set(entry.id, { member: entry, seen: now, host });
-      result.ups.push(entry);
-      this.onUp(entry);
+      const member = { ...entry, addr };
+
+      this.peers.set(entry.id, { member, seen: now, host });
+      result.ups.push(member);
+      this.onUp(member);
     }
 
     this.schedule(now);
@@ -151,10 +153,11 @@ export class Membership {
   }
 
   upsertSelf(member: NodeMember) {
+    const addr = parseUrl(member.addr).address;
     const self =
       member.passive === undefined
-        ? { id: member.id, addr: member.addr, startup: member.startup }
-        : member;
+        ? { id: member.id, addr, startup: member.startup }
+        : { ...member, addr };
     const existing = this.peers.get(self.id);
 
     this.peers.set(self.id, {
