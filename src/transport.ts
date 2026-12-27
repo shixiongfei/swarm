@@ -14,6 +14,8 @@ import { cancelled, withTimeout } from "./timeout.ts";
 import { isLoopback, normalizePath, parseUrl } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
+import type { Server as HttpServer } from "node:http";
+import type { ServerOptions as HttpsServerOptions } from "node:https";
 import type { Server as NetServer, Socket as NetSocket } from "node:net";
 import type { Client } from "./client.ts";
 import type { StreamTarget } from "./streamclient.ts";
@@ -21,22 +23,39 @@ import type { WsClientOptions, WsTlsOptions } from "./wsclient.ts";
 import type { Server } from "./server.ts";
 import type { Link } from "./link.ts";
 import type { NodeLink } from "./nodelink.ts";
-import type { WsServerOptions } from "./wsserver.ts";
 import type { Epoch } from "./epoch.ts";
 
-export type WsListenOptions = WsServerOptions;
+export type WsListenOptions =
+  | {
+      path?: string;
+      backlog?: number;
+      tls?: HttpsServerOptions;
+      server?: never;
+    }
+  | {
+      path?: string;
+      server: HttpServer;
+      tls?: never;
+      backlog?: never;
+    };
 
-export type TcpListenOptions = {
-  backlog?: number;
-  server?: NetServer;
-};
+export type TcpListenOptions =
+  | { backlog?: number; server?: never }
+  | { server: NetServer; backlog?: never };
 
-export type ListenOptions = {
-  url?: string | URL;
-  advertise?: string | URL;
-  ws?: WsListenOptions;
-  tcp?: TcpListenOptions;
-};
+export type ListenOptions =
+  | {
+      url?: string | URL;
+      advertise?: string | URL;
+      ws?: WsListenOptions;
+      tcp?: never;
+    }
+  | {
+      url?: string | URL;
+      advertise?: string | URL;
+      tcp?: TcpListenOptions;
+      ws?: never;
+    };
 
 export type ConnectOptions = {
   url: string | URL;
@@ -576,6 +595,14 @@ export class Transport {
       tcpServer.events.on("error", (error) => this.onError(error));
 
       return tcpServer;
+    }
+
+    if (options.tcp !== undefined) {
+      throw new SwarmError(
+        "rejected",
+        "REJECTED",
+        "ws listen does not support tcp",
+      );
     }
 
     const { WsServer } = await import("./wsserver.ts");

@@ -5286,6 +5286,18 @@ describe("Node transport and mesh", () => {
 
     assert.equal(await consumer.call("math", "add", [1, 2]), 3);
 
+    await provider.listen({
+      url: `ws://127.0.0.1:${port}/second`,
+      advertise: `ws://127.0.0.1:${port}/`,
+      ws: { server: http },
+    });
+
+    const self = provider
+      .info()
+      .members.find((member) => member.id === provider.nodeId);
+
+    assert.equal(self?.addr, `ws://127.0.0.1:${port}`);
+
     consumer.close();
     provider.close();
 

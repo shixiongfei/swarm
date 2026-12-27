@@ -62,6 +62,7 @@ describe("parseUrl and address helpers", () => {
       host: "127.0.0.1",
       port: 9000,
       portOmitted: false,
+      pathOmitted: true,
       path: "/",
       origin: "tcp://127.0.0.1:9000",
       address: "tcp://127.0.0.1:9000",
@@ -73,6 +74,7 @@ describe("parseUrl and address helpers", () => {
       host: "example.com",
       port: 80,
       portOmitted: true,
+      pathOmitted: false,
       path: "/ws",
       origin: "ws://example.com:80",
       address: "ws://example.com:80/ws",
@@ -84,6 +86,7 @@ describe("parseUrl and address helpers", () => {
       host: "::1",
       port: 9443,
       portOmitted: false,
+      pathOmitted: false,
       path: "/a/b",
       origin: "wss://[::1]:9443",
       address: "wss://[::1]:9443/a/b",
@@ -108,6 +111,11 @@ describe("parseUrl and address helpers", () => {
       parseUrl("wss://example.com/a?x=1").origin,
       "wss://example.com:443",
     );
+    assert.equal(parseUrl("ws://example.com").pathOmitted, true);
+    assert.equal(parseUrl("ws://example.com?x=1").pathOmitted, true);
+    assert.equal(parseUrl("ws://example.com/").pathOmitted, false);
+    assert.equal(parseUrl(new URL("ws://example.com")).pathOmitted, true);
+    assert.equal(parseUrl(new URL("ws://example.com//")).pathOmitted, false);
   });
 
   test("parseUrl rejects malformed urls", () => {

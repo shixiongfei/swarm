@@ -17,6 +17,7 @@ export type ParsedUrl = {
   host: string;
   port: number;
   portOmitted: boolean;
+  pathOmitted: boolean;
   path: string;
   origin: string;
   address: string;
@@ -80,12 +81,25 @@ export function parseUrl(url: string | URL): ParsedUrl {
     host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
     port,
     portOmitted,
+    pathOmitted: pathOmitted(url),
     path,
     protocol: parsed.protocol === "tcp:" ? "tcp:" : "ws:",
     secure: parsed.protocol === "wss:",
     origin: `${parsed.protocol}//${parsed.hostname}:${port}`,
     address: `${parsed.protocol}//${parsed.hostname}:${port}${suffix}${parsed.search}`,
   };
+}
+
+function pathOmitted(url: string | URL) {
+  if (typeof url !== "string") {
+    return url.pathname === "/";
+  }
+
+  const rest = url.slice(url.indexOf("//") + 2);
+  const path = rest.indexOf("/");
+  const query = rest.indexOf("?");
+
+  return path === -1 || (query !== -1 && query < path);
 }
 
 export function normalizePath(path: string | undefined) {

@@ -276,7 +276,7 @@ describe("Transport", () => {
     );
   });
 
-  test("open rejects web socket options on a tcp url", async (t) => {
+  test("open rejects cross-family listen options", async (t) => {
     const { transport } = makeTransport();
 
     t.after(() => transport.dispose());
@@ -286,6 +286,13 @@ describe("Transport", () => {
       (err: SwarmError) =>
         err.kind === "rejected" &&
         err.message === "tcp listen does not support http",
+    );
+
+    await assert.rejects(
+      transport.open({ url: "ws://127.0.0.1:0", tcp: { backlog: 1 } }),
+      (err: SwarmError) =>
+        err.kind === "rejected" &&
+        err.message === "ws listen does not support tcp",
     );
   });
 

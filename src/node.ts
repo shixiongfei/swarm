@@ -618,8 +618,9 @@ export class Node {
         ? `[${advertised.host}]`
         : advertised.host;
 
-      const advertisedPath =
-        advertised.path !== "/" ? advertised.path : listenPath;
+      const advertisedPath = advertised.pathOmitted
+        ? listenPath
+        : advertised.path;
 
       const suffix =
         scheme === "tcp:" || advertisedPath === "/" ? "" : advertisedPath;
