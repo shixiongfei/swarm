@@ -24,12 +24,16 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { waitFor } from "./testutil.ts";
 import { createEpoch } from "./epoch.ts";
 import { UnixDiscovery } from "./unixdiscovery.ts";
-import { waitFor } from "./testutil.ts";
-import type { Socket } from "node:net";
+import type { DiscoveryEndpoint } from "./discovery.ts";
 
 const isWindows = process.platform === "win32";
+
+function markerName(nodeId: string) {
+  return `${nodeId}.sock`;
+}
 
 async function tempDir() {
   return mkdtemp(join(tmpdir(), "swarm-unix-"));
@@ -53,11 +57,11 @@ async function isEmpty(dir: string) {
 }
 
 describe("UnixDiscovery", () => {
-  test("links a pair of nodes exactly once", async (t) => {
+  test("announces fresh peer endpoints and skips its own marker", async (t) => {
     const dir = await tempDir();
     const a = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: "pair",
       secret: "",
       dir,
@@ -65,47 +69,54 @@ describe("UnixDiscovery", () => {
     });
     const b = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "1".repeat(16),
+      nodeId: "1".repeat(32),
       cluster: "pair",
       secret: "",
       dir,
       interval: 20,
     });
-    const sockets: Socket[] = [];
-
-    let accepts = 0;
-    let connects = 0;
+    let latestA: DiscoveryEndpoint[] = [];
+    let latestB: DiscoveryEndpoint[] = [];
 
     t.after(() => {
       a.close();
       b.close();
-
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-
       return rm(dir, { recursive: true, force: true });
     });
 
-    for (const discovery of [a, b]) {
-      discovery.events.on("accept", (socket) => {
-        accepts += 1;
-        sockets.push(socket);
-      });
-      discovery.events.on("connect", (socket) => {
-        connects += 1;
-        sockets.push(socket);
-      });
-    }
+    a.events.on("endpoints", (endpoints) => (latestA = endpoints));
+    b.events.on("endpoints", (endpoints) => (latestB = endpoints));
 
     await a.open();
     await b.open();
 
-    await waitFor(async () => accepts === 1 && connects === 1);
-    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    const markerA = join(dir, markerName("0".repeat(32)));
+    const markerB = join(dir, markerName("1".repeat(32)));
 
-    assert.equal(accepts, 1);
-    assert.equal(connects, 1);
+    await waitFor(
+      () =>
+        latestA.some((endpoint) => endpoint.addr === markerB) &&
+        latestB.some((endpoint) => endpoint.addr === markerA),
+    );
+
+    assert.equal(
+      latestA.some((endpoint) => endpoint.addr === markerA),
+      false,
+    );
+    assert.equal(
+      latestB.some((endpoint) => endpoint.addr === markerB),
+      false,
+    );
+
+    const peerA = latestB.find((endpoint) => endpoint.addr === markerA);
+    const peerB = latestA.find((endpoint) => endpoint.addr === markerB);
+
+    assert.equal(peerA?.nodeId, "0".repeat(32));
+    assert.equal(peerB?.nodeId, "1".repeat(32));
+    assert.equal(typeof peerA?.target, "string");
+    assert.equal(typeof peerB?.target, "string");
+    assert.equal(latestA.length, 1);
+    assert.equal(latestB.length, 1);
   });
 
   test("removes its socket file on close but keeps a given directory", async (t) => {
@@ -113,7 +124,7 @@ describe("UnixDiscovery", () => {
     const dir = join(root, "cluster");
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: "close",
       secret: "",
       dir,
@@ -145,23 +156,26 @@ describe("UnixDiscovery", () => {
     assert.equal(await exists(dir), true);
   });
 
-  test("keeps markers that are not stale yet even though every dial fails", async (t) => {
+  test("announces markers that are not stale yet and keeps them", async (t) => {
     const dir = await tempDir();
-    const fresh = join(dir, `${"e".repeat(16)}.sock`);
-    const recent = join(dir, `${"f".repeat(16)}.sock`);
+    const fresh = join(dir, markerName("e".repeat(32)));
+    const recent = join(dir, markerName("f".repeat(32)));
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: "fresh",
       secret: "",
       dir,
       interval: 20,
     });
+    let latest: DiscoveryEndpoint[] = [];
 
     t.after(() => {
       discovery.close();
       return rm(dir, { recursive: true, force: true });
     });
+
+    discovery.events.on("endpoints", (endpoints) => (latest = endpoints));
 
     await writeFile(fresh, "");
     await writeFile(recent, "");
@@ -170,45 +184,21 @@ describe("UnixDiscovery", () => {
 
     await utimes(recent, past, past);
     await discovery.open();
-    await delay(300);
+    await waitFor(
+      () =>
+        latest.some((endpoint) => endpoint.addr === fresh) &&
+        latest.some((endpoint) => endpoint.addr === recent),
+    );
 
     assert.equal(await exists(fresh), true);
     assert.equal(await exists(recent), true);
-  });
-
-  test("keeps a stale endpoint until three connections fail", async (t) => {
-    const dir = await tempDir();
-    const peer = join(dir, `${"f".repeat(16)}.sock`);
-    const discovery = new UnixDiscovery({
-      epoch: createEpoch(),
-      nodeId: "0".repeat(16),
-      cluster: "single-failure",
-      secret: "",
-      dir,
-      interval: 60000,
-    });
-
-    t.after(() => {
-      discovery.close();
-      return rm(dir, { recursive: true, force: true });
-    });
-
-    await writeFile(peer, "");
-
-    const past = new Date(Date.now() - 3600000);
-
-    await utimes(peer, past, past);
-    await discovery.open();
-    await delay(200);
-
-    assert.equal(await exists(peer), true);
   });
 
   test("refreshes its own marker so peers never reap a live node", async (t) => {
     const dir = await tempDir();
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: "refresh",
       secret: "",
       dir,
@@ -222,7 +212,7 @@ describe("UnixDiscovery", () => {
 
     await discovery.open();
 
-    const marker = join(dir, `${"0".repeat(16)}.sock`);
+    const marker = join(dir, markerName("0".repeat(32)));
     const past = new Date(Date.now() - 60000);
 
     await utimes(marker, past, past);
@@ -235,7 +225,7 @@ describe("UnixDiscovery", () => {
   test("scales the stale threshold with the scan interval", () => {
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: "scale",
       secret: "",
       interval: 60000,
@@ -245,22 +235,25 @@ describe("UnixDiscovery", () => {
     assert.ok(probe.staleAfter >= 60000 * 3);
   });
 
-  test("reaps an endpoint left by a dead peer", async (t) => {
+  test("skips a stale marker without removing it and recovers when refreshed", async (t) => {
     const dir = await tempDir();
-    const stale = join(dir, `${"f".repeat(16)}.sock`);
+    const stale = join(dir, markerName("f".repeat(32)));
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: "reap",
       secret: "",
       dir,
       interval: 20,
     });
+    let latest: DiscoveryEndpoint[] = [];
 
     t.after(() => {
       discovery.close();
       return rm(dir, { recursive: true, force: true });
     });
+
+    discovery.events.on("endpoints", (endpoints) => (latest = endpoints));
 
     await writeFile(stale, "");
 
@@ -268,9 +261,19 @@ describe("UnixDiscovery", () => {
 
     await utimes(stale, past, past);
     await discovery.open();
-    await waitFor(async () => !(await exists(stale)));
 
-    assert.equal(await exists(stale), false);
+    assert.equal(
+      latest.some((endpoint) => endpoint.addr === stale),
+      false,
+    );
+    assert.equal(await exists(stale), true);
+
+    const now = new Date();
+
+    await utimes(stale, now, now);
+    await waitFor(() => latest.some((endpoint) => endpoint.addr === stale));
+
+    assert.equal(await exists(stale), true);
   });
 
   test(
@@ -278,7 +281,7 @@ describe("UnixDiscovery", () => {
     { skip: isWindows },
     async (t) => {
       const dir = await tempDir();
-      const marker = join(dir, `${"0".repeat(16)}.sock`);
+      const marker = join(dir, markerName("0".repeat(32)));
       const parked = join(dir, "parked");
       const server = createServer();
 
@@ -298,7 +301,7 @@ describe("UnixDiscovery", () => {
 
       const discovery = new UnixDiscovery({
         epoch: createEpoch(),
-        nodeId: "0".repeat(16),
+        nodeId: "0".repeat(32),
         cluster: "reclaim",
         secret: "",
         dir,
@@ -319,7 +322,7 @@ describe("UnixDiscovery", () => {
   test("derives a private directory from the cluster", async (t) => {
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "0".repeat(16),
+      nodeId: "0".repeat(32),
       cluster: `dir-${Date.now()}`,
       secret: "",
       interval: 1000,
@@ -349,7 +352,7 @@ describe("UnixDiscovery", () => {
       const dir = await tempDir();
       const discovery = new UnixDiscovery({
         epoch: createEpoch(),
-        nodeId: "0".repeat(16),
+        nodeId: "0".repeat(32),
         cluster: "pipe",
         secret: "",
         dir,
@@ -372,58 +375,44 @@ describe("UnixDiscovery", () => {
     },
   );
 
-  test(
-    "close during scan stops it from dialing discovered peers",
-    { skip: isWindows },
-    async (t) => {
-      const dir = await tempDir();
-      const peer = join(dir, `${"f".repeat(16)}.sock`);
-      let connections = 0;
-      const server = createServer((socket) => {
-        connections += 1;
-        socket.destroy();
-      });
+  test("close during scan stops it from announcing endpoints", async (t) => {
+    const dir = await tempDir();
+    const peer = join(dir, markerName("f".repeat(32)));
+    const discovery = new UnixDiscovery({
+      epoch: createEpoch(),
+      nodeId: "0".repeat(32),
+      cluster: "scan-race",
+      secret: "",
+      dir,
+      interval: 60000,
+    });
+    let announced = 0;
 
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(peer, () => {
-          server.off("error", reject);
-          resolve();
-        });
-      });
+    discovery.events.on("endpoints", () => (announced += 1));
+    await writeFile(peer, "");
 
-      const discovery = new UnixDiscovery({
-        epoch: createEpoch(),
-        nodeId: "0".repeat(16),
-        cluster: "scan-race",
-        secret: "",
-        dir,
-        interval: 60000,
-      });
-      const probe = discovery as unknown as { scan: () => Promise<void> };
+    const probe = discovery as unknown as { scan: () => Promise<void> };
 
-      t.after(async () => {
-        discovery.close();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        await rm(dir, { recursive: true, force: true });
-      });
-
-      const scanning = probe.scan();
-
+    t.after(async () => {
       discovery.close();
-      await scanning;
-      await delay(100);
+      await rm(dir, { recursive: true, force: true });
+    });
 
-      assert.equal(connections, 0);
-    },
-  );
+    const scanning = probe.scan();
+
+    discovery.close();
+    await scanning;
+    await delay(100);
+
+    assert.equal(announced, 0);
+  });
 
   test("leaves nothing behind when closed during open", async (t) => {
     const dir = await tempDir();
     const lateDir = await tempDir();
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "f".repeat(16),
+      nodeId: "f".repeat(32),
       cluster: "race",
       secret: "",
       dir,
@@ -431,7 +420,7 @@ describe("UnixDiscovery", () => {
     });
     const late = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "e".repeat(16),
+      nodeId: "e".repeat(32),
       cluster: "race",
       secret: "",
       dir: lateDir,
@@ -486,7 +475,7 @@ describe("UnixDiscovery", () => {
     const errors: unknown[] = [];
     const discovery = new UnixDiscovery({
       epoch: createEpoch(),
-      nodeId: "node-a",
+      nodeId: "a".repeat(32),
       cluster: "unix",
       secret: "",
       dir,

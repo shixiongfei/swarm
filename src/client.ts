@@ -21,7 +21,6 @@ export type ClientEvents<S = any> = {
 };
 
 export type ClientOptions = {
-  reconnect?: boolean;
   retryDelay?: number;
   maxRetryDelay?: number;
   connectTimeout?: number;
@@ -38,7 +37,6 @@ export abstract class Client<S = any> {
 
   socket: S | undefined;
 
-  private readonly reconnectEnabled: boolean;
   private readonly retryDelay: number;
   private readonly maxRetryDelay: number;
   private readonly connectTimeout: number;
@@ -55,7 +53,6 @@ export abstract class Client<S = any> {
 
   constructor(epoch: Epoch, options?: ClientOptions) {
     this.epoch = epoch;
-    this.reconnectEnabled = options?.reconnect ?? true;
     this.retryDelay = options?.retryDelay ?? 1000;
     this.maxRetryDelay = options?.maxRetryDelay ?? 30000;
     this.connectTimeout = options?.connectTimeout ?? defaultConnectTimeout;
@@ -228,11 +225,7 @@ export abstract class Client<S = any> {
   protected abstract destroy(socket: S): void;
 
   private scheduleReconnect() {
-    if (
-      !this.epoch.live ||
-      !this.reconnectEnabled ||
-      this.timer !== undefined
-    ) {
+    if (!this.epoch.live || this.timer !== undefined) {
       return;
     }
 

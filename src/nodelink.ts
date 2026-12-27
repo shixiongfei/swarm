@@ -29,6 +29,7 @@ type NodeLinkEvents = {
   open: (peerId: string) => void;
   peers: (members: PeerEntry[]) => void;
   peersGone: (ids: string[]) => void;
+  alive: () => void;
   down: (instance: Instance, direct: boolean) => void;
   bye: () => void;
   drop: (error: SwarmError) => void;
@@ -360,6 +361,8 @@ export class NodeLink {
 
       case "ping":
         if (this.peer !== undefined && message.from === this.peer) {
+          this.events.emit("alive");
+
           try {
             this.write(() =>
               this.link.send(frame({ t: "pong", from: this.link.nodeId })),
@@ -371,17 +374,17 @@ export class NodeLink {
         return;
 
       case "pong":
-        if (
-          this.peer !== undefined &&
-          message.from === this.peer &&
-          this.pingAt !== undefined
-        ) {
-          const sample = Date.now() - this.pingAt;
+        if (this.peer !== undefined && message.from === this.peer) {
+          this.events.emit("alive");
 
-          this.rtt =
-            this.rtt === undefined ? sample : (this.rtt * 3 + sample) / 4;
+          if (this.pingAt !== undefined) {
+            const sample = Date.now() - this.pingAt;
 
-          this.pingAt = undefined;
+            this.rtt =
+              this.rtt === undefined ? sample : (this.rtt * 3 + sample) / 4;
+
+            this.pingAt = undefined;
+          }
         }
         return;
 

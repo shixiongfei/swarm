@@ -21,7 +21,9 @@ import { SwarmError } from "./errors.ts";
 import type { Client } from "./client.ts";
 import type { Envelope } from "./envelope.ts";
 import type { Link } from "./link.ts";
+import type { NodeLink } from "./nodelink.ts";
 import type { WsClientOptions } from "./wsclient.ts";
+import type { DialTarget } from "./transport.ts";
 import type { Socket, AddressInfo } from "node:net";
 
 type Attach = {
@@ -47,6 +49,8 @@ function makeTransport(dialTtl = 60000) {
       } else {
         attaches.push({ link, expected, addr });
       }
+
+      return link as unknown as NodeLink;
     },
     onError: (error) => errors.push(error as Error),
   });
@@ -56,17 +60,46 @@ function makeTransport(dialTtl = 60000) {
 
 type FakeClient = Client & { connectCount: number; closeCount: number };
 
-function fakeClient(): FakeClient {
+type FakeLink = Link & { close: () => void };
+
+function fakeLink(): FakeLink {
+  const listeners: Array<() => void> = [];
+
+  return {
+    events: {
+      on: (event: string, listener: () => void) => {
+        if (event === "close") {
+          listeners.push(listener);
+        }
+      },
+    },
+    close() {
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    },
+  } as unknown as FakeLink;
+}
+
+function fakeClient(online: () => void): FakeClient {
+  let connected = false;
   const client = {
     connectCount: 0,
     closeCount: 0,
     events: { on: () => {} },
     connect() {
       client.connectCount += 1;
+
+      if (!connected) {
+        connected = true;
+        online();
+      }
+
       return Promise.resolve(client);
     },
     close() {
       client.closeCount += 1;
+      connected = false;
     },
   };
 
@@ -74,10 +107,14 @@ function fakeClient(): FakeClient {
 }
 
 type CreateClient = (
-  url: string | URL,
+  target: DialTarget,
   options: WsClientOptions | undefined,
   onLink: (link: Link) => void,
 ) => Promise<Client>;
+
+function targetUrl(target: DialTarget) {
+  return "url" in target ? String(target.url) : target.path;
+}
 
 function stubCreate(transport: Transport, create: CreateClient) {
   (
@@ -92,9 +129,9 @@ function dialTransport(dialTtl = 60000) {
   const created: string[] = [];
   const clients: FakeClient[] = [];
 
-  stubCreate(transport, (url) => {
-    created.push(String(url));
-    const client = fakeClient();
+  stubCreate(transport, (target, _options, onLink) => {
+    created.push(targetUrl(target));
+    const client = fakeClient(() => onLink(fakeLink()));
     clients.push(client);
     return Promise.resolve(client as unknown as Client);
   });
@@ -294,12 +331,15 @@ describe("Transport", () => {
       hub.transport.dispose();
     });
 
-    await peer.transport.connect({ url: `tcp://127.0.0.1:${server.port}` });
+    const url = `tcp://127.0.0.1:${server.port}`;
+
+    await peer.transport.connect({ url });
 
     await waitFor(() => hub.joins.length === 1);
     assert.equal(peer.attaches.length, 1);
     assert.equal(peer.attaches[0].expected, undefined);
-    assert.equal(peer.attaches[0].addr, `tcp://127.0.0.1:${server.port}`);
+    assert.equal(peer.attaches[0].addr, url);
+    assert.equal(peer.transport.ownerOf(url), "connect");
   });
 
   test("a client that was never adopted does not block connect", async (t) => {
@@ -307,7 +347,7 @@ describe("Transport", () => {
     const peer = makeTransport();
     const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
     const url = `tcp://127.0.0.1:${server.port}`;
-    const abandoned = await peer.transport.createClient(url, undefined, () => {});
+    const abandoned = await peer.transport.createClient({ url }, undefined, () => {});
 
     t.after(() => {
       closeLinks(
@@ -467,6 +507,7 @@ describe("Transport", () => {
       link: ({ link }) => {
         joins.push(link);
         link.events.on("envelope", (message) => frames.push(message));
+        return link as unknown as NodeLink;
       },
       onError: () => {},
     });
@@ -518,6 +559,7 @@ describe("Transport", () => {
 
     assert.equal(peer.attaches.length, 1);
     assert.equal(peer.attaches[0].expected, "peer-7");
+    assert.equal(peer.transport.ownerOf(url), "auto");
   });
 });
 
@@ -530,15 +572,17 @@ describe("Transport dials", () => {
 
     t.after(() => transport.dispose());
 
-    stubCreate(transport, (url) => {
-      created.push(String(url));
+    stubCreate(transport, (target, _options, onLink) => {
+      created.push(targetUrl(target));
 
       if (!failed) {
         failed = true;
         return Promise.reject(new Error("boom"));
       }
 
-      return Promise.resolve(fakeClient() as unknown as Client);
+      return Promise.resolve(
+        fakeClient(() => onLink(fakeLink())) as unknown as Client,
+      );
     });
 
     await transport.dial(addr)?.pending?.catch(() => {});
@@ -592,13 +636,17 @@ describe("Transport dials", () => {
   test("a stale create never takes over the dial that replaced it", async (t) => {
     const { transport } = makeTransport();
     const addr = "tcp://10.0.0.9:9";
-    const pending: Array<(client: Client) => void> = [];
+    const pending: Array<{
+      resolve: (client: Client) => void;
+      onLink: (link: Link) => void;
+    }> = [];
 
     t.after(() => transport.dispose());
 
     stubCreate(
       transport,
-      () => new Promise<Client>((resolve) => pending.push(resolve)),
+      (_target, _options, onLink) =>
+        new Promise<Client>((resolve) => pending.push({ resolve, onLink })),
     );
 
     const first = transport.dial(addr);
@@ -608,13 +656,13 @@ describe("Transport dials", () => {
 
     const second = transport.dial(addr);
     assert.ok(second);
-    const stale = fakeClient();
-    const fresh = fakeClient();
+    const stale = fakeClient(() => pending[0].onLink(fakeLink()));
+    const fresh = fakeClient(() => pending[1].onLink(fakeLink()));
 
-    pending[0](stale as unknown as Client);
+    pending[0].resolve(stale as unknown as Client);
     await first.pending?.catch(() => {});
 
-    pending[1](fresh as unknown as Client);
+    pending[1].resolve(fresh as unknown as Client);
     await second.pending;
 
     const record = (

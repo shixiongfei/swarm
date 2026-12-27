@@ -269,7 +269,6 @@ server.events.on("online", () => {
 await server.listen();
 
 const client = new WsClient(\`ws://127.0.0.1:\${server.port}\`, createEpoch(), {
-  reconnect: false,
 });
 
 await client.connect();

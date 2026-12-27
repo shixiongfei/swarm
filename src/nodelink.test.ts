@@ -991,6 +991,10 @@ describe("NodeLink", () => {
       handshakeTimeout: 15000,
     });
 
+    let alive = 0;
+
+    nodeLink.events.on("alive", () => (alive += 1));
+
     t.after(() => {
       nodeLink.close();
       local.close();
@@ -1013,6 +1017,7 @@ describe("NodeLink", () => {
 
     link.events.emit("envelope", { t: "ping", from: "peer-node" });
 
+    assert.equal(alive, 1);
     assert.deepEqual(
       link.sent.find((message) => message.t === "pong"),
       { t: "pong", from: "stub-node" },
@@ -1020,6 +1025,7 @@ describe("NodeLink", () => {
 
     link.events.emit("envelope", { t: "pong", from: "peer-node" });
 
+    assert.equal(alive, 2);
     assert.ok(Number.isFinite(nodeLink.latency));
   });
 

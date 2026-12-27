@@ -15,7 +15,7 @@
   "sideEffects": false,
   "browser": {
     "./dist/multicast.js": false,
-    "./dist/tcpclient.js": false,
+    "./dist/streamclient.js": false,
     "./dist/tcpserver.js": false,
     "./dist/unixdiscovery.js": false,
     "./dist/wsclient.tls.js": false,

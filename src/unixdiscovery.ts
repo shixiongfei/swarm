@@ -20,18 +20,22 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { connect, createServer } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { eventlite } from "eventlite.js";
 import { rethrowAsync } from "./events.ts";
+import { isPassiveMode } from "./envelope.ts";
 import type { Socket } from "node:net";
+import type { DiscoveryEndpoint } from "./discovery.ts";
+import type { PassiveMode } from "./envelope.ts";
 import type { Epoch } from "./epoch.ts";
 
 export type UnixDiscoveryConfig = {
   nodeId: string;
   cluster: string;
   secret: string;
+  passive?: PassiveMode;
   dir?: string;
   interval?: number;
   epoch: Epoch;
@@ -40,15 +44,13 @@ export type UnixDiscoveryConfig = {
 
 export type UnixDiscoveryEvents = {
   accept: (socket: Socket) => void;
-  connect: (socket: Socket, path: string) => void;
+  endpoints: (endpoints: DiscoveryEndpoint[]) => void;
   error: (error: Error) => void;
 };
 
 const defaultInterval = 3000;
 const staleTicks = 4;
 const minStaleAfter = 30000;
-const maxStaleFailures = 3;
-const keyLength = 16;
 const dirMode = 0o700;
 const socketMode = 0o600;
 const suffix = ".sock";
@@ -65,12 +67,10 @@ export class UnixDiscovery {
   private readonly ownsDir: boolean;
   private readonly onError: (error: unknown) => void;
   private readonly pipe: string;
-  private readonly key: string;
+  private readonly marker: string;
   private readonly interval: number;
   private readonly staleAfter: number;
   private readonly server = createServer((socket) => this.onAccept(socket));
-  private readonly dials = new Map<string, Socket>();
-  private readonly failures = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private path: string | undefined;
   private readonly epoch: Epoch;
@@ -81,7 +81,9 @@ export class UnixDiscovery {
     this.dir = config.dir ?? join(tmpdir(), "swarm", hash);
     this.ownsDir = config.dir === undefined;
     this.pipe = isWindows ? `${pipePrefix}-${hash}-` : "";
-    this.key = config.nodeId.slice(0, keyLength);
+    this.marker = `${config.nodeId}${
+      config.passive === undefined ? "" : `.${config.passive}`
+    }${suffix}`;
     this.interval = config.interval ?? defaultInterval;
     this.staleAfter = Math.max(this.interval * staleTicks, minStaleAfter);
     this.onError = config.onError ?? rethrowAsync;
@@ -103,8 +105,8 @@ export class UnixDiscovery {
 
     await mkdir(this.dir, { recursive: true, mode: dirMode });
 
-    const marker = join(this.dir, `${this.key}${suffix}`);
-    const endpoint = isWindows ? `${this.pipe}${this.key}` : marker;
+    const marker = join(this.dir, this.marker);
+    const endpoint = this.endpoint(marker);
 
     if (!isWindows) {
       await unlink(marker).catch(ignore);
@@ -157,13 +159,6 @@ export class UnixDiscovery {
       this.timer = undefined;
     }
 
-    for (const socket of this.dials.values()) {
-      socket.destroy();
-    }
-
-    this.dials.clear();
-    this.failures.clear();
-
     if (this.server.listening) {
       this.server.close();
     }
@@ -213,55 +208,59 @@ export class UnixDiscovery {
       return;
     }
 
-    const seen = new Set<string>();
+    const endpoints: DiscoveryEndpoint[] = [];
 
     for (const name of names) {
       if (!name.endsWith(suffix)) {
         continue;
       }
 
-      if (this.key >= name.slice(0, -suffix.length)) {
+      if (name === this.marker) {
         continue;
       }
 
-      const path = join(this.dir, name);
+      const stem = name.slice(0, -suffix.length);
+      const dot = stem.indexOf(".");
+      let nodeId = stem;
+      let passive: PassiveMode | undefined;
 
-      seen.add(path);
+      if (dot >= 0) {
+        const role = stem.slice(dot + 1);
 
-      if (this.dials.has(path)) {
+        if (!isPassiveMode(role)) {
+          continue;
+        }
+
+        nodeId = stem.slice(0, dot);
+        passive = role;
+      }
+
+      const marker = join(this.dir, name);
+      let mtime: number;
+
+      try {
+        mtime = (await stat(marker)).mtimeMs;
+      } catch {
         continue;
       }
 
-      this.dial(path);
-    }
-
-    for (const path of this.failures.keys()) {
-      if (!seen.has(path)) {
-        this.failures.delete(path);
+      if (Date.now() - mtime >= this.staleAfter) {
+        continue;
       }
+
+      endpoints.push({
+        addr: marker,
+        target: this.endpoint(marker),
+        nodeId,
+        passive,
+      });
     }
-  }
 
-  private async reap(path: string) {
-    let mtime: number;
-
-    try {
-      mtime = (await stat(path)).mtimeMs;
-    } catch {
+    if (!this.epoch.live) {
       return;
     }
 
-    if (Date.now() - mtime < this.staleAfter) {
-      return;
-    }
-
-    try {
-      await unlink(path);
-    } catch {
-      return;
-    }
-
-    this.failures.delete(path);
+    this.events.emit("endpoints", endpoints);
   }
 
   private endpoint(path: string) {
@@ -270,62 +269,6 @@ export class UnixDiscovery {
     }
 
     return `${this.pipe}${basename(path).slice(0, -suffix.length)}`;
-  }
-
-  private dial(path: string) {
-    if (!this.epoch.live) {
-      return;
-    }
-
-    const socket = connect(this.endpoint(path));
-
-    this.dials.set(path, socket);
-
-    const forget = () => {
-      if (this.dials.get(path) === socket) {
-        this.dials.delete(path);
-      }
-    };
-
-    const onError = (error: NodeJS.ErrnoException) => {
-      forget();
-      socket.destroy();
-
-      if (
-        error.code !== "ECONNREFUSED" &&
-        error.code !== "ENOTSOCK" &&
-        error.code !== "ENOENT"
-      ) {
-        this.events.emit("error", error);
-        return;
-      }
-
-      const previous = this.failures.get(path);
-      const failures = previous === undefined ? 1 : previous + 1;
-
-      this.failures.set(path, failures);
-
-      if (failures < maxStaleFailures) {
-        return;
-      }
-
-      void this.reap(path);
-    };
-
-    socket.once("error", onError);
-    socket.once("close", forget);
-    socket.once("connect", () => {
-      socket.off("error", onError);
-      this.failures.delete(path);
-
-      if (!this.epoch.live) {
-        forget();
-        socket.destroy();
-        return;
-      }
-
-      this.events.emit("connect", socket, path);
-    });
   }
 }
 

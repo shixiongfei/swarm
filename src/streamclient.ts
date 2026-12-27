@@ -1,5 +1,5 @@
 /*
- * tcpclient.ts
+ * streamclient.ts
  *
  * Copyright (c) 2026 Xiongfei Shi
  *
@@ -16,18 +16,15 @@ import type { ClientOptions } from "./client.ts";
 import type { Epoch } from "./epoch.ts";
 import type { Socket } from "node:net";
 
-export class TcpClient extends Client<Socket> {
-  private readonly binding: { host: string; port: number };
+export type StreamTarget = { host: string; port: number } | { path: string };
 
-  constructor(
-    host: string,
-    port: number,
-    epoch: Epoch,
-    options?: ClientOptions,
-  ) {
+export class StreamClient extends Client<Socket> {
+  private readonly binding: StreamTarget;
+
+  constructor(binding: StreamTarget, epoch: Epoch, options?: ClientOptions) {
     super(epoch, options);
 
-    this.binding = { host, port };
+    this.binding = binding;
   }
 
   protected open() {

@@ -22,14 +22,12 @@ function makeMembership(overrides: Partial<MembershipOptions> = {}) {
   const down: NodeMember[] = [];
   const reasons: Array<"forget" | "expire"> = [];
   const replaced: string[] = [];
-  const linked = new Set<string>();
   let broadcasts = 0;
 
   const membership = new Membership({
     epoch: createEpoch(),
     id: "self",
     memberTtl: 60000,
-    linked: () => linked,
     broadcast: () => {
       broadcasts += 1;
     },
@@ -53,7 +51,6 @@ function makeMembership(overrides: Partial<MembershipOptions> = {}) {
     down,
     reasons,
     replaced,
-    linked,
     broadcasts: () => broadcasts,
     learn,
   };
@@ -153,6 +150,26 @@ describe("Membership", () => {
     learn([remote], true);
 
     assert.deepEqual(membership.members(), [remote]);
+
+    t.mock.timers.tick(20);
+    membership.touch(remote.id);
+    t.mock.timers.tick(10);
+
+    assert.deepEqual(membership.members(), [remote]);
+
+    t.mock.timers.tick(20);
+
+    assert.deepEqual(membership.members(), []);
+
+    membership.leave(remote.id);
+    assert.deepEqual(learn([remote], true).ups, []);
+
+    t.mock.timers.tick(29);
+    assert.deepEqual(learn([remote], true).ups, []);
+
+    t.mock.timers.tick(1);
+    assert.deepEqual(learn([remote], true).ups, [remote]);
+    assert.deepEqual(membership.members(), [remote]);
   });
 
   test("refreshes freshness when the link closes", (t) => {
@@ -177,13 +194,13 @@ describe("Membership", () => {
     assert.deepEqual(membership.members(), []);
   });
 
-  test("forgetByLink forgets the member and suppresses gossip", (t) => {
+  test("depart forgets the member and suppresses gossip", (t) => {
     const { membership, down, reasons } = makeMembership();
 
     t.after(() => membership.close());
 
     membership.learn([remote], true);
-    membership.forgetByLink(remote.id);
+    membership.depart(remote.id);
 
     assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
@@ -204,7 +221,7 @@ describe("Membership", () => {
     assert.deepEqual(reasons, ["forget"]);
   });
 
-  test("leaving and bye suppress repeat gossip, a mismatch forget does not", (t) => {
+  test("leave and bye suppress repeat gossip until admitted, a mismatch forget does not", (t) => {
     for (const remove of ["leave", "bye", "mismatch"] as const) {
       const { membership, learn } = makeMembership();
 
@@ -215,7 +232,7 @@ describe("Membership", () => {
       if (remove === "leave") {
         membership.leave(remote.id);
       } else if (remove === "bye") {
-        membership.forgetByLink(remote.id);
+        membership.depart(remote.id);
       } else {
         membership.forget(remote.id);
       }
@@ -225,15 +242,24 @@ describe("Membership", () => {
       if (remove === "mismatch") {
         assert.deepEqual(membership.members(), [remote], remove);
         assert.deepEqual(ups, [remote], remove);
-      } else {
-        assert.deepEqual(membership.members(), [], remove);
-        assert.deepEqual(ups, [], remove);
-
-        membership.linkUp(remote.id);
-        learn([remote], true);
-
-        assert.deepEqual(membership.members(), [remote], remove);
+        continue;
       }
+
+      assert.deepEqual(membership.members(), [], remove);
+      assert.deepEqual(ups, [], remove);
+
+      membership.linkUp(remote.id);
+
+      if (remove === "leave") {
+        assert.deepEqual(learn([remote], true).ups, [], remove);
+        assert.deepEqual(membership.members(), [], remove);
+
+        membership.admit(remote.id);
+      }
+
+      learn([remote], true);
+
+      assert.deepEqual(membership.members(), [remote], remove);
     }
   });
 

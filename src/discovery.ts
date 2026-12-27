@@ -12,7 +12,7 @@
 import { SwarmError, messageOf } from "./errors.ts";
 import { isTimeout } from "./timeout.ts";
 import type { Socket } from "node:net";
-import type { PeerEntry } from "./envelope.ts";
+import type { PassiveMode, PeerEntry } from "./envelope.ts";
 import type { Multicast, MulticastOptions } from "./multicast.ts";
 import type { UnixDiscovery } from "./unixdiscovery.ts";
 import type { Epoch } from "./epoch.ts";
@@ -22,16 +22,25 @@ export type DiscoveryOptions = {
   interval?: number;
 };
 
+export type DiscoveryEndpoint = {
+  addr: string;
+  target: string;
+  nodeId: string;
+  passive?: PassiveMode;
+};
+
 export type DiscoveryHostOptions = {
   epoch: Epoch;
   nodeId: string;
   cluster: string;
   secret: string;
+  passive?: PassiveMode;
   multicast?: MulticastOptions;
   discovery?: boolean | DiscoveryOptions;
   learn: (entries: PeerEntry[], local: boolean) => void;
   self: () => PeerEntry[];
-  stream: (socket: Socket, inbound: boolean, addr?: string) => void;
+  accept: (socket: Socket) => void;
+  endpoints: (endpoints: DiscoveryEndpoint[]) => void;
   onError: (error: unknown) => void;
   onReady: (directory: string) => void;
 };
@@ -40,12 +49,14 @@ export class Discovery {
   private readonly nodeId: string;
   private readonly cluster: string;
   private readonly secret: string;
+  private readonly passive: PassiveMode | undefined;
   private readonly multicastConfig: MulticastOptions | undefined;
   private readonly config: DiscoveryOptions | undefined;
   private readonly epoch: Epoch;
   private readonly learn: DiscoveryHostOptions["learn"];
   private readonly self: DiscoveryHostOptions["self"];
-  private readonly stream: DiscoveryHostOptions["stream"];
+  private readonly accept: DiscoveryHostOptions["accept"];
+  private readonly endpoints: DiscoveryHostOptions["endpoints"];
   private readonly onError: DiscoveryHostOptions["onError"];
   private readonly onReady: DiscoveryHostOptions["onReady"];
   private multicast: Multicast | undefined;
@@ -56,6 +67,7 @@ export class Discovery {
     this.nodeId = options.nodeId;
     this.cluster = options.cluster;
     this.secret = options.secret;
+    this.passive = options.passive;
     this.multicastConfig = options.multicast;
     this.config =
       options.discovery === undefined || options.discovery === false
@@ -69,7 +81,8 @@ export class Discovery {
 
     this.learn = options.learn;
     this.self = options.self;
-    this.stream = options.stream;
+    this.accept = options.accept;
+    this.endpoints = options.endpoints;
     this.onError = options.onError;
     this.onReady = options.onReady;
   }
@@ -164,16 +177,17 @@ export class Discovery {
         nodeId: this.nodeId,
         cluster: this.cluster,
         secret: this.secret,
+        passive: this.passive,
         dir: options.dir,
         interval: options.interval,
         onError: this.onError,
       });
 
       discovery.events.on("accept", (socket) => {
-        this.stream(socket, true);
+        this.accept(socket);
       });
-      discovery.events.on("connect", (socket, path) => {
-        this.stream(socket, false, path);
+      discovery.events.on("endpoints", (endpoints) => {
+        this.endpoints(endpoints);
       });
       discovery.events.on("error", (error) => this.onError(error));
 

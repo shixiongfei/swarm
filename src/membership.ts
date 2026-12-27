@@ -32,7 +32,6 @@ export type MembershipOptions = {
   epoch: Epoch;
   id: string;
   memberTtl: number;
-  linked: () => Set<string>;
   broadcast: (ups: NodeMember[], downs: string[]) => void;
   onUp: (member: NodeMember) => void;
   onDown: (member: NodeMember, reason: "forget" | "expire") => void;
@@ -41,9 +40,9 @@ export type MembershipOptions = {
 export class Membership {
   private readonly peers = new Map<string, PeerRecord>();
   private readonly departed = new Map<string, number>();
+  private readonly excluded = new Map<string, number>();
   private readonly id: string;
   private readonly memberTtl: number;
-  private readonly linked: MembershipOptions["linked"];
   private readonly broadcast: MembershipOptions["broadcast"];
   private readonly onUp: MembershipOptions["onUp"];
   private readonly onDown: MembershipOptions["onDown"];
@@ -54,7 +53,6 @@ export class Membership {
     this.epoch = options.epoch;
     this.id = options.id;
     this.memberTtl = options.memberTtl;
-    this.linked = options.linked;
     this.broadcast = options.broadcast;
     this.onUp = options.onUp;
     this.onDown = options.onDown;
@@ -73,14 +71,11 @@ export class Membership {
         continue;
       }
 
-      const gone = this.departed.get(entry.id);
-
-      if (gone !== undefined) {
-        if (gone > now) {
-          continue;
-        }
-
-        this.departed.delete(entry.id);
+      if (
+        this.blocked(this.departed, entry.id, now) ||
+        this.blocked(this.excluded, entry.id, now)
+      ) {
+        continue;
       }
 
       const record = this.peers.get(entry.id);
@@ -138,6 +133,21 @@ export class Membership {
 
   linkUp(peer: string) {
     this.departed.delete(peer);
+    this.refresh(peer);
+  }
+
+  admit(peer: string) {
+    this.departed.delete(peer);
+    this.excluded.delete(peer);
+    this.refresh(peer);
+  }
+
+  touch(peer: string | undefined) {
+    this.refresh(peer);
+  }
+
+  isExcluded(id: string) {
+    return this.blocked(this.excluded, id, Date.now());
   }
 
   upsertSelf(member: NodeMember) {
@@ -171,12 +181,12 @@ export class Membership {
     }
   }
 
-  forgetByLink(peer: string | undefined) {
-    if (peer === undefined) {
+  depart(peer: string | undefined) {
+    if (peer === undefined || peer === this.id) {
       return;
     }
 
-    this.tombstone(peer);
+    this.tombstone(this.departed, peer);
 
     this.forget(peer);
   }
@@ -186,19 +196,46 @@ export class Membership {
       return;
     }
 
-    this.tombstone(id);
+    this.tombstone(this.excluded, id);
     this.forget(id);
   }
 
-  private tombstone(id: string) {
-    this.departed.delete(id);
-    this.departed.set(id, Date.now() + this.memberTtl);
+  private blocked(map: Map<string, number>, id: string, now: number) {
+    const until = map.get(id);
 
-    if (this.departed.size > maxDeparted) {
-      const oldest = this.departed.keys().next().value;
+    if (until === undefined) {
+      return false;
+    }
+
+    if (until > now) {
+      return true;
+    }
+
+    map.delete(id);
+    return false;
+  }
+
+  private refresh(id: string | undefined) {
+    if (id === undefined) {
+      return;
+    }
+
+    const record = this.peers.get(id);
+
+    if (record !== undefined) {
+      record.seen = Date.now();
+    }
+  }
+
+  private tombstone(map: Map<string, number>, id: string) {
+    map.delete(id);
+    map.set(id, Date.now() + this.memberTtl);
+
+    if (map.size > maxDeparted) {
+      const oldest = map.keys().next().value;
 
       if (oldest !== undefined) {
-        this.departed.delete(oldest);
+        map.delete(oldest);
       }
     }
   }
@@ -250,6 +287,7 @@ export class Membership {
 
     this.peers.clear();
     this.departed.clear();
+    this.excluded.clear();
   }
 
   private hostOf(member: NodeMember) {
@@ -269,13 +307,12 @@ export class Membership {
   }
 
   private prune(now: number) {
-    const linked = this.linked();
     const downs: string[] = [];
 
     for (const record of this.peers.values()) {
       const member = record.member;
 
-      if (member.id === this.id || linked.has(member.id)) {
+      if (member.id === this.id) {
         continue;
       }
 
@@ -305,13 +342,12 @@ export class Membership {
       this.timer = undefined;
     }
 
-    const linked = this.linked();
     let next: number | undefined;
 
     for (const record of this.peers.values()) {
       const member = record.member;
 
-      if (member.id === this.id || linked.has(member.id)) {
+      if (member.id === this.id) {
         continue;
       }
 

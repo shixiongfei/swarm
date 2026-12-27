@@ -1,5 +1,5 @@
 /*
- * tcpclient.test.ts
+ * streamclient.test.ts
  *
  * Copyright (c) 2026 Xiongfei Shi
  *
@@ -13,22 +13,24 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createEpoch } from "./epoch.ts";
 import { SwarmError } from "./errors.ts";
-import { TcpClient } from "./tcpclient.ts";
+import { StreamClient } from "./streamclient.ts";
 import { TcpServer } from "./tcpserver.ts";
 import { waitFor } from "./testutil.ts";
 import type { Socket } from "node:net";
 
 const host = "127.0.0.1";
 
-describe("TcpClient", () => {
+describe("StreamClient", () => {
   test("connect emits online and close emits offline", async () => {
     const server = new TcpServer(host, 0, createEpoch());
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, createEpoch(), {
-      reconnect: false,
-    });
+    const client = new StreamClient(
+      { host, port: server.port },
+      createEpoch(),
+      {},
+    );
     const online = new Promise<Socket>((resolve) => {
       client.events.once("online", resolve);
     });
@@ -58,10 +60,14 @@ describe("TcpClient", () => {
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, createEpoch(), {
-      retryDelay: 10,
-      maxRetryDelay: 20,
-    });
+    const client = new StreamClient(
+      { host, port: server.port },
+      createEpoch(),
+      {
+        retryDelay: 10,
+        maxRetryDelay: 20,
+      },
+    );
 
     const online: Socket[] = [];
 
@@ -98,9 +104,13 @@ describe("TcpClient", () => {
 
     await server.listen();
 
-    const client = new TcpClient(host, server.port, createEpoch(), {
-      retryDelay: 10,
-    });
+    const client = new StreamClient(
+      { host, port: server.port },
+      createEpoch(),
+      {
+        retryDelay: 10,
+      },
+    );
 
     await client.connect();
     await waitFor(() => accepted.length === 1);
@@ -131,9 +141,7 @@ describe("TcpClient", () => {
 
     server.close();
 
-    const client = new TcpClient(host, port, createEpoch(), {
-      reconnect: false,
-    });
+    const client = new StreamClient({ host, port }, createEpoch(), {});
 
     await assert.rejects(
       () => client.connect(),

@@ -34,11 +34,11 @@ import type { LinkCloseReason, Provider } from "./nodelink.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { NodeMember } from "./membership.ts";
 import type { Candidate, ConnectOptions, ListenOptions } from "./transport.ts";
-import type { Link, LinkTransport } from "./link.ts";
+import type { LinkTransport } from "./link.ts";
 import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./nodelocal.ts";
 import type { MulticastOptions } from "./multicast.ts";
-import type { DiscoveryOptions } from "./discovery.ts";
+import type { DiscoveryEndpoint, DiscoveryOptions } from "./discovery.ts";
 import type {
   Instance,
   InstanceMeta,
@@ -173,6 +173,7 @@ export class Node {
     (error) => reportError(this.events, error),
   );
   private readonly nodeLinks: NodeLink[] = [];
+  private readonly discoveredEndpoints = new Map<string, DiscoveryEndpoint>();
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly pubsub: PubSub;
@@ -320,6 +321,14 @@ export class Node {
       );
     }
 
+    if (memberTtl <= this.heartbeatInterval) {
+      throw new SwarmError(
+        "rejected",
+        "INVALID_TIMEOUT",
+        "memberTtl must be greater than heartbeatInterval",
+      );
+    }
+
     if (!Number.isSafeInteger(dialTtl) || dialTtl < 1) {
       throw new SwarmError(
         "rejected",
@@ -351,7 +360,6 @@ export class Node {
       epoch: this.epoch.child(),
       id: this.nodeId,
       memberTtl,
-      linked: () => this.linkedPeers(),
       broadcast: (ups, downs) => this.broadcastPeers(ups, downs),
       onUp: (member) => this.events.emit("member-up", member),
       onDown: (member, reason) => this.memberDown(member, reason),
@@ -389,12 +397,13 @@ export class Node {
       nodeId: this.nodeId,
       cluster: this.cluster,
       secret: this.secret,
+      passive: this.passive === false ? undefined : this.passive,
       multicast,
       discovery: config.discovery,
       learn: (entries, local) => this.learn(entries, local),
       self: () => this.membership.self(),
-      stream: (socket, inbound, addr) =>
-        this.transport.stream(socket, inbound, addr),
+      accept: (socket) => this.transport.accept(socket),
+      endpoints: (endpoints) => this.setDiscoveredEndpoints(endpoints),
       onError: (error) => reportError(this.events, error),
       onReady: (directory) => this.events.emit("discovery", directory),
     });
@@ -556,21 +565,25 @@ export class Node {
       const path = options.url !== undefined ? parseUrl(options.url).path : "/";
       const ws = options.ws;
       const listenPath = ws?.path !== undefined ? normalizePath(ws.path) : path;
-
       const scheme = advertised.secure ? "wss:" : advertised.protocol;
+
       const name = advertised.host.includes(":")
         ? `[${advertised.host}]`
         : advertised.host;
+
       const advertisedPath =
         advertised.path !== "/" ? advertised.path : listenPath;
+
       const suffix =
         scheme === "tcp:" || advertisedPath === "/" ? "" : advertisedPath;
+
       const self = {
         id: this.nodeId,
         addr: `${scheme}//${name}:${advertised.port}${suffix}`,
         startup: this.startup,
         passive: this.passive === false ? undefined : this.passive,
       };
+
       this.membership.upsertSelf(self);
       this.discovery.announce();
       this.scheduleReconcile();
@@ -583,10 +596,6 @@ export class Node {
     this.checkOpen();
 
     const nodeLink = await this.transport.connect(options);
-
-    if (nodeLink === undefined) {
-      throw new SwarmError("failed", "REJECTED", "link is not established");
-    }
 
     try {
       await nodeLink.ready();
@@ -605,7 +614,7 @@ export class Node {
     if (!this.isOpen) {
       const reason = this.isClosed ? "node is closed" : "node is draining";
 
-      nodeLink?.close("close", reason);
+      nodeLink.close("close", reason);
       throw new SwarmError("rejected", "CLOSED", reason, false);
     }
 
@@ -945,12 +954,6 @@ export class Node {
       if (expected !== undefined && peer !== expected) {
         nodeLink.close("error", "peer id mismatch");
         this.membership.forget(expected);
-
-        if (addr !== undefined) {
-          this.transport.drop(addr);
-        }
-
-        this.scheduleReconcile();
         return;
       }
 
@@ -959,17 +962,34 @@ export class Node {
         return;
       }
 
+      const explicit =
+        !nodeLink.managed ||
+        (nodeLink.addr !== undefined &&
+          this.transport.ownerOf(nodeLink.addr) === "connect");
+
+      if (!explicit && this.membership.isExcluded(peer)) {
+        nodeLink.close("error", "peer is excluded");
+        return;
+      }
+
       if (!this.ownsEdge(nodeLink, peer)) {
         return;
       }
 
-      this.membership.linkUp(peer);
+      if (explicit) {
+        this.membership.admit(peer);
+      } else {
+        this.membership.linkUp(peer);
+      }
+
       nodeLink.adopt();
 
       this.events.emit("link-up", this.linkInfo(nodeLink));
       this.notifyPeers(nodeLink);
       this.scheduleReconcile();
     });
+
+    nodeLink.events.on("alive", () => this.membership.touch(nodeLink.peerId));
 
     nodeLink.events.on("peers", (members) =>
       this.learn(members, nodeLink.local),
@@ -978,7 +998,7 @@ export class Node {
     nodeLink.events.on("peersGone", (ids) => this.peersGone(ids));
 
     nodeLink.events.on("bye", () => {
-      this.membership.forgetByLink(nodeLink.peerId);
+      this.membership.depart(nodeLink.peerId);
       this.scheduleReconcile();
     });
 
@@ -991,19 +1011,15 @@ export class Node {
     nodeLink.events.on("drop", (error) => this.reportDrop(error));
 
     nodeLink.events.on("close", () => {
-      if (
-        nodeLink.closeCode === "HANDSHAKE_REJECTED" ||
-        nodeLink.closeCode === "HANDSHAKE_TIMEOUT" ||
-        nodeLink.closeCode === "HANDSHAKE_FAILED"
-      ) {
-        this.transport.drop(nodeLink.addr);
+      if (!nodeLink.adopted) {
+        this.transport.release(nodeLink);
       }
 
       this.detach(nodeLink);
       this.scheduleReconcile();
     });
 
-    if (!inbound) {
+    if (!nodeLink.inbound) {
       try {
         nodeLink.hello();
       } catch (err) {
@@ -1056,11 +1072,16 @@ export class Node {
   }
 
   private closeDup(nodeLink: NodeLink) {
-    nodeLink.close("dedupe", "duplicate link");
+    this.dropLink(nodeLink, "dedupe", "duplicate link");
+  }
 
-    if (nodeLink.addr !== undefined) {
-      this.transport.drop(nodeLink.addr);
-    }
+  private dropLink(
+    nodeLink: NodeLink,
+    reason: LinkCloseReason,
+    message: string,
+  ) {
+    this.transport.release(nodeLink);
+    nodeLink.close(reason, message);
   }
 
   leave(nodeId: string) {
@@ -1068,13 +1089,18 @@ export class Node {
 
     this.membership.leave(nodeId);
 
-    for (const nodeLink of this.peerLinks()) {
-      if (nodeLink.peerId !== nodeId) {
+    for (const nodeLink of [...this.nodeLinks]) {
+      if (!nodeLink.adopted || nodeLink.peerId !== nodeId) {
         continue;
       }
 
-      nodeLink.close("close", "peer removed");
-      this.transport.drop(nodeLink.addr);
+      this.dropLink(nodeLink, "close", "peer removed");
+    }
+
+    for (const endpoint of this.discoveredEndpoints.values()) {
+      if (endpoint.nodeId === nodeId) {
+        this.transport.drop(endpoint.addr, "auto");
+      }
     }
 
     this.scheduleReconcile();
@@ -1185,7 +1211,7 @@ export class Node {
 
     for (const id of ids) {
       if (!linked.has(id)) {
-        this.membership.leave(id);
+        this.membership.depart(id);
       }
     }
   }
@@ -1229,22 +1255,64 @@ export class Node {
         continue;
       }
 
-      if (this.shouldDial(member) && !this.transport.has(member.addr)) {
+      if (
+        this.shouldDial(member.id, member.passive) &&
+        !this.transport.has(member.addr)
+      ) {
         this.transport.dial(member.addr, member.id);
+      }
+    }
+
+    for (const endpoint of this.discoveredEndpoints.values()) {
+      if (
+        !this.shouldDial(endpoint.nodeId, endpoint.passive) ||
+        this.membership.isExcluded(endpoint.nodeId) ||
+        linked.has(endpoint.nodeId)
+      ) {
+        continue;
+      }
+
+      if (!this.transport.has(endpoint.addr)) {
+        this.transport.dialPath(
+          endpoint.addr,
+          endpoint.target,
+          endpoint.nodeId,
+        );
       }
     }
   }
 
-  private shouldDial(member: NodeMember) {
+  private setDiscoveredEndpoints(endpoints: DiscoveryEndpoint[]) {
+    if (!this.epoch.live) {
+      return;
+    }
+
+    const present = new Set(endpoints.map((endpoint) => endpoint.addr));
+
+    for (const addr of [...this.discoveredEndpoints.keys()]) {
+      if (!present.has(addr)) {
+        this.discoveredEndpoints.delete(addr);
+        this.transport.drop(addr, "auto");
+      }
+    }
+
+    for (const endpoint of endpoints) {
+      this.discoveredEndpoints.set(endpoint.addr, endpoint);
+    }
+
+    this.scheduleReconcile();
+  }
+
+  private shouldDial(peerId: string, passive: PassiveMode | undefined) {
     if (this.passive !== false) {
       return false;
     }
 
-    if (member.passive !== undefined || this.membership.self().length === 0) {
+    if (passive !== undefined || this.membership.self().length === 0) {
       return true;
     }
 
-    return this.nodeId < member.id;
+    return this.nodeId < peerId;
   }
 
   private broadcastPeers(ups: NodeMember[], downs: string[]) {

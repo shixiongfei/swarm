@@ -29,9 +29,11 @@ describe("WsClient", () => {
 
     await server.listen();
 
-    const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
-      reconnect: false,
-    });
+    const client = new WsClient(
+      `ws://${host}:${server.port}`,
+      createEpoch(),
+      {},
+    );
     const online = new Promise<WebSocket>((resolve) => {
       client.events.once("online", resolve);
     });
@@ -132,7 +134,6 @@ describe("WsClient", () => {
 
     const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       tls: {},
-      reconnect: false,
     });
     const online: WebSocket[] = [];
     const accepted: ServerSocket[] = [];
@@ -164,7 +165,6 @@ describe("WsClient", () => {
 
     const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
       tls: {},
-      reconnect: false,
     });
     const online = new Promise<ServerSocket>((resolve) => {
       server.events.once("online", resolve);
@@ -197,9 +197,7 @@ describe("WsClient", () => {
 
     server.close();
 
-    const client = new WsClient(`ws://${host}:${port}`, createEpoch(), {
-      reconnect: false,
-    });
+    const client = new WsClient(`ws://${host}:${port}`, createEpoch(), {});
 
     await assert.rejects(
       () => client.connect(),
@@ -237,9 +235,7 @@ describe("WsClient", () => {
 
       setWebSocket(FakeSocket);
 
-      const closed = new WsClient(`ws://${host}:1`, createEpoch(), {
-        reconnect: false,
-      });
+      const closed = new WsClient(`ws://${host}:1`, createEpoch(), {});
       const closing = closed.connect();
 
       await waitFor(() => closed.socket !== undefined);
@@ -251,9 +247,7 @@ describe("WsClient", () => {
           error instanceof SwarmError && error.code === "CLOSED",
       );
 
-      const dropped = new WsClient(`ws://${host}:1`, createEpoch(), {
-        reconnect: false,
-      });
+      const dropped = new WsClient(`ws://${host}:1`, createEpoch(), {});
       const connecting = dropped.connect();
 
       await waitFor(() => dropped.socket !== undefined);
@@ -286,7 +280,6 @@ describe("WsClient", () => {
     const address = server.address() as AddressInfo;
     const controller = new AbortController();
     const client = new WsClient(`ws://${host}:${address.port}`, createEpoch(), {
-      reconnect: false,
       signal: controller.signal,
     });
 
@@ -352,7 +345,6 @@ describe("WsClient", () => {
   test("connect rejects immediately when the signal is already aborted", async () => {
     const controller = new AbortController();
     const client = new WsClient(`ws://${host}:1`, createEpoch(), {
-      reconnect: false,
       signal: controller.signal,
     });
 
@@ -374,7 +366,6 @@ describe("WsClient", () => {
 
     const controller = new AbortController();
     const client = new WsClient(`ws://${host}:${server.port}`, createEpoch(), {
-      reconnect: false,
       signal: controller.signal,
     });
 

@@ -261,7 +261,7 @@ setTimeout(() => console.log("survived"), 100);
   }
 
   test("times out when the connection is not established", async () => {
-    const client = new HangingClient(createEpoch(), { connectTimeout: 50, reconnect: false });
+    const client = new HangingClient(createEpoch(), { connectTimeout: 50 });
 
     const connecting = client.connect();
 
@@ -317,7 +317,7 @@ setTimeout(() => console.log("survived"), 100);
   }
 
   test("discards a socket that settles after the timeout", async () => {
-    const client = new SlowClient(createEpoch(), { connectTimeout: 10, reconnect: false });
+    const client = new SlowClient(createEpoch(), { connectTimeout: 10 });
     let online = 0;
 
     client.events.on("online", () => {
@@ -334,7 +334,7 @@ setTimeout(() => console.log("survived"), 100);
 
     client.close();
 
-    const late = new SlowClient(createEpoch(), { connectTimeout: 10, reconnect: false });
+    const late = new SlowClient(createEpoch(), { connectTimeout: 10 });
 
     late.assignSocket = true;
 
