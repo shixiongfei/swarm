@@ -33,7 +33,7 @@ import type { WaitOptions } from "./timeout.ts";
 import type { LinkCloseReason, Provider } from "./nodelink.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { NodeMember } from "./membership.ts";
-import type { ConnectOptions, ListenOptions } from "./transport.ts";
+import type { Candidate, ConnectOptions, ListenOptions } from "./transport.ts";
 import type { Link, LinkTransport } from "./link.ts";
 import type { PortLike } from "./linkport.ts";
 import type { Methods, TopicHandler } from "./nodelocal.ts";
@@ -124,6 +124,7 @@ const gossipDelay = 50;
 const defaultHandshakeTimeout = 15000;
 const defaultHeartbeatInterval = 15000;
 const defaultHeartbeatTimeout = 45000;
+const defaultDialTtl = 24 * 60 * 60 * 1000;
 
 function assertHops(ttl: number) {
   if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > maxHopsLimit) {
@@ -195,6 +196,7 @@ export class Node {
   private readonly pendingUps = new Map<string, NodeMember>();
   private readonly pendingDowns = new Set<string>();
   private gossip: ReturnType<typeof setTimeout> | undefined;
+  private reconcileScheduled = false;
 
   private readonly accepting = this.epoch.child();
   private readonly provider: Provider = {
@@ -248,7 +250,7 @@ export class Node {
     assertTimeout(this.callTimeout);
 
     const memberTtl = config.memberTtl ?? 60000;
-    const dialTtl = config.dialTtl ?? 24 * 60 * 60 * 1000;
+    const dialTtl = config.dialTtl ?? defaultDialTtl;
 
     this.maxHops = config.maxHops ?? defaultMaxHops;
     this.maxInflight = config.maxInflight;
@@ -263,14 +265,6 @@ export class Node {
         "rejected",
         "INVALID_HOPS",
         `maxHops must be between 1 and ${maxHopsLimit}`,
-      );
-    }
-
-    if (!Number.isSafeInteger(dialTtl) || dialTtl < 1) {
-      throw new SwarmError(
-        "rejected",
-        "INVALID_TIMEOUT",
-        "dialTtl must be a positive integer",
       );
     }
 
@@ -326,6 +320,14 @@ export class Node {
       );
     }
 
+    if (!Number.isSafeInteger(dialTtl) || dialTtl < 1) {
+      throw new SwarmError(
+        "rejected",
+        "INVALID_TIMEOUT",
+        "dialTtl must be a positive integer",
+      );
+    }
+
     this.handshakeTimeout = config.handshakeTimeout ?? defaultHandshakeTimeout;
     this.maxInboundTimeout = config.maxInboundTimeout;
 
@@ -338,13 +340,10 @@ export class Node {
     this.transport = new Transport({
       cluster: this.cluster,
       handshakeTimeout: this.handshakeTimeout,
+      dialTtl,
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
-      join: (nodeLink) => {
-        this.attachLink(nodeLink, undefined, undefined, undefined, true);
-      },
-      attach: (nodeLink, expected, addr, auto) =>
-        this.attachLink(nodeLink, expected, addr, auto),
+      link: (candidate) => this.attachLink(candidate),
       onError: (error) => reportError(this.events, error),
     });
 
@@ -352,20 +351,10 @@ export class Node {
       epoch: this.epoch.child(),
       id: this.nodeId,
       memberTtl,
-      dialTtl,
       linked: () => this.linkedPeers(),
-      dialing: (addr) => this.transport.has(addr),
-      dial: (addr, id) => {
-        if (this.passive !== false) {
-          return;
-        }
-
-        void this.transport.dial(addr, id);
-      },
-      drop: (addr) => this.transport.drop(addr),
       broadcast: (ups, downs) => this.broadcastPeers(ups, downs),
       onUp: (member) => this.events.emit("member-up", member),
-      onDown: (member) => this.events.emit("member-down", member),
+      onDown: (member, reason) => this.memberDown(member, reason),
     });
 
     this.pubsub = new PubSub({
@@ -402,11 +391,10 @@ export class Node {
       secret: this.secret,
       multicast,
       discovery: config.discovery,
-      learn: (entries, local) => this.membership.learn(entries, local),
+      learn: (entries, local) => this.learn(entries, local),
       self: () => this.membership.self(),
-      join: (link) =>
-        this.attachLink(link, undefined, undefined, undefined, true),
-      attach: (link, auto) => this.attachLink(link, undefined, undefined, auto),
+      link: (link, inbound) =>
+        this.attachLink({ link, inbound, managed: true }),
       onError: (error) => reportError(this.events, error),
       onReady: (directory) => this.events.emit("discovery", directory),
     });
@@ -505,11 +493,13 @@ export class Node {
   async attach(port: PortLike) {
     this.checkOpen();
 
-    const nodeLink = this.attachLink(
-      new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
+    const nodeLink = this.attachLink({
+      link: new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
         reportError(this.events, error),
       ),
-    );
+      inbound: false,
+      managed: false,
+    });
 
     await nodeLink.ready();
 
@@ -519,15 +509,13 @@ export class Node {
   async join(port: PortLike) {
     this.checkOpen();
 
-    const nodeLink = this.attachLink(
-      new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
+    const nodeLink = this.attachLink({
+      link: new LinkPort(port, this.nodeId, this.epoch.child(), (error) =>
         reportError(this.events, error),
       ),
-      undefined,
-      undefined,
-      undefined,
-      true,
-    );
+      inbound: true,
+      managed: false,
+    });
 
     await nodeLink.ready();
 
@@ -585,6 +573,7 @@ export class Node {
       };
       this.membership.upsertSelf(self);
       this.discovery.announce();
+      this.scheduleReconcile();
     }
 
     return { host: server.host, port: server.port };
@@ -595,13 +584,21 @@ export class Node {
 
     const nodeLink = await this.transport.connect(options);
 
-    if (nodeLink !== undefined) {
-      try {
-        await nodeLink.ready();
-      } catch (err) {
-        if (nodeLink.closeReason !== "dedupe") {
-          throw err;
-        }
+    if (nodeLink === undefined) {
+      throw new SwarmError("failed", "REJECTED", "link is not established");
+    }
+
+    try {
+      await nodeLink.ready();
+    } catch (err) {
+      const peer = nodeLink.peerId;
+
+      if (
+        nodeLink.closeReason !== "dedupe" ||
+        peer === undefined ||
+        !this.linkedPeers().has(peer)
+      ) {
+        throw err;
       }
     }
 
@@ -611,6 +608,17 @@ export class Node {
       nodeLink?.close("close", reason);
       throw new SwarmError("rejected", "CLOSED", reason, false);
     }
+
+    this.scheduleReconcile();
+
+    return this;
+  }
+
+  disconnect(url: string | URL) {
+    this.checkNotClosed();
+
+    this.transport.drop(String(url), "connect");
+    this.scheduleReconcile();
 
     return this;
   }
@@ -909,18 +917,14 @@ export class Node {
     return result;
   }
 
-  private attachLink(
-    link: Link,
-    expected?: string,
-    addr?: string,
-    auto?: boolean,
-    inbound = false,
-  ) {
+  private attachLink(candidate: Candidate): NodeLink {
+    const { link, inbound, managed, addr, expected } = candidate;
     const nodeLink = new NodeLink(link, {
       epoch: this.epoch.child(),
       registry: this.registry,
       provider: this.provider,
       inbound,
+      managed,
       addr,
       startup: this.startup,
       secret: this.secret,
@@ -940,11 +944,13 @@ export class Node {
     nodeLink.events.on("open", (peer) => {
       if (expected !== undefined && peer !== expected) {
         nodeLink.close("error", "peer id mismatch");
+        this.membership.forget(expected);
 
         if (addr !== undefined) {
-          this.membership.forget(expected, addr);
+          this.transport.drop(addr);
         }
 
+        this.scheduleReconcile();
         return;
       }
 
@@ -953,37 +959,28 @@ export class Node {
         return;
       }
 
-      if (nodeLink.inbound) {
-        if (this.nodeId > peer) {
-          for (const outbound of this.nodeLinks.filter(
-            (existing) =>
-              existing !== nodeLink &&
-              existing.peerId === peer &&
-              existing.addr !== undefined,
-          )) {
-            this.dropDialed(outbound);
-          }
-        }
-      } else if (!this.keepOutbound(nodeLink, peer, auto)) {
+      if (!this.ownsEdge(nodeLink, peer)) {
         return;
       }
 
-      this.membership.linkUp(peer, addr);
+      this.membership.linkUp(peer);
       nodeLink.adopt();
 
       this.events.emit("link-up", this.linkInfo(nodeLink));
       this.notifyPeers(nodeLink);
+      this.scheduleReconcile();
     });
 
     nodeLink.events.on("peers", (members) =>
-      this.receivePeers(members, nodeLink.local),
+      this.learn(members, nodeLink.local),
     );
 
-    nodeLink.events.on("peersGone", (ids) => this.receivePeersGone(ids));
+    nodeLink.events.on("peersGone", (ids) => this.peersGone(ids));
 
-    nodeLink.events.on("bye", () =>
-      this.membership.forgetByLink(nodeLink.peerId),
-    );
+    nodeLink.events.on("bye", () => {
+      this.membership.forgetByLink(nodeLink.peerId);
+      this.scheduleReconcile();
+    });
 
     nodeLink.events.on("down", (instance, direct) => {
       if (direct) {
@@ -995,15 +992,15 @@ export class Node {
 
     nodeLink.events.on("close", () => {
       if (
-        addr !== undefined &&
-        (nodeLink.closeCode === "HANDSHAKE_REJECTED" ||
-          nodeLink.closeCode === "HANDSHAKE_TIMEOUT" ||
-          nodeLink.closeCode === "HANDSHAKE_FAILED")
+        nodeLink.closeCode === "HANDSHAKE_REJECTED" ||
+        nodeLink.closeCode === "HANDSHAKE_TIMEOUT" ||
+        nodeLink.closeCode === "HANDSHAKE_FAILED"
       ) {
-        this.transport.drop(addr);
+        this.transport.drop(nodeLink.addr);
       }
 
       this.detach(nodeLink);
+      this.scheduleReconcile();
     });
 
     if (!inbound) {
@@ -1027,60 +1024,43 @@ export class Node {
     }
   }
 
-  private dropDialed(nodeLink: NodeLink) {
-    const addr = nodeLink.addr;
-
-    if (addr === undefined) {
-      return;
+  private ownsEdge(nodeLink: NodeLink, peer: string) {
+    if (!nodeLink.managed) {
+      return true;
     }
 
-    nodeLink.close("dedupe", "duplicate link");
-    this.transport.drop(addr);
+    const others = this.nodeLinks.filter(
+      (existing) =>
+        existing !== nodeLink &&
+        existing.managed &&
+        existing.adopted &&
+        existing.peerId === peer,
+    );
+
+    if (others.length === 0) {
+      return true;
+    }
+
+    const preferred = this.nodeId < peer ? !nodeLink.inbound : nodeLink.inbound;
+
+    if (preferred) {
+      for (const other of others) {
+        this.closeDup(other);
+      }
+
+      return true;
+    }
+
+    this.closeDup(nodeLink);
+    return false;
   }
 
-  private dropOutbound(nodeLink: NodeLink) {
+  private closeDup(nodeLink: NodeLink) {
     nodeLink.close("dedupe", "duplicate link");
 
     if (nodeLink.addr !== undefined) {
       this.transport.drop(nodeLink.addr);
     }
-  }
-
-  private keepOutbound(nodeLink: NodeLink, peer: string, auto?: boolean) {
-    const addr = nodeLink.addr;
-
-    if (addr === undefined && auto !== true) {
-      return true;
-    }
-
-    const outbound = this.nodeLinks.find(
-      (existing) =>
-        existing !== nodeLink && !existing.inbound && existing.peerId === peer,
-    );
-
-    if (outbound === undefined) {
-      const inbound = this.nodeLinks.some(
-        (existing) => existing.inbound && existing.peerId === peer,
-      );
-
-      if (addr === undefined || this.nodeId <= peer || !inbound) {
-        return true;
-      }
-
-      this.dropOutbound(nodeLink);
-
-      return false;
-    }
-
-    if (auto === true) {
-      this.dropDialed(outbound);
-
-      return true;
-    }
-
-    this.dropOutbound(nodeLink);
-
-    return false;
   }
 
   leave(nodeId: string) {
@@ -1094,11 +1074,10 @@ export class Node {
       }
 
       nodeLink.close("close", "peer removed");
-
-      if (nodeLink.addr !== undefined) {
-        this.transport.drop(nodeLink.addr);
-      }
+      this.transport.drop(nodeLink.addr);
     }
+
+    this.scheduleReconcile();
 
     return this;
   }
@@ -1187,20 +1166,85 @@ export class Node {
     }
   }
 
-  private receivePeers(members: NodeMember[], local: boolean) {
-    this.membership.learn(members, local);
+  private learn(entries: NodeMember[], local: boolean) {
+    const { ups, replaced } = this.membership.learn(entries, local);
+
+    for (const addr of replaced) {
+      this.transport.heal(addr);
+    }
+
+    for (const member of ups) {
+      this.transport.keep(member.addr);
+    }
+
+    this.scheduleReconcile();
   }
 
-  private receivePeersGone(ids: string[]) {
+  private peersGone(ids: string[]) {
     const linked = this.linkedPeers();
 
     for (const id of ids) {
-      if (linked.has(id)) {
+      if (!linked.has(id)) {
+        this.membership.leave(id);
+      }
+    }
+  }
+
+  private memberDown(member: NodeMember, reason: "forget" | "expire") {
+    this.events.emit("member-down", member);
+
+    if (reason === "expire") {
+      this.transport.heal(member.addr);
+    } else {
+      this.transport.drop(member.addr, "auto");
+    }
+
+    this.scheduleReconcile();
+  }
+
+  private scheduleReconcile() {
+    if (this.reconcileScheduled || !this.epoch.live) {
+      return;
+    }
+
+    this.reconcileScheduled = true;
+    queueMicrotask(() => {
+      this.reconcileScheduled = false;
+      if (this.epoch.live) {
+        this.flushReconcile();
+      }
+    });
+  }
+
+  private flushReconcile() {
+    const linked = this.linkedPeers();
+
+    for (const member of this.membership.members()) {
+      if (member.id === this.nodeId) {
         continue;
       }
 
-      this.membership.leave(id);
+      if (linked.has(member.id)) {
+        this.transport.keep(member.addr);
+        continue;
+      }
+
+      if (this.shouldDial(member) && !this.transport.has(member.addr)) {
+        this.transport.dial(member.addr, member.id);
+      }
     }
+  }
+
+  private shouldDial(member: NodeMember) {
+    if (this.passive !== false) {
+      return false;
+    }
+
+    if (member.passive !== undefined || this.membership.self().length === 0) {
+      return true;
+    }
+
+    return this.nodeId < member.id;
   }
 
   private broadcastPeers(ups: NodeMember[], downs: string[]) {

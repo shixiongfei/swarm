@@ -15,13 +15,13 @@ import { Membership } from "./membership.ts";
 import { createEpoch } from "./epoch.ts";
 import type { MembershipOptions } from "./membership.ts";
 import type { NodeMember } from "./membership.ts";
+import type { PeerEntry } from "./envelope.ts";
 
 function makeMembership(overrides: Partial<MembershipOptions> = {}) {
   const up: NodeMember[] = [];
   const down: NodeMember[] = [];
-  const dials: Array<{ addr: string; id: string }> = [];
-  const drops: string[] = [];
-  const dialed = new Set<string>();
+  const reasons: Array<"forget" | "expire"> = [];
+  const replaced: string[] = [];
   const linked = new Set<string>();
   let broadcasts = 0;
 
@@ -29,34 +29,33 @@ function makeMembership(overrides: Partial<MembershipOptions> = {}) {
     epoch: createEpoch(),
     id: "self",
     memberTtl: 60000,
-    dialTtl: 60000,
     linked: () => linked,
-    dialing: (addr) => dialed.has(addr),
-    dial: (addr, id) => {
-      dialed.add(addr);
-      dials.push({ addr, id });
-    },
-    drop: (addr) => {
-      dialed.delete(addr);
-      drops.push(addr);
-    },
     broadcast: () => {
       broadcasts += 1;
     },
     onUp: (member) => up.push(member),
-    onDown: (member) => down.push(member),
+    onDown: (member, reason) => {
+      down.push(member);
+      reasons.push(reason);
+    },
     ...overrides,
   });
+
+  const learn = (entries: PeerEntry[], local: boolean) => {
+    const result = membership.learn(entries, local);
+    replaced.push(...result.replaced);
+    return result;
+  };
 
   return {
     membership,
     up,
     down,
-    dials,
-    drops,
-    dialed,
+    reasons,
+    replaced,
     linked,
     broadcasts: () => broadcasts,
+    learn,
   };
 }
 
@@ -89,82 +88,36 @@ describe("Membership", () => {
     assert.deepEqual(membership.members().map((member) => member.id), ["self", "peer"]);
   });
 
-  test("learn dials a member that never dials back", (t) => {
-    const { membership, dials } = makeMembership();
+  test("learn announces a new member and broadcasts it", (t) => {
+    const { membership, up, broadcasts, learn } = makeMembership();
 
     t.after(() => membership.close());
 
-    membership.upsertSelf({
-      id: "self",
-      addr: "tcp://10.0.0.1:1",
-      startup: 1,
-    });
+    const leaf = { ...remote, passive: "leaf" } as const;
 
-    membership.learn([{ ...remote, passive: "leaf" }], false);
+    learn([leaf], false);
 
-    assert.deepEqual(dials, [{ addr: remote.addr, id: remote.id }]);
-  });
-
-  test("learn announces and dials a new member", (t) => {
-    const { membership, up, dials, broadcasts } = makeMembership();
-
-    t.after(() => membership.close());
-
-    membership.learn([remote], true);
-
-    assert.deepEqual(membership.members(), [remote]);
-    assert.deepEqual(up, [remote]);
-    assert.deepEqual(dials, [{ addr: remote.addr, id: remote.id }]);
+    assert.deepEqual(membership.members(), [leaf]);
+    assert.deepEqual(up, [leaf]);
     assert.equal(broadcasts(), 1);
   });
 
-  test("learn keeps one member and updates the entry when it relocates", (t) => {
-    const { membership, dials, broadcasts } = makeMembership();
+  test("learn updates a relocated member and reports its old address", (t) => {
+    const { membership, replaced, broadcasts, learn } = makeMembership();
 
     t.after(() => membership.close());
 
     const first = "tcp://10.0.0.9:9";
     const second = "tcp://10.0.0.9:10";
 
-    membership.learn([{ id: remote.id, addr: first, startup: 1 }], true);
-    membership.learn([{ id: remote.id, addr: second, startup: 2 }], true);
+    learn([{ id: remote.id, addr: first, startup: 1 }], true);
+    learn([{ id: remote.id, addr: second, startup: 2 }], true);
 
     assert.deepEqual(membership.members(), [
       { id: remote.id, addr: second, startup: 2 },
     ]);
-    assert.deepEqual(dials, [
-      { addr: first, id: remote.id },
-      { addr: second, id: remote.id },
-    ]);
+    assert.deepEqual(replaced, [first]);
     assert.equal(broadcasts(), 2);
-  });
-
-  test("learn drops the old address after the relocation grace period", (t) => {
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-
-    const { membership, dials, drops, dialed } = makeMembership({
-      memberTtl: 30,
-      dialTtl: 40,
-    });
-
-    t.after(() => membership.close());
-
-    const first = "tcp://10.0.0.9:1000";
-    const second = "tcp://10.0.0.9:2000";
-
-    membership.learn([{ id: remote.id, addr: first, startup: 1 }], true);
-    membership.learn([{ id: remote.id, addr: second, startup: 2 }], true);
-
-    assert.deepEqual(
-      dials.map((entry) => entry.addr),
-      [first, second],
-    );
-    assert.deepEqual(drops, []);
-
-    t.mock.timers.tick(41);
-
-    assert.deepEqual(drops, [first]);
-    assert.deepEqual([...dialed], [second]);
   });
 
   test("learn refreshes the startup of a member that restarted in place", (t) => {
@@ -181,54 +134,25 @@ describe("Membership", () => {
     assert.equal(broadcasts(), 2);
   });
 
-  test("learn does not dial a member it is already linked to", (t) => {
-    const { membership, linked, dials } = makeMembership();
-
-    t.after(() => membership.close());
-
-    linked.add(remote.id);
-
-    membership.learn([remote], true);
-
-    assert.deepEqual(membership.members(), [remote]);
-    assert.deepEqual(dials, []);
-  });
-
-  test("expires a member and drops its dial after the eviction window", (t) => {
+  test("expires a member after the eviction window", (t) => {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 
-    const { membership, down, drops } = makeMembership({
-      memberTtl: 30,
-      dialTtl: 30,
-    });
+    const { membership, down, reasons, learn } = makeMembership({ memberTtl: 30 });
 
     t.after(() => membership.close());
 
-    membership.learn([remote], true);
+    learn([remote], true);
 
     t.mock.timers.tick(31);
 
     assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
+    assert.deepEqual(reasons, ["expire"]);
 
-    t.mock.timers.tick(31);
+    membership.linkUp(remote.id);
+    learn([remote], true);
 
-    assert.deepEqual(drops, [remote.addr]);
-
-    const confirmed = makeMembership({ memberTtl: 30, dialTtl: 30 });
-
-    t.after(() => confirmed.membership.close());
-
-    confirmed.membership.learn([remote], true);
-
-    t.mock.timers.tick(31);
-
-    confirmed.membership.linkUp(remote.id, remote.addr);
-
-    t.mock.timers.tick(31);
-
-    assert.deepEqual(confirmed.membership.members(), []);
-    assert.deepEqual(confirmed.drops, []);
+    assert.deepEqual(membership.members(), [remote]);
   });
 
   test("refreshes freshness when the link closes", (t) => {
@@ -253,8 +177,8 @@ describe("Membership", () => {
     assert.deepEqual(membership.members(), []);
   });
 
-  test("forgetByLink drops the member and its dial", (t) => {
-    const { membership, down, drops } = makeMembership();
+  test("forgetByLink forgets the member and suppresses gossip", (t) => {
+    const { membership, down, reasons } = makeMembership();
 
     t.after(() => membership.close());
 
@@ -263,11 +187,11 @@ describe("Membership", () => {
 
     assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
-    assert.deepEqual(drops, [remote.addr]);
+    assert.deepEqual(reasons, ["forget"]);
   });
 
   test("leave forgets a known member and ignores an unknown one", (t) => {
-    const { membership, down } = makeMembership();
+    const { membership, down, reasons } = makeMembership();
 
     t.after(() => membership.close());
 
@@ -277,42 +201,36 @@ describe("Membership", () => {
 
     assert.deepEqual(membership.members(), []);
     assert.deepEqual(down, [remote]);
+    assert.deepEqual(reasons, ["forget"]);
   });
 
   test("leaving and bye suppress repeat gossip, a mismatch forget does not", (t) => {
     for (const remove of ["leave", "bye", "mismatch"] as const) {
-      const { membership, dials } = makeMembership();
+      const { membership, learn } = makeMembership();
 
       t.after(() => membership.close());
 
-      membership.learn([remote], true);
-
-      const dialCount = dials.length;
+      learn([remote], true);
 
       if (remove === "leave") {
         membership.leave(remote.id);
       } else if (remove === "bye") {
         membership.forgetByLink(remote.id);
       } else {
-        membership.forget(remote.id, remote.addr);
+        membership.forget(remote.id);
       }
 
-      membership.learn([remote], true);
+      const ups = learn([remote], true).ups;
 
       if (remove === "mismatch") {
         assert.deepEqual(membership.members(), [remote], remove);
-        assert.equal(dials.length, dialCount + 1, remove);
-        assert.equal(
-          dials[dials.length - 1]?.addr,
-          remote.addr,
-          remove,
-        );
+        assert.deepEqual(ups, [remote], remove);
       } else {
         assert.deepEqual(membership.members(), [], remove);
-        assert.equal(dials.length, dialCount, remove);
+        assert.deepEqual(ups, [], remove);
 
-        membership.linkUp(remote.id, remote.addr);
-        membership.learn([remote], true);
+        membership.linkUp(remote.id);
+        learn([remote], true);
 
         assert.deepEqual(membership.members(), [remote], remove);
       }
@@ -444,17 +362,17 @@ describe("Membership", () => {
   });
 
   test("learn skips entries whose address cannot be parsed", (t) => {
-    const { membership, dials } = makeMembership();
+    const { membership, learn } = makeMembership();
 
     t.after(() => membership.close());
 
-    membership.learn(
+    const { ups } = learn(
       [{ id: "bad", addr: "not a url", startup: 1 }, remote],
       true,
     );
 
     assert.deepEqual(membership.members(), [remote]);
-    assert.deepEqual(dials, [{ addr: remote.addr, id: remote.id }]);
+    assert.deepEqual(ups, [remote]);
   });
 
   test("learn does not announce an unchanged member", (t) => {
@@ -469,29 +387,4 @@ describe("Membership", () => {
     assert.equal(broadcasts(), 1);
   });
 
-  test("learn dials a new member only when its own id wins the tie-break", (t) => {
-    const { membership, dials } = makeMembership();
-
-    t.after(() => membership.close());
-
-    membership.upsertSelf({
-      id: "self",
-      addr: "tcp://10.0.0.1:1",
-      startup: 1,
-    });
-
-    membership.learn(
-      [{ id: "peer", addr: "tcp://10.0.0.9:9", startup: 1 }],
-      true,
-    );
-
-    assert.deepEqual(dials, []);
-
-    membership.learn(
-      [{ id: "zpeer", addr: "tcp://10.0.0.10:9", startup: 1 }],
-      true,
-    );
-
-    assert.deepEqual(dials, [{ addr: "tcp://10.0.0.10:9", id: "zpeer" }]);
-  });
 });

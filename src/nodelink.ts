@@ -92,6 +92,7 @@ export interface Provider {
 export type NodeLinkConfig = {
   provider: Provider;
   inbound: boolean;
+  managed: boolean;
   addr?: string;
   startup: number;
   secret: string;
@@ -117,6 +118,7 @@ export class NodeLink {
   readonly cluster: string;
   readonly passive: false | PassiveMode;
   readonly inbound: boolean;
+  readonly managed: boolean;
   readonly addr?: string;
 
   private readonly onError: (error: unknown) => void;
@@ -415,6 +417,7 @@ export class NodeLink {
     this.cluster = config.cluster;
     this.passive = config.passive;
     this.inbound = config.inbound;
+    this.managed = config.managed;
     this.addr = config.addr;
     this.heartbeatInterval = config.heartbeatInterval;
     this.heartbeatTimeout = config.heartbeatTimeout;

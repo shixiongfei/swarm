@@ -56,45 +56,53 @@ function listenUrl(server: NetServer | undefined) {
   return `tcp://${host}:${address.port}`;
 }
 
+export type DialOwner = "connect" | "auto";
+
+export type Candidate = {
+  link: Link;
+  inbound: boolean;
+  managed: boolean;
+  addr?: string;
+  expected?: string;
+};
+
 export type TransportOptions = {
   nodeId: string;
   cluster: string;
   handshakeTimeout: number;
-  join: (nodeLink: Link) => void;
-  attach: (
-    nodeLink: Link,
-    expected?: string,
-    addr?: string,
-    auto?: boolean,
-  ) => NodeLink | void;
+  dialTtl: number;
+  link: (candidate: Candidate) => NodeLink | undefined;
   onError: (error: unknown) => void;
   epoch: Epoch;
 };
 
-type Dial = {
+export type Dial = {
   addr: string;
+  owner: DialOwner;
+  expected?: string;
   client?: Client;
+  nodeLink?: NodeLink;
   pending?: Promise<NodeLink | undefined>;
+  timer?: ReturnType<typeof setTimeout>;
 };
 
 export class Transport {
   private readonly nodeId: string;
   private readonly cluster: string;
   private readonly handshakeTimeout: number;
-  private readonly join: TransportOptions["join"];
-  private readonly attach: TransportOptions["attach"];
+  private readonly dialTtl: number;
+  private readonly link: TransportOptions["link"];
   private readonly onError: TransportOptions["onError"];
   private readonly epoch: Epoch;
   private readonly servers: Server[] = [];
-  private readonly attached = new Map<Client, NodeLink>();
   private readonly dials = new Map<string, Dial>();
 
   constructor(options: TransportOptions) {
     this.nodeId = options.nodeId;
     this.cluster = options.cluster;
     this.handshakeTimeout = options.handshakeTimeout;
-    this.join = options.join;
-    this.attach = options.attach;
+    this.dialTtl = options.dialTtl;
+    this.link = options.link;
     this.onError = options.onError;
     this.epoch = options.epoch;
   }
@@ -143,6 +151,9 @@ export class Transport {
     const existing = this.dials.get(addr);
 
     if (existing !== undefined) {
+      existing.owner = "connect";
+      this.cancelTimer(existing);
+
       if (existing.pending !== undefined) {
         return await withTimeout(existing.pending, {
           signal: options.signal,
@@ -154,100 +165,73 @@ export class Transport {
 
         await client.connect();
 
-        const link = this.attached.get(client);
+        const link = existing.nodeLink;
 
         if (link !== undefined) {
           return link;
         }
 
         this.discard(existing, client);
-      } else if (this.dials.get(addr) === existing) {
-        this.dials.delete(addr);
+      } else {
+        this.clear(existing);
       }
     }
 
-    return await this.begin(addr, url, options);
+    return await this.begin(addr, url, options, "connect").pending;
   }
 
-  async dial(addr: string, expected?: string) {
-    if (this.dials.has(addr)) {
+  dial(addr: string, expected?: string) {
+    const existing = this.dials.get(addr);
+
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    return this.begin(addr, addr, {}, "auto", expected).record;
+  }
+
+  keep(addr: string) {
+    const record = this.dials.get(addr);
+
+    if (record?.owner === "auto") {
+      this.cancelTimer(record);
+    }
+  }
+
+  heal(addr: string) {
+    const record = this.dials.get(addr);
+
+    if (record?.owner !== "auto") {
       return;
     }
 
-    try {
-      await this.begin(addr, addr, {}, expected);
-    } catch {}
+    this.cancelTimer(record);
+    record.timer = setTimeout(() => {
+      record.timer = undefined;
+      this.drop(addr, "auto");
+    }, Math.max(0, this.dialTtl));
   }
 
-  async createClient(
-    url: string | URL,
-    options?: WsClientOptions,
-    expected?: string,
-  ): Promise<Client> {
-    const { protocol, host, port } = parseUrl(url);
-
-    if (protocol === "tcp:") {
-      const { TcpClient } = await import("./tcpclient.ts");
-      const client = new TcpClient(host, port, this.epoch.child(), options);
-
-      client.events.on("online", (socket) => {
-        this.remember(
-          client,
-          this.attach(
-            new LinkStream(
-              socket,
-              this.nodeId,
-              this.epoch.child(),
-              undefined,
-              this.onError,
-            ),
-            expected,
-            String(url),
-          ),
-        );
-      });
-
-      return client;
+  drop(addr: string | undefined, owner?: DialOwner) {
+    if (addr === undefined) {
+      return;
     }
 
-    const { WsClient } = await import("./wsclient.ts");
-    const client = new WsClient(url, this.epoch.child(), options);
-
-    client.events.on("online", (socket) => {
-      this.remember(
-        client,
-        this.attach(
-          new LinkWs(
-            socket,
-            this.nodeId,
-            this.epoch.child(),
-            isLoopback(host),
-            this.onError,
-          ),
-          expected,
-          String(url),
-        ),
-      );
-    });
-
-    return client;
-  }
-
-  drop(addr: string) {
     const record = this.dials.get(addr);
 
     if (record === undefined) {
       return;
     }
 
-    this.dials.delete(addr);
-
-    if (record.client === undefined) {
+    if (owner !== undefined && record.owner !== owner) {
       return;
     }
 
-    this.attached.delete(record.client);
-    record.client.close();
+    this.clear(record);
+
+    if (record.client !== undefined) {
+      record.client.close();
+    }
   }
 
   dispose() {
@@ -257,8 +241,6 @@ export class Transport {
       this.drop(addr);
     }
 
-    this.attached.clear();
-
     for (const server of this.servers) {
       server.close();
     }
@@ -266,37 +248,100 @@ export class Transport {
     this.servers.length = 0;
   }
 
+  async createClient(
+    url: string | URL,
+    options: WsClientOptions | undefined,
+    onLink: (link: Link) => void,
+  ): Promise<Client> {
+    const { protocol, host, port } = parseUrl(url);
+
+    if (protocol === "tcp:") {
+      const { TcpClient } = await import("./tcpclient.ts");
+      const client = new TcpClient(host, port, this.epoch.child(), options);
+
+      client.events.on("online", (socket) =>
+        onLink(
+          new LinkStream(
+            socket,
+            this.nodeId,
+            this.epoch.child(),
+            undefined,
+            this.onError,
+          ),
+        ),
+      );
+
+      return client;
+    }
+
+    const { WsClient } = await import("./wsclient.ts");
+    const client = new WsClient(url, this.epoch.child(), options);
+
+    client.events.on("online", (socket) =>
+      onLink(
+        new LinkWs(
+          socket,
+          this.nodeId,
+          this.epoch.child(),
+          isLoopback(host),
+          this.onError,
+        ),
+      ),
+    );
+
+    return client;
+  }
+
   private begin(
     addr: string,
     url: string | URL,
     options: WsClientOptions,
+    owner: DialOwner,
     expected?: string,
-  ): Promise<NodeLink | undefined> {
-    const record: Dial = { addr };
+  ) {
+    const record: Dial = { addr, owner, expected };
 
     this.dials.set(addr, record);
 
-    const pending = this.dialOnce(record, url, options, expected).finally(
-      () => {
-        record.pending = undefined;
-      },
-    );
+    const pending = this.dialOnce(record, url, options).finally(() => {
+      record.pending = undefined;
+    });
 
     record.pending = pending;
+    void pending.catch(() => {});
 
-    return pending;
+    return { record, pending };
   }
 
   private async dialOnce(
     record: Dial,
     url: string | URL,
     options: WsClientOptions,
-    expected?: string,
   ): Promise<NodeLink | undefined> {
     let client: Client;
 
     try {
-      client = await this.createClient(url, options, expected);
+      client = await this.createClient(url, options, (link) => {
+        const nodeLink = this.link({
+          link,
+          inbound: false,
+          managed: true,
+          addr: record.addr,
+          expected: record.expected,
+        });
+
+        if (nodeLink === undefined) {
+          return;
+        }
+
+        record.nodeLink = nodeLink;
+
+        nodeLink.events.on("close", () => {
+          if (record.nodeLink === nodeLink) {
+            record.nodeLink = undefined;
+          }
+        });
+      });
     } catch (error) {
       this.clear(record);
       throw error;
@@ -333,33 +378,27 @@ export class Transport {
       throw error;
     }
 
-    return this.attached.get(client);
+    return record.nodeLink;
+  }
+
+  private cancelTimer(record: Dial) {
+    if (record.timer !== undefined) {
+      clearTimeout(record.timer);
+      record.timer = undefined;
+    }
   }
 
   private clear(record: Dial) {
     if (this.dials.get(record.addr) === record) {
       this.dials.delete(record.addr);
     }
+
+    this.cancelTimer(record);
   }
 
   private discard(record: Dial, client: Client) {
-    this.attached.delete(client);
     this.clear(record);
     client.close();
-  }
-
-  private remember(client: Client, nodeLink: NodeLink | void) {
-    if (nodeLink === undefined) {
-      return;
-    }
-
-    this.attached.set(client, nodeLink);
-
-    nodeLink.events.on("close", () => {
-      if (this.attached.get(client) === nodeLink) {
-        this.attached.delete(client);
-      }
-    });
   }
 
   private async createServer(options: ListenOptions): Promise<Server> {
@@ -408,22 +447,24 @@ export class Transport {
                     this.onError,
                   );
 
-                  this.join(link);
+                  this.link({ link, inbound: true, managed: true });
                   link.events.emit("envelope", first);
                 },
               },
       });
 
       tcpServer.events.on("online", (socket) => {
-        this.join(
-          new LinkStream(
+        this.link({
+          link: new LinkStream(
             socket,
             this.nodeId,
             this.epoch.child(),
             undefined,
             this.onError,
           ),
-        );
+          inbound: true,
+          managed: true,
+        });
       });
       tcpServer.events.on("error", (error) => this.onError(error));
 
@@ -439,15 +480,17 @@ export class Transport {
     });
 
     wsServer.events.on("online", (socket, remoteAddress) => {
-      this.join(
-        new LinkWs(
+      this.link({
+        link: new LinkWs(
           socket as unknown as WebSocket,
           this.nodeId,
           this.epoch.child(),
           isLoopback(remoteAddress),
           this.onError,
         ),
-      );
+        inbound: true,
+        managed: true,
+      });
     });
     wsServer.events.on("error", (error) => this.onError(error));
 

@@ -15,6 +15,11 @@ import type { Epoch } from "./epoch.ts";
 
 export type NodeMember = PeerEntry;
 
+export type LearnResult = {
+  ups: NodeMember[];
+  replaced: string[];
+};
+
 const maxDeparted = 1024;
 
 type PeerRecord = {
@@ -27,27 +32,18 @@ export type MembershipOptions = {
   epoch: Epoch;
   id: string;
   memberTtl: number;
-  dialTtl: number;
   linked: () => Set<string>;
-  dialing: (addr: string) => boolean;
-  dial: (addr: string, id: string) => void;
-  drop: (addr: string) => void;
   broadcast: (ups: NodeMember[], downs: string[]) => void;
   onUp: (member: NodeMember) => void;
-  onDown: (member: NodeMember) => void;
+  onDown: (member: NodeMember, reason: "forget" | "expire") => void;
 };
 
 export class Membership {
   private readonly peers = new Map<string, PeerRecord>();
-  private readonly expiries = new Map<string, number>();
   private readonly departed = new Map<string, number>();
   private readonly id: string;
   private readonly memberTtl: number;
-  private readonly dialTtl: number;
   private readonly linked: MembershipOptions["linked"];
-  private readonly dialing: MembershipOptions["dialing"];
-  private readonly dial: MembershipOptions["dial"];
-  private readonly drop: MembershipOptions["drop"];
   private readonly broadcast: MembershipOptions["broadcast"];
   private readonly onUp: MembershipOptions["onUp"];
   private readonly onDown: MembershipOptions["onDown"];
@@ -58,11 +54,7 @@ export class Membership {
     this.epoch = options.epoch;
     this.id = options.id;
     this.memberTtl = options.memberTtl;
-    this.dialTtl = options.dialTtl;
     this.linked = options.linked;
-    this.dialing = options.dialing;
-    this.dial = options.dial;
-    this.drop = options.drop;
     this.broadcast = options.broadcast;
     this.onUp = options.onUp;
     this.onDown = options.onDown;
@@ -72,11 +64,9 @@ export class Membership {
     });
   }
 
-  learn(entries: PeerEntry[], local: boolean) {
+  learn(entries: PeerEntry[], local: boolean): LearnResult {
     const now = Date.now();
-    const advertised = this.peers.has(this.id);
-    const linked = this.linked();
-    const ups: NodeMember[] = [];
+    const result: LearnResult = { ups: [], replaced: [] };
 
     for (const entry of entries) {
       if (entry.id === this.id) {
@@ -110,62 +100,44 @@ export class Membership {
         continue;
       }
 
-      this.expiries.delete(entry.addr);
-
       if (record !== undefined && existing !== undefined) {
         record.seen = now;
         record.host = host;
 
         if (existing.addr !== entry.addr) {
-          if (this.dialing(existing.addr)) {
-            this.expiries.set(existing.addr, now + this.dialTtl);
-          }
-
+          result.replaced.push(existing.addr);
           existing.addr = entry.addr;
           existing.startup = entry.startup;
           existing.passive = entry.passive;
-          ups.push(existing);
-
-          if (!linked.has(entry.id) && !this.dialing(entry.addr)) {
-            this.dial(entry.addr, entry.id);
-          }
+          result.ups.push(existing);
         } else if (
           existing.startup !== entry.startup ||
           existing.passive !== entry.passive
         ) {
           existing.startup = entry.startup;
           existing.passive = entry.passive;
-          ups.push(existing);
+          result.ups.push(existing);
         }
 
         continue;
       }
 
       this.peers.set(entry.id, { member: entry, seen: now, host });
-      ups.push(entry);
+      result.ups.push(entry);
       this.onUp(entry);
-
-      if (
-        (entry.passive !== undefined || !advertised || this.id < entry.id) &&
-        !linked.has(entry.id)
-      ) {
-        this.dial(entry.addr, entry.id);
-      }
     }
 
     this.schedule(now);
 
-    if (ups.length > 0) {
-      this.broadcast(ups, []);
+    if (result.ups.length > 0) {
+      this.broadcast(result.ups, []);
     }
+
+    return result;
   }
 
-  linkUp(peer: string, addr?: string) {
+  linkUp(peer: string) {
     this.departed.delete(peer);
-
-    if (addr !== undefined) {
-      this.expiries.delete(addr);
-    }
   }
 
   upsertSelf(member: NodeMember) {
@@ -189,17 +161,14 @@ export class Membership {
     return record === undefined ? [] : [record.member];
   }
 
-  forget(id: string, addr: string) {
+  forget(id: string) {
     const record = this.peers.get(id);
 
     if (record !== undefined) {
       this.peers.delete(id);
       this.broadcast([], [id]);
-      this.onDown(record.member);
+      this.onDown(record.member, "forget");
     }
-
-    this.expiries.delete(addr);
-    this.drop(addr);
   }
 
   forgetByLink(peer: string | undefined) {
@@ -209,11 +178,7 @@ export class Membership {
 
     this.tombstone(peer);
 
-    const record = this.peers.get(peer);
-
-    if (record !== undefined) {
-      this.forget(record.member.id, record.member.addr);
-    }
+    this.forget(peer);
   }
 
   leave(id: string) {
@@ -222,12 +187,7 @@ export class Membership {
     }
 
     this.tombstone(id);
-
-    const record = this.peers.get(id);
-
-    if (record !== undefined) {
-      this.forget(record.member.id, record.member.addr);
-    }
+    this.forget(id);
   }
 
   private tombstone(id: string) {
@@ -289,7 +249,6 @@ export class Membership {
     }
 
     this.peers.clear();
-    this.expiries.clear();
     this.departed.clear();
   }
 
@@ -325,19 +284,8 @@ export class Membership {
       }
 
       this.peers.delete(member.id);
-      this.onDown(member);
+      this.onDown(member, "expire");
       downs.push(member.id);
-
-      if (this.dialing(member.addr)) {
-        this.expiries.set(member.addr, now + this.dialTtl);
-      }
-    }
-
-    for (const [addr, expires] of this.expiries) {
-      if (expires <= now) {
-        this.expiries.delete(addr);
-        this.drop(addr);
-      }
     }
 
     this.schedule(now);
@@ -369,12 +317,6 @@ export class Membership {
 
       const deadline = record.seen + this.memberTtl;
 
-      if (next === undefined || deadline < next) {
-        next = deadline;
-      }
-    }
-
-    for (const deadline of this.expiries.values()) {
       if (next === undefined || deadline < next) {
         next = deadline;
       }

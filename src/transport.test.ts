@@ -28,10 +28,9 @@ type Attach = {
   link: Link;
   expected: string | undefined;
   addr: string | undefined;
-  auto: boolean | undefined;
 };
 
-function makeTransport() {
+function makeTransport(dialTtl = 60000) {
   const joins: Link[] = [];
   const attaches: Attach[] = [];
   const errors: Error[] = [];
@@ -41,9 +40,13 @@ function makeTransport() {
     nodeId: "node-1",
     cluster: "test",
     handshakeTimeout: 15000,
-    join: (link) => joins.push(link),
-    attach: (link, expected, addr, auto) => {
-      attaches.push({ link, expected, addr, auto });
+    dialTtl,
+    link: ({ link, addr, expected }) => {
+      if (addr === undefined) {
+        joins.push(link);
+      } else {
+        attaches.push({ link, expected, addr });
+      }
     },
     onError: (error) => errors.push(error as Error),
   });
@@ -57,6 +60,7 @@ function fakeClient(): FakeClient {
   const client = {
     connectCount: 0,
     closeCount: 0,
+    events: { on: () => {} },
     connect() {
       client.connectCount += 1;
       return Promise.resolve(client);
@@ -71,8 +75,8 @@ function fakeClient(): FakeClient {
 
 type CreateClient = (
   url: string | URL,
-  options?: WsClientOptions,
-  expected?: string,
+  options: WsClientOptions | undefined,
+  onLink: (link: Link) => void,
 ) => Promise<Client>;
 
 function stubCreate(transport: Transport, create: CreateClient) {
@@ -83,13 +87,13 @@ function stubCreate(transport: Transport, create: CreateClient) {
   ).createClient = create;
 }
 
-function dialTransport() {
-  const { transport } = makeTransport();
-  const created: Array<{ addr: string; expected?: string }> = [];
+function dialTransport(dialTtl = 60000) {
+  const { transport } = makeTransport(dialTtl);
+  const created: string[] = [];
   const clients: FakeClient[] = [];
 
-  stubCreate(transport, (url, _options, expected) => {
-    created.push({ addr: String(url), expected });
+  stubCreate(transport, (url) => {
+    created.push(String(url));
     const client = fakeClient();
     clients.push(client);
     return Promise.resolve(client as unknown as Client);
@@ -303,7 +307,7 @@ describe("Transport", () => {
     const peer = makeTransport();
     const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
     const url = `tcp://127.0.0.1:${server.port}`;
-    const abandoned = await peer.transport.createClient(url);
+    const abandoned = await peer.transport.createClient(url, undefined, () => {});
 
     t.after(() => {
       closeLinks(
@@ -459,11 +463,11 @@ describe("Transport", () => {
       nodeId: "node-1",
       cluster: "alpha",
       handshakeTimeout: 15000,
-      join: (link) => {
+      dialTtl: 60000,
+      link: ({ link }) => {
         joins.push(link);
         link.events.on("envelope", (message) => frames.push(message));
       },
-      attach: () => {},
       onError: () => {},
     });
 
@@ -495,15 +499,13 @@ describe("Transport", () => {
     peer.close();
   });
 
-  test("createClient attaches with the expected peer id", async (t) => {
+  test("dial attaches the expected peer id", async (t) => {
     const hub = makeTransport();
     const peer = makeTransport();
     const server = await hub.transport.open({ url: "tcp://127.0.0.1:0" });
     const url = `tcp://127.0.0.1:${server.port}`;
-    const client = await peer.transport.createClient(url, undefined, "peer-7");
 
     t.after(() => {
-      client.close();
       closeLinks(
         hub.joins,
         peer.attaches.map((entry) => entry.link),
@@ -512,7 +514,7 @@ describe("Transport", () => {
       hub.transport.dispose();
     });
 
-    await client.connect();
+    await peer.transport.dial(url, "peer-7")?.pending;
 
     assert.equal(peer.attaches.length, 1);
     assert.equal(peer.attaches[0].expected, "peer-7");
@@ -539,26 +541,51 @@ describe("Transport dials", () => {
       return Promise.resolve(fakeClient() as unknown as Client);
     });
 
-    await transport.dial(addr);
+    await transport.dial(addr)?.pending?.catch(() => {});
     assert.equal(transport.has(addr), false);
 
-    await transport.dial(addr);
+    await transport.dial(addr)?.pending;
     assert.equal(transport.has(addr), true);
     assert.equal(created.length, 2);
   });
 
-  test("drop closes the client and forgets the dial", async (t) => {
-    const { transport, clients } = dialTransport();
+  test("heal expiration, keep, and drop ownership close the right client", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+
+    const { transport, clients } = dialTransport(30);
     const addr = "tcp://10.0.0.9:9";
 
     t.after(() => transport.dispose());
 
-    await transport.dial(addr);
+    await transport.dial(addr)?.pending;
     assert.equal(transport.has(addr), true);
 
-    transport.drop(addr);
+    transport.heal(addr);
+    t.mock.timers.tick(31);
 
     assert.equal(clients[0].closeCount, 1);
+    assert.equal(transport.has(addr), false);
+
+    await transport.dial(addr)?.pending;
+    transport.heal(addr);
+    transport.keep(addr);
+    t.mock.timers.tick(31);
+
+    assert.equal(clients[1].closeCount, 0);
+    assert.equal(transport.has(addr), true);
+
+    transport.drop(addr, "auto");
+
+    assert.equal(clients[1].closeCount, 1);
+    assert.equal(transport.has(addr), false);
+
+    await transport.connect({ url: addr });
+    transport.heal(addr);
+    transport.drop(addr, "auto");
+    assert.equal(clients[2].closeCount, 0);
+    assert.equal(transport.has(addr), true);
+    transport.drop(addr, "connect");
+    assert.equal(clients[2].closeCount, 1);
     assert.equal(transport.has(addr), false);
   });
 
@@ -575,18 +602,20 @@ describe("Transport dials", () => {
     );
 
     const first = transport.dial(addr);
+    assert.ok(first);
 
     transport.drop(addr);
 
     const second = transport.dial(addr);
+    assert.ok(second);
     const stale = fakeClient();
     const fresh = fakeClient();
 
     pending[0](stale as unknown as Client);
-    await first;
+    await first.pending?.catch(() => {});
 
     pending[1](fresh as unknown as Client);
-    await second;
+    await second.pending;
 
     const record = (
       transport as unknown as {
@@ -612,8 +641,8 @@ describe("Transport dials", () => {
 
     t.after(() => transport.dispose());
 
-    await transport.dial(first);
-    await transport.dial(second);
+    await transport.dial(first)?.pending;
+    await transport.dial(second)?.pending;
 
     transport.dispose();
 
@@ -633,7 +662,7 @@ describe("Transport dials", () => {
 
     transport.dispose();
 
-    await transport.dial(addr);
+    await transport.dial(addr)?.pending?.catch(() => {});
 
     assert.equal(clients.length, 1);
     assert.equal(clients[0].closeCount, 1);

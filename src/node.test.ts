@@ -42,6 +42,8 @@ import type { Frame } from "./frame.ts";
 import type { LinkTransport } from "./link.ts";
 import type { NodeLinkDown } from "./node.ts";
 import type { InstanceMeta, WatchEvent, WatchHandler } from "./registry.ts";
+import type { NodeMember } from "./membership.ts";
+import type { Candidate } from "./transport.ts";
 
 const tlsKey = `-----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCbnk+vu+HrTf2i
@@ -229,6 +231,23 @@ function collectWorkerMessages(
       values.push(value.value);
     }
   });
+}
+
+function manual(link: Link, inbound = false): Candidate {
+  return { link, inbound, managed: false };
+}
+
+function dialCandidate(
+  link: Link,
+  dial: { addr: string; expected?: string },
+): Candidate {
+  return {
+    link,
+    inbound: false,
+    managed: true,
+    addr: dial.addr,
+    expected: dial.expected,
+  };
 }
 
 async function attachGhost(node: Node, service: string) {
@@ -1049,14 +1068,14 @@ setTimeout(() => console.log("survived"), 500);
   test("broadcasts the same changes to every link", async (t) => {
     const node = new Node({ secret: "test", cluster: "frame-share" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       broadcastPeers: (ups: unknown[], downs: string[]) => void;
       flushPending: () => void;
     };
     const links = ["peer-a", "peer-b", "peer-c"].map((peerId) => {
       const link = new FrameLink(node.nodeId);
 
-      internals.attachLink(link);
+      internals.attachLink(manual(link));
       link.events.emit("envelope", {
         t: "hello",
         cluster: "frame-share",
@@ -1101,7 +1120,7 @@ setTimeout(() => console.log("survived"), 500);
   test("coalesces peer announcements inside the gossip window", async (t) => {
     const node = new Node({ secret: "test", cluster: "gossip-coalesce" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: {
         upsertSelf: (member: {
           id: string;
@@ -1115,7 +1134,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => node.close());
 
     const link = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "gossip-coalesce",
@@ -1145,7 +1164,7 @@ setTimeout(() => console.log("survived"), 500);
   test("announces a member change as a delta", async (t) => {
     const node = new Node({ secret: "test", cluster: "peer-delta" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: {
         learn: (members: unknown[], local: boolean) => void;
         leave: (id: string) => void;
@@ -1155,7 +1174,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => node.close());
 
     const link = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "peer-delta",
@@ -1208,14 +1227,14 @@ setTimeout(() => console.log("survived"), 500);
   test("removes members announced as departed", async (t) => {
     const node = new Node({ secret: "test", cluster: "peer-departed" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: { learn: (members: unknown[], local: boolean) => void };
     };
 
     t.after(() => node.close());
 
     const link = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "peer-departed",
@@ -1249,7 +1268,7 @@ setTimeout(() => console.log("survived"), 500);
   test("ignores peersGone that names the node itself", async (t) => {
     const node = new Node({ secret: "test", cluster: "peer-self" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: {
         upsertSelf: (member: unknown) => void;
         self: () => unknown[];
@@ -1260,7 +1279,7 @@ setTimeout(() => console.log("survived"), 500);
     t.after(() => node.close());
 
     const link = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "peer-self",
@@ -1289,14 +1308,14 @@ setTimeout(() => console.log("survived"), 500);
   test("ignores peersGone for a node it is still linked to", async (t) => {
     const node = new Node({ secret: "test", cluster: "peer-linked" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: { learn: (members: unknown[], local: boolean) => void };
     };
 
     t.after(() => node.close());
 
     const link = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "peer-linked",
@@ -1326,14 +1345,14 @@ setTimeout(() => console.log("survived"), 500);
   test("lets a member rejoin once the tombstone expires", async (t) => {
     const node = new Node({ secret: "test", cluster: "tombstone", memberTtl: 40 });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: { learn: (members: unknown[], local: boolean) => void };
     };
 
     t.after(() => node.close());
 
     const link = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "tombstone",
@@ -1369,7 +1388,7 @@ setTimeout(() => console.log("survived"), 500);
   test("splits peer announcements that would exceed the frame limit", async (t) => {
     const node = new Node({ secret: "test", cluster: "peer-split" });
     const internals = node as unknown as {
-      attachLink: (link: Link) => void;
+      attachLink: (candidate: Candidate) => void;
       membership: {
         upsertSelf: (member: {
           id: string;
@@ -1385,8 +1404,8 @@ setTimeout(() => console.log("survived"), 500);
 
     const portLink = new FrameLink(node.nodeId, "port");
     const socketLink = new FrameLink(node.nodeId, "socket");
-    internals.attachLink(portLink);
-    internals.attachLink(socketLink);
+    internals.attachLink(manual(portLink));
+    internals.attachLink(manual(socketLink));
     for (const [index, link] of [portLink, socketLink].entries()) {
       link.events.emit("envelope", {
         t: "hello",
@@ -1447,10 +1466,10 @@ setTimeout(() => console.log("survived"), 500);
 
     await node.listen({ url: "tcp://127.0.0.1:0" });
 
-    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const internals = node as unknown as { attachLink: (candidate: Candidate) => void };
     const link = new FrameLink(node.nodeId, "socket");
 
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "frame-split",
@@ -1481,11 +1500,11 @@ setTimeout(() => console.log("survived"), 500);
 
   test("does not echo a down frame back to its source", async (t) => {
     const node = new Node({ secret: "test", cluster: "frame-echo" });
-    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const internals = node as unknown as { attachLink: (candidate: Candidate) => void };
     const links = ["peer-a", "peer-b", "peer-c"].map((peerId) => {
       const link = new FrameLink(node.nodeId);
 
-      internals.attachLink(link);
+      internals.attachLink(manual(link));
       link.events.emit("envelope", {
         t: "hello",
         cluster: "frame-echo",
@@ -1525,11 +1544,11 @@ setTimeout(() => console.log("survived"), 500);
 
   test("coalesces a burst of relayed updates into one frame per link", async (t) => {
     const node = new Node({ secret: "test", cluster: "frame-batch" });
-    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const internals = node as unknown as { attachLink: (candidate: Candidate) => void };
     const links = ["edge-a", "edge-b", "edge-c"].map((peerId) => {
       const link = new FrameLink(node.nodeId);
 
-      internals.attachLink(link);
+      internals.attachLink(manual(link));
       link.events.emit("envelope", {
         t: "hello",
         cluster: "frame-batch",
@@ -1650,7 +1669,7 @@ setTimeout(() => console.log("survived"), 500);
       const cluster = `forget-${release}`;
       const node = new Node({ secret: "test", cluster });
       const internals = node as unknown as {
-        attachLink: (link: Link) => NodeLink;
+        attachLink: (candidate: Candidate) => NodeLink;
       };
       const events: WatchEvent[] = [];
 
@@ -1658,8 +1677,8 @@ setTimeout(() => console.log("survived"), 500);
 
       const directLink = new FrameLink(node.nodeId);
       const relayLink = new FrameLink(node.nodeId);
-      const direct = internals.attachLink(directLink);
-      const relay = internals.attachLink(relayLink);
+      const direct = internals.attachLink(manual(directLink));
+      const relay = internals.attachLink(manual(relayLink));
 
       for (const [link, peerId] of [
         [directLink, "origin"],
@@ -2285,7 +2304,7 @@ setTimeout(() => console.log("survived"), 500);
     const node = new Node({ secret: "test", cluster: "peer-id-mismatch" });
     const { port1, port2 } = new MessageChannel();
     const internals = node as unknown as {
-      attachLink: (link: LinkPort, expected?: string) => void;
+      attachLink: (candidate: Candidate) => void;
       nodeLinks: NodeLink[];
     };
 
@@ -2295,8 +2314,10 @@ setTimeout(() => console.log("survived"), 500);
     });
 
     internals.attachLink(
-      new LinkPort(port1, node.nodeId, createEpoch()),
-      "expected-peer",
+      dialCandidate(new LinkPort(port1, node.nodeId, createEpoch()), {
+        addr: "tcp://10.0.0.9:9",
+        expected: "expected-peer",
+      }),
     );
 
     const link = internals.nodeLinks[0];
@@ -2416,7 +2437,7 @@ setTimeout(() => console.log("survived"), 500);
     const { port1, port2 } = new MessageChannel();
     const leftEvents: string[] = [];
     const internals = leaving as unknown as {
-      attachLink: (link: unknown, expected?: string, addr?: string) => void;
+      attachLink: (candidate: Candidate) => void;
     };
 
     t.after(() => {
@@ -2433,9 +2454,10 @@ setTimeout(() => console.log("survived"), 500);
     leaving.events.on("link-down", () => leftEvents.push("link-down"));
 
     internals.attachLink(
-      new LinkPort(port1, leaving.nodeId, createEpoch()),
-      "ghost",
-      "tcp://10.0.0.9:9",
+      dialCandidate(new LinkPort(port1, leaving.nodeId, createEpoch()), {
+        addr: "tcp://10.0.0.9:9",
+        expected: "ghost",
+      }),
     );
 
     port2.start();
@@ -2476,8 +2498,13 @@ setTimeout(() => console.log("survived"), 500);
     };
 
     (failing as unknown as {
-      attachLink: (link: unknown, expected?: string, addr?: string) => void;
-    }).attachLink(failLink, "ghost", "tcp://10.0.0.9:9");
+      attachLink: (candidate: Candidate) => void;
+    }).attachLink(
+      dialCandidate(failLink, {
+        addr: "tcp://10.0.0.9:9",
+        expected: "ghost",
+      }),
+    );
 
     failPort2.start();
     failPort2.postMessage({
@@ -2806,7 +2833,7 @@ setTimeout(() => console.log("survived"), 500);
     await first;
   });
 
-  test("keeps redundant explicit links to the same peer", async (t) => {
+  test("keeps explicit links alongside a managed link to the same peer", async (t) => {
     const a = new Node({ secret: "test", cluster: "redun-a" });
     const b = new Node({ secret: "test", cluster: "redun-a" });
     const first = new MessageChannel();
@@ -2834,6 +2861,17 @@ setTimeout(() => console.log("survived"), 500);
 
     await waitFor(() => a.info().links.length === 2);
     await up;
+
+    const address = await b.listen({ url: "tcp://127.0.0.1:0" });
+
+    await a.connect({ url: `tcp://127.0.0.1:${address.port}` });
+
+    assert.equal(
+      await waitFor(
+        () => a.info().links.length === 3 && b.info().links.length === 3,
+      ),
+      true,
+    );
     assert.equal(await a.call("math", "add"), 1);
   });
 
@@ -4293,7 +4331,7 @@ describe("Node transport and mesh", () => {
 
     node.events.on("link-up", () => (ups += 1));
     target.attachLink = (...args: unknown[]) => {
-      if (args[2] !== undefined) {
+      if ((args[0] as { addr?: string }).addr !== undefined) {
         attaches += 1;
       }
 
@@ -4315,38 +4353,6 @@ describe("Node transport and mesh", () => {
     ).transport.dials;
 
     assert.equal(dials.size, 0);
-  });
-
-  test("dedupe closes dialed links with a duplicate link message", (t) => {
-    const node = new Node({ secret: "test", cluster: "dedupe-message" });
-    const internals = node as unknown as {
-      attachLink: (link: LinkPort, expected?: string, addr?: string) => void;
-      dropDialed: (link: NodeLink) => void;
-      dropOutbound: (link: NodeLink) => void;
-      nodeLinks: NodeLink[];
-    };
-
-    t.after(() => node.close());
-
-    for (const [index, method] of ["dropDialed", "dropOutbound"].entries()) {
-      const { port1, port2 } = new MessageChannel();
-
-      t.after(() => port2.close());
-
-      internals.attachLink(
-        new LinkPort(port1, node.nodeId, createEpoch()),
-        undefined,
-        `tcp://127.0.0.1:${10000 + index}`,
-      );
-
-      const link = internals.nodeLinks[internals.nodeLinks.length - 1];
-
-      assert.notEqual(link, undefined);
-      internals[method as "dropDialed" | "dropOutbound"](link);
-
-      assert.equal(link.closeReason, "dedupe");
-      assert.equal(link.closeMessage, "duplicate link");
-    }
   });
 
   test("leave drops the outbound client instead of letting it reconnect", async (t) => {
@@ -5186,7 +5192,8 @@ describe("Node transport and mesh", () => {
     await active.connect({ url: `tcp://127.0.0.1:${hubAddr.port}` });
 
     await waitFor(() =>
-      target.info().links.some((link) => link.peerId === active.nodeId),
+      target.info().links.some((link) => link.peerId === active.nodeId) ||
+      active.info().links.some((link) => link.peerId === target.nodeId),
     );
 
     assert.equal(
@@ -5275,7 +5282,7 @@ describe("Node transport and mesh", () => {
     const node = new Node({ secret: "test", cluster: "relay-leaf" });
     const leaf = new FrameLink(node.nodeId, "socket");
     const active = new FrameLink(node.nodeId, "socket");
-    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const internals = node as unknown as { attachLink: (candidate: Candidate) => void };
     const handshake = (from: string, passive?: "leaf" | "ghost") => ({
       t: "hello" as const,
       passive,
@@ -5296,8 +5303,8 @@ describe("Node transport and mesh", () => {
 
     serve(node, "pre-svc", { ping: () => "pre" });
 
-    internals.attachLink(leaf);
-    internals.attachLink(active);
+    internals.attachLink(manual(leaf));
+    internals.attachLink(manual(active));
     leaf.events.emit("envelope", handshake("leaf-node", "leaf"));
     active.events.emit("envelope", handshake("active-node"));
 
@@ -5318,14 +5325,14 @@ describe("Node transport and mesh", () => {
   test("a hub keeps sending changes to a ghost link", async (t) => {
     const node = new Node({ secret: "test", cluster: "relay-ghost" });
     const ghost = new FrameLink(node.nodeId, "socket");
-    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const internals = node as unknown as { attachLink: (candidate: Candidate) => void };
 
     t.after(() => {
       node.close();
       ghost.close();
     });
 
-    internals.attachLink(ghost);
+    internals.attachLink(manual(ghost));
     ghost.events.emit("envelope", {
       t: "hello",
       passive: "ghost",
@@ -5642,6 +5649,7 @@ describe("Node transport and mesh", () => {
     const b = new Node({ secret: "test", cluster: "members-restore" });
     const internals = b as unknown as NodeInternals & {
       nodeLinks: unknown[];
+      learn: (entries: NodeMember[], local: boolean) => void;
     };
 
     t.after(() => {
@@ -5654,8 +5662,14 @@ describe("Node transport and mesh", () => {
       advertise: "tcp://127.0.0.1:0",
     });
 
-    internals.membership.learn(
-      [{ id: a.nodeId, addr: `tcp://127.0.0.1:${address.port}` }],
+    internals.learn(
+      [
+        {
+          id: a.nodeId,
+          addr: `tcp://127.0.0.1:${address.port}`,
+          startup: 1,
+        },
+      ],
       true,
     );
 
@@ -5914,12 +5928,12 @@ describe("Node transport and mesh", () => {
       assert.throws(() => new Node({ secret: "test", cluster: "node", maxHops }), hops);
     }
 
-    for (const dialTtl of [0, -1, 1.5, NaN, Infinity]) {
-      assert.throws(() => new Node({ secret: "test", cluster: "node", dialTtl }), timeout);
-    }
-
     for (const memberTtl of [0, -1, 1.5, NaN]) {
       assert.throws(() => new Node({ secret: "test", cluster: "node", memberTtl }), timeout);
+    }
+
+    for (const dialTtl of [0, -1, 1.5, NaN, Infinity]) {
+      assert.throws(() => new Node({ secret: "test", cluster: "node", dialTtl }), timeout);
     }
 
     for (const key of ["handshakeTimeout", "maxInboundTimeout"] as const) {
@@ -6364,10 +6378,10 @@ setTimeout(() => console.log("survived"), 500);
 
   test("accepts publishes until the pub queue gate closes, then rejects the next one", async (t) => {
     const node = makeNode();
-    const internals = node as unknown as { attachLink: (link: Link) => void };
+    const internals = node as unknown as { attachLink: (candidate: Candidate) => void };
     const link = new FrameLink(node.nodeId, "port");
 
-    internals.attachLink(link);
+    internals.attachLink(manual(link));
     link.events.emit("envelope", {
       t: "hello",
       cluster: "test",

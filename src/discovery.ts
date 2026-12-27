@@ -32,8 +32,7 @@ export type DiscoveryHostOptions = {
   discovery?: boolean | DiscoveryOptions;
   learn: (entries: PeerEntry[], local: boolean) => void;
   self: () => PeerEntry[];
-  join: (link: Link) => void;
-  attach: (link: Link, auto: boolean) => void;
+  link: (link: Link, inbound: boolean) => void;
   onError: (error: unknown) => void;
   onReady: (directory: string) => void;
 };
@@ -47,8 +46,7 @@ export class Discovery {
   private readonly epoch: Epoch;
   private readonly learn: DiscoveryHostOptions["learn"];
   private readonly self: DiscoveryHostOptions["self"];
-  private readonly join: DiscoveryHostOptions["join"];
-  private readonly attach: DiscoveryHostOptions["attach"];
+  private readonly link: DiscoveryHostOptions["link"];
   private readonly onError: DiscoveryHostOptions["onError"];
   private readonly onReady: DiscoveryHostOptions["onReady"];
   private multicast: Multicast | undefined;
@@ -72,8 +70,7 @@ export class Discovery {
 
     this.learn = options.learn;
     this.self = options.self;
-    this.join = options.join;
-    this.attach = options.attach;
+    this.link = options.link;
     this.onError = options.onError;
     this.onReady = options.onReady;
   }
@@ -174,18 +171,7 @@ export class Discovery {
       });
 
       discovery.events.on("accept", (socket) => {
-        this.join(
-          new LinkStream(
-            socket,
-            this.nodeId,
-            this.epoch.child(),
-            true,
-            this.onError,
-          ),
-        );
-      });
-      discovery.events.on("connect", (socket) => {
-        this.attach(
+        this.link(
           new LinkStream(
             socket,
             this.nodeId,
@@ -194,6 +180,18 @@ export class Discovery {
             this.onError,
           ),
           true,
+        );
+      });
+      discovery.events.on("connect", (socket) => {
+        this.link(
+          new LinkStream(
+            socket,
+            this.nodeId,
+            this.epoch.child(),
+            true,
+            this.onError,
+          ),
+          false,
         );
       });
       discovery.events.on("error", (error) => this.onError(error));
