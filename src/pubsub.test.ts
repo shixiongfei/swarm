@@ -114,15 +114,19 @@ describe("PubSub", () => {
     assert.equal(dropped[0].message, "bad payload");
   });
 
-  test("clamps a ttl above the hop limit", async () => {
+  test("forwards a received ttl without clamping to the local hop limit", async () => {
     const sent: Sent[] = [];
-    const { pubsub } = makePubSub([makeLink("a", sent)], 3);
+    const { pubsub } = makePubSub(
+      [makeLink("a", sent), makeLink("b", sent)],
+      1,
+    );
 
-    pubsub.publish("topic", "data", undefined, undefined, 1, 1000);
+    pubsub.publish("topic", "data", "origin", "a", 1, 5);
 
     await flush();
 
-    assert.equal(sent[0].ttl, 2);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].ttl, 4);
   });
 
   test("publish forwards coalesced bursts to every link and publishes locally", async () => {

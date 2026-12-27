@@ -5017,46 +5017,6 @@ describe("Node transport and mesh", () => {
     );
   });
 
-  test("a call may raise its hop budget above the configured limit", async (t) => {
-    const a = new Node({ secret: "test", cluster: "hops-up", maxHops: 1 });
-    const b = new Node({ secret: "test", cluster: "hops-up", maxHops: 1 });
-    const c = new Node({ secret: "test", cluster: "hops-up", maxHops: 1 });
-    const ab = new MessageChannel();
-    const bc = new MessageChannel();
-
-    t.after(() => {
-      a.close();
-      b.close();
-      c.close();
-      ab.port1.close();
-      ab.port2.close();
-      bc.port1.close();
-      bc.port2.close();
-    });
-
-    serve(c, "math", { add: () => 1 });
-
-    const known = new Promise<void>((resolve) =>
-      a.watch("math", () => resolve()),
-    );
-
-    await Promise.all([
-      a.attach(ab.port1),
-      b.attach(ab.port2),
-      b.attach(bc.port1),
-      c.attach(bc.port2),
-    ]);
-
-    await known;
-
-    await assert.rejects(
-      () => a.call("math", "add"),
-      (err: SwarmError) => err.kind === "not-found",
-    );
-
-    assert.equal(await a.call("math", "add", [], { ttl: 2 }), 1);
-  });
-
   test("a call or publish may lower its hop budget", async (t) => {
     const a = new Node({ secret: "test", cluster: "hops-down" });
     const b = new Node({ secret: "test", cluster: "hops-down" });
@@ -5116,28 +5076,40 @@ describe("Node transport and mesh", () => {
 
   test("rejects an invalid hop budget", async (t) => {
     const node = new Node({ secret: "test", cluster: "hops-invalid" });
+    const limited = new Node({
+      secret: "test",
+      cluster: "hops-invalid",
+      maxHops: 2,
+    });
 
-    t.after(() => node.close());
+    t.after(() => {
+      node.close();
+      limited.close();
+    });
 
     serve(node, "math", { add: () => 1 });
 
+    const hops = (err: SwarmError) =>
+      err.kind === "rejected" && err.code === "INVALID_HOPS";
+
     for (const ttl of [0, -1, 1.5, NaN, Infinity, 65, 1000]) {
-      await assert.rejects(
-        () => node.call("math", "add", [], { ttl }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_HOPS",
-      );
+      await assert.rejects(() => node.call("math", "add", [], { ttl }), hops);
       await assert.rejects(
         () => node.callAll("math", "add", [], { ttl }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_HOPS",
+        hops,
       );
-      assert.throws(
-        () => node.publish("news", 1, { ttl }),
-        (err: SwarmError) =>
-          err.kind === "rejected" && err.code === "INVALID_HOPS",
-      );
+      assert.throws(() => node.publish("news", 1, { ttl }), hops);
     }
+
+    await assert.rejects(
+      () => limited.call("math", "add", [], { ttl: 3 }),
+      hops,
+    );
+    await assert.rejects(
+      () => limited.callAll("math", "add", [], { ttl: 3 }),
+      hops,
+    );
+    assert.throws(() => limited.publish("news", 1, { ttl: 3 }), hops);
   });
 
   test("calls and collects a node behind an intermediate node", async (t) => {

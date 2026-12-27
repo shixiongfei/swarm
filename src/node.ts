@@ -134,12 +134,12 @@ const defaultHeartbeatInterval = 15000;
 const defaultHeartbeatTimeout = 45000;
 const defaultDialTtl = 24 * 60 * 60 * 1000;
 
-function assertHops(ttl: number) {
-  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > maxHopsLimit) {
+function assertHops(ttl: number, max: number) {
+  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > max) {
     throw new SwarmError(
       "rejected",
       "INVALID_HOPS",
-      `ttl must be between 1 and ${maxHopsLimit}`,
+      `ttl must be between 1 and ${max}`,
       false,
     );
   }
@@ -735,7 +735,7 @@ export class Node {
       this.checkOpen();
 
       if (options?.ttl !== undefined) {
-        assertHops(options.ttl);
+        assertHops(options.ttl, this.maxHops);
       }
 
       const result = this.invoke(
@@ -846,7 +846,7 @@ export class Node {
     this.checkOpen();
 
     if (options?.ttl !== undefined) {
-      assertHops(options.ttl);
+      assertHops(options.ttl, this.maxHops);
     }
 
     return this.pubsub.publish(
@@ -927,7 +927,7 @@ export class Node {
     assertTimeout(options?.timeout ?? this.callTimeout);
 
     if (options?.ttl !== undefined) {
-      assertHops(options.ttl);
+      assertHops(options.ttl, this.maxHops);
     }
 
     return this.track(this.router.callAll(service, method, args, options));

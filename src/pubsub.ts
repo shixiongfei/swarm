@@ -13,6 +13,7 @@ import { chunk, envelopeLimit } from "./chunk.ts";
 import { SwarmError } from "./errors.ts";
 import { congestedError } from "./nodelink.ts";
 import { pubsFrame } from "./frame.ts";
+import { maxHopsLimit } from "./router.ts";
 import type { PubEnvelope } from "./envelope.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { Epoch } from "./epoch.ts";
@@ -69,8 +70,7 @@ export class PubSub {
 
     const source = origin ?? this.nodeId;
     const pubSeq = seq ?? this.nextSeq++;
-    const remaining =
-      ttl !== undefined ? Math.min(ttl, this.maxHops) : this.maxHops;
+    const remaining = Math.min(ttl ?? this.maxHops, maxHopsLimit);
 
     if (
       !Number.isInteger(pubSeq) ||
