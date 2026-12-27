@@ -70,7 +70,6 @@ export type NodeConfig = {
   maxInflight?: number;
   maxInbound?: number;
   maxInboundTimeout?: number;
-  seeds?: Array<string | URL>;
   multicast?: boolean | MulticastOptions;
   discovery?: boolean | DiscoveryOptions;
 };
@@ -99,7 +98,6 @@ export type NodeInfo = {
   services: Instance[];
   members: NodeMember[];
   links: NodeLinkInfo[];
-  seeds: string[];
   multicast: boolean;
   unix: boolean;
   health: NodeHealth;
@@ -342,7 +340,6 @@ export class Node {
       handshakeTimeout: this.handshakeTimeout,
       epoch: this.epoch.child(),
       nodeId: this.nodeId,
-      seeds: config.seeds ?? [],
       join: (nodeLink) => {
         this.attachLink(nodeLink, undefined, undefined, undefined, true);
       },
@@ -423,8 +420,6 @@ export class Node {
     if (config.multicast) {
       void this.discovery.startMulticast();
     }
-
-    this.transport.discover();
   }
 
   get isClosed() {
@@ -470,7 +465,6 @@ export class Node {
       services: this.registry.instances(),
       members: this.membership.members(),
       links: links.map((link) => this.linkInfo(link)),
-      seeds: this.transport.listSeeds(),
       multicast: this.discovery.multicastActive,
       unix: this.discovery.unixActive,
       health: {
@@ -593,8 +587,6 @@ export class Node {
       this.discovery.announce();
     }
 
-    this.transport.discover();
-
     return { host: server.host, port: server.port };
   }
 
@@ -619,20 +611,6 @@ export class Node {
       nodeLink?.close("close", reason);
       throw new SwarmError("rejected", "CLOSED", reason, false);
     }
-
-    return this;
-  }
-
-  addSeed(seed: string | URL) {
-    this.checkOpen();
-    this.transport.addSeed(seed);
-
-    return this;
-  }
-
-  removeSeed(seed: string | URL) {
-    this.checkOpen();
-    this.transport.removeSeed(seed);
 
     return this;
   }

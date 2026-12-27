@@ -31,7 +31,7 @@ type Attach = {
   auto: boolean | undefined;
 };
 
-function makeTransport(seeds: Array<string | URL> = []) {
+function makeTransport() {
   const joins: Link[] = [];
   const attaches: Attach[] = [];
   const errors: Error[] = [];
@@ -41,7 +41,6 @@ function makeTransport(seeds: Array<string | URL> = []) {
     nodeId: "node-1",
     cluster: "test",
     handshakeTimeout: 15000,
-    seeds,
     join: (link) => joins.push(link),
     attach: (link, expected, addr, auto) => {
       attaches.push({ link, expected, addr, auto });
@@ -84,8 +83,8 @@ function stubCreate(transport: Transport, create: CreateClient) {
   ).createClient = create;
 }
 
-function seedTransport(seeds: Array<string | URL> = []) {
-  const { transport } = makeTransport(seeds);
+function dialTransport() {
+  const { transport } = makeTransport();
   const created: Array<{ addr: string; expected?: string }> = [];
   const clients: FakeClient[] = [];
 
@@ -98,8 +97,6 @@ function seedTransport(seeds: Array<string | URL> = []) {
 
   return { transport, created, clients };
 }
-
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function closeLinks(...arrays: Link[][]) {
   for (const links of arrays) {
@@ -522,96 +519,7 @@ describe("Transport", () => {
   });
 });
 
-describe("Transport seeds and dials", () => {
-  test("addSeed ignores a duplicate seed and dials the new one", async (t) => {
-    const { transport, created } = seedTransport();
-    const seed = "tcp://10.0.0.9:9";
-
-    t.after(() => transport.dispose());
-
-    transport.addSeed(seed);
-    transport.addSeed(seed);
-
-    await tick();
-
-    assert.deepEqual(transport.listSeeds(), [seed]);
-    assert.deepEqual(created, [{ addr: seed, expected: undefined }]);
-  });
-
-  test("listSeeds omits credentials from seeds", (t) => {
-    const { transport } = seedTransport([
-      "ws://user:pass@10.0.0.9:9",
-      "tcp://user:pass@10.0.0.9:10",
-    ]);
-
-    t.after(() => transport.dispose());
-
-    assert.deepEqual(transport.listSeeds(), [
-      "ws://10.0.0.9:9/",
-      "tcp://10.0.0.9:10",
-    ]);
-  });
-
-  test("removeSeed forgets a seed without dialing", async (t) => {
-    const { transport, created } = seedTransport();
-
-    t.after(() => transport.dispose());
-
-    transport.addSeed("tcp://10.0.0.9:9");
-    transport.removeSeed("tcp://10.0.0.9:9");
-    transport.removeSeed("tcp://10.0.0.9:10");
-
-    await tick();
-
-    assert.deepEqual(transport.listSeeds(), []);
-    assert.equal(created.length, 1);
-  });
-
-  test("discover dials every seed once", async (t) => {
-    const seeds = ["tcp://10.0.0.9:9", "tcp://10.0.0.9:10"];
-    const { transport, created } = seedTransport(seeds);
-
-    t.after(() => transport.dispose());
-
-    transport.discover();
-    transport.discover();
-
-    await tick();
-
-    assert.deepEqual(
-      created.map((entry) => entry.addr),
-      seeds,
-    );
-  });
-
-  test("addSeed dials a seed whose earlier dial failed", async (t) => {
-    const { transport } = makeTransport();
-    const addr = "tcp://10.0.0.9:9";
-    const created: string[] = [];
-    let failed = false;
-
-    t.after(() => transport.dispose());
-
-    stubCreate(transport, (url) => {
-      created.push(String(url));
-
-      if (!failed) {
-        failed = true;
-        return Promise.reject(new Error("boom"));
-      }
-
-      return Promise.resolve(fakeClient() as unknown as Client);
-    });
-
-    transport.addSeed(addr);
-    await tick();
-    transport.addSeed(addr);
-    await tick();
-
-    assert.equal(created.length, 2);
-    assert.equal(transport.has(addr), true);
-  });
-
+describe("Transport dials", () => {
   test("dial ignores a failed create and retries later", async (t) => {
     const { transport } = makeTransport();
     const addr = "tcp://10.0.0.9:9";
@@ -640,7 +548,7 @@ describe("Transport seeds and dials", () => {
   });
 
   test("drop closes the client and forgets the dial", async (t) => {
-    const { transport, clients } = seedTransport();
+    const { transport, clients } = dialTransport();
     const addr = "tcp://10.0.0.9:9";
 
     t.after(() => transport.dispose());
@@ -698,7 +606,7 @@ describe("Transport seeds and dials", () => {
   });
 
   test("dispose drops every dial", async (t) => {
-    const { transport, clients } = seedTransport();
+    const { transport, clients } = dialTransport();
     const first = "tcp://10.0.0.9:9";
     const second = "tcp://10.0.0.9:10";
 
@@ -718,7 +626,7 @@ describe("Transport seeds and dials", () => {
   });
 
   test("dial closes the client when the transport is already closed", async (t) => {
-    const { transport, clients } = seedTransport();
+    const { transport, clients } = dialTransport();
     const addr = "tcp://10.0.0.9:9";
 
     t.after(() => transport.dispose());
@@ -732,38 +640,4 @@ describe("Transport seeds and dials", () => {
     assert.equal(transport.has(addr), false);
   });
 
-  test("addSeed and removeSeed leave the caller's seeds untouched", async (t) => {
-    const seeds = ["tcp://10.0.0.9:9"];
-    const { transport } = seedTransport(seeds);
-
-    t.after(() => transport.dispose());
-
-    transport.addSeed("tcp://10.0.0.9:10");
-    transport.removeSeed(seeds[0]);
-
-    await tick();
-
-    assert.deepEqual(seeds, ["tcp://10.0.0.9:9"]);
-    assert.deepEqual(transport.listSeeds(), ["tcp://10.0.0.9:10"]);
-  });
-
-  test("addSeed and removeSeed accept url seeds", async (t) => {
-    const { transport, created } = seedTransport();
-    const seed = new URL("tcp://10.0.0.9:9");
-
-    t.after(() => transport.dispose());
-
-    transport.addSeed(seed);
-
-    await tick();
-
-    assert.deepEqual(transport.listSeeds(), ["tcp://10.0.0.9:9"]);
-    assert.deepEqual(created, [
-      { addr: "tcp://10.0.0.9:9", expected: undefined },
-    ]);
-
-    transport.removeSeed(seed);
-
-    assert.deepEqual(transport.listSeeds(), []);
-  });
 });

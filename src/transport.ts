@@ -11,12 +11,7 @@
 
 import { SwarmError } from "./errors.ts";
 import { cancelled, withTimeout } from "./timeout.ts";
-import {
-  isLoopback,
-  normalizePath,
-  parseUrl,
-  parseUrlObject,
-} from "./address.ts";
+import { isLoopback, normalizePath, parseUrl } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
 import type { Server as NetServer } from "node:net";
@@ -74,24 +69,7 @@ export type TransportOptions = {
   ) => NodeLink | void;
   onError: (error: unknown) => void;
   epoch: Epoch;
-  seeds?: Array<string | URL>;
 };
-
-type Seed = {
-  key: string;
-  label: string;
-};
-
-function readSeed(seed: string | URL): Seed {
-  const url = parseUrlObject(seed);
-  const key = String(seed);
-
-  if (url.username === "" && url.password === "") {
-    return { key, label: key };
-  }
-
-  return { key, label: `${url.protocol}//${url.host}${url.pathname}` };
-}
 
 type Dial = {
   addr: string;
@@ -110,7 +88,6 @@ export class Transport {
   private readonly servers: Server[] = [];
   private readonly attached = new Map<Client, NodeLink>();
   private readonly dials = new Map<string, Dial>();
-  private readonly seedList: Seed[];
 
   constructor(options: TransportOptions) {
     this.nodeId = options.nodeId;
@@ -120,39 +97,6 @@ export class Transport {
     this.attach = options.attach;
     this.onError = options.onError;
     this.epoch = options.epoch;
-    this.seedList = (options.seeds ?? []).map(readSeed);
-  }
-
-  addSeed(seed: string | URL) {
-    const parsed = readSeed(seed);
-
-    if (!this.seedList.some((existing) => existing.key === parsed.key)) {
-      this.seedList.push(parsed);
-    }
-
-    void this.dial(parsed.key);
-  }
-
-  removeSeed(seed: string | URL) {
-    const target = String(seed);
-    const index = this.seedList.findIndex(
-      (existing) => existing.key === target,
-    );
-
-    if (index >= 0) {
-      this.seedList.splice(index, 1);
-      this.drop(target);
-    }
-  }
-
-  listSeeds() {
-    return this.seedList.map((seed) => seed.label);
-  }
-
-  discover() {
-    for (const seed of this.seedList) {
-      void this.dial(seed.key);
-    }
   }
 
   has(addr: string) {

@@ -97,7 +97,7 @@ console.log(JSON.stringify({ tag: ${JSON.stringify(tag)}, url: "tcp://127.0.0.1:
   const ready = await first.waitFor((report) => report.tag === "one");
   const url = String(ready.url);
 
-  parent.addSeed(url);
+  void parent.connect({ url });
   await waitFor(() => tagged(parent, "one"), 5000);
 
   const down = new Promise<number>((resolve) =>

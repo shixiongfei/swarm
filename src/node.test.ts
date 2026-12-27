@@ -717,7 +717,7 @@ describe("Node", () => {
       server.close();
     });
 
-    node.addSeed(`tcp://127.0.0.1:${port}`);
+    void node.connect({ url: `tcp://127.0.0.1:${port}`, reconnect: false }).catch(() => {});
     await waitFor(() => chunks.length > 0);
 
     const before = Buffer.concat(chunks).length;
@@ -2181,20 +2181,13 @@ setTimeout(() => console.log("survived"), 500);
     assert.deepEqual(snap.links, []);
   });
 
-  test("snapshot exposes seeds and discovery state", (t) => {
-    const node = new Node({ secret: "test",
-      cluster: "obs-snapshot",
-      seeds: ["tcp://127.0.0.1:1234", new URL("ws://127.0.0.1:5678")],
-    });
+  test("snapshot exposes discovery state", (t) => {
+    const node = new Node({ secret: "test", cluster: "obs-snapshot" });
 
     t.after(() => node.close());
 
     const snap = node.info();
 
-    assert.deepEqual(snap.seeds, [
-      "tcp://127.0.0.1:1234",
-      "ws://127.0.0.1:5678/",
-    ]);
     assert.equal(snap.multicast, false);
     assert.equal(snap.unix, false);
     assert.equal(snap.startup, node.startup);
@@ -2811,56 +2804,6 @@ setTimeout(() => console.log("survived"), 500);
 
     release!();
     await first;
-  });
-
-  test("addSeed dials the new seed and removeSeed forgets it", async (t) => {
-    const hub = new Node({ secret: "test", cluster: "seed-hub" });
-    const node = new Node({ secret: "test", cluster: "seed-hub" });
-
-    t.after(() => {
-      hub.close();
-      node.close();
-    });
-
-    const address = await hub.listen({ url: "tcp://127.0.0.1:0" });
-
-    assert.deepEqual(node.info().seeds, []);
-
-    node.addSeed(`tcp://127.0.0.1:${address.port}`);
-
-    assert.equal(node.info().seeds.length, 1);
-
-    await waitFor(
-      () =>
-        node.info().members.some((m) => m.id === hub.nodeId) ||
-        node.info().links.length > 0,
-    );
-
-    node.removeSeed(`tcp://127.0.0.1:${address.port}`);
-    assert.deepEqual(node.info().seeds, []);
-  });
-
-  test("rejects invalid seeds and refuses removeSeed after close", (t) => {
-    const node = new Node({ secret: "test", cluster: "seed-validation" });
-
-    t.after(() => node.close());
-
-    const rejected = (err: SwarmError) =>
-      err.kind === "rejected" && err.code === "REJECTED";
-
-    assert.throws(
-      () => new Node({ secret: "test", cluster: "seed-validation", seeds: ["not a url"] }),
-      rejected,
-    );
-    assert.throws(() => node.addSeed("not a url"), rejected);
-    assert.deepEqual(node.info().seeds, []);
-
-    node.close();
-
-    assert.throws(
-      () => node.removeSeed("tcp://127.0.0.1:1"),
-      (err: SwarmError) => err.code === "CLOSED",
-    );
   });
 
   test("keeps redundant explicit links to the same peer", async (t) => {
@@ -4010,12 +3953,10 @@ describe("Node transport and mesh", () => {
   test("closing an established link twice tears it down once", async (t) => {
     const a = new Node({ secret: "test", cluster: "node" });
     const { port } = await a.listen({ url: "tcp://127.0.0.1:0" });
-    const b = new Node({ secret: "test",
-      cluster: "node",
-      seeds: [`tcp://127.0.0.1:${port}`],
-    });
+    const b = new Node({ secret: "test", cluster: "node" });
 
     await b.listen({ url: "tcp://127.0.0.1:0" });
+    await b.connect({ url: `tcp://127.0.0.1:${port}` });
 
     t.after(() => {
       a.close();
@@ -4337,8 +4278,8 @@ describe("Node transport and mesh", () => {
     assert.equal(peer.info().links.length, 1);
   });
 
-  test("rejects a seed that points back at the node itself", async (t) => {
-    const node = new Node({ secret: "test", cluster: "self-seed" });
+  test("rejects a connect that points back at the node itself", async (t) => {
+    const node = new Node({ secret: "test", cluster: "self-connect" });
     let ups = 0;
     let attaches = 0;
     const target = node as unknown as {
@@ -4359,7 +4300,7 @@ describe("Node transport and mesh", () => {
       attachLink(...args);
     };
 
-    node.addSeed(`tcp://127.0.0.1:${address.port}`);
+    void node.connect({ url: `tcp://127.0.0.1:${address.port}`, reconnect: false }).catch(() => {});
 
     await waitFor(() => attaches === 1);
 
@@ -4443,66 +4384,6 @@ describe("Node transport and mesh", () => {
 
     assert.equal(ups, 1);
     assert.equal(peer.info().links.length, 0);
-  });
-
-  test("leave lets discovery dial the seed again", async (t) => {
-    const hub = new Node({ secret: "test", cluster: "leave-seed" });
-    const peer = new Node({ secret: "test", cluster: "leave-seed" });
-    const port = await freePort();
-    const url = `tcp://127.0.0.1:${port}`;
-    let ups = 0;
-
-    t.after(() => {
-      hub.close();
-      peer.close();
-    });
-
-    await peer.listen({ url, advertise: url });
-
-    hub.events.on("link-up", () => (ups += 1));
-
-    hub.addSeed(url);
-    await waitFor(() => ups === 1);
-
-    hub.leave(peer.nodeId);
-    await waitFor(() => hub.info().links.length === 0);
-
-    await hub.listen({ url: "tcp://127.0.0.1:0" });
-
-    assert.equal(await waitFor(() => ups === 2), true);
-    assert.equal(hub.info().links.length, 1);
-    assert.equal(
-      await waitFor(() =>
-        hub.info().members.some((member) => member.id === peer.nodeId),
-      ),
-      true,
-    );
-  });
-
-  test("removeSeed drops the connection it was maintaining", async (t) => {
-    const hub = new Node({ secret: "test", cluster: "seed-drop" });
-    const peer = new Node({ secret: "test", cluster: "seed-drop" });
-    const port = await freePort();
-    const url = `tcp://127.0.0.1:${port}`;
-
-    t.after(() => {
-      hub.close();
-      peer.close();
-    });
-
-    await peer.listen({ url });
-
-    hub.addSeed(url);
-    await waitFor(() => hub.info().links.length === 1);
-
-    hub.removeSeed(url);
-
-    await waitFor(() => hub.info().links.length === 0);
-
-    await new Promise<void>((resolve) => setTimeout(resolve, 300));
-
-    assert.deepEqual(hub.info().links, []);
-    assert.deepEqual(hub.info().seeds, []);
   });
 
   test("ws and wss default to ports 80 and 443", async (t) => {
@@ -4875,57 +4756,50 @@ describe("Node transport and mesh", () => {
     );
   });
 
-  test("seeds dial peers for a client that never listens", async (t) => {
+  test("connect dials peers for a client that never listens", async (t) => {
     const port = await freePort();
-    const seed = new Node({ secret: "test", cluster: "seed-client" });
+    const peer = new Node({ secret: "test", cluster: "connect-client" });
 
-    t.after(() => seed.close());
+    t.after(() => peer.close());
 
-    serve(seed, "math", { add: async (_ctx, a: number, b: number) => a + b });
+    serve(peer, "math", { add: async (_ctx, a: number, b: number) => a + b });
 
-    await seed.listen({ url: `tcp://127.0.0.1:${port}` });
+    await peer.listen({ url: `tcp://127.0.0.1:${port}` });
 
-    const node = new Node({ secret: "test",
-      cluster: "seed-client",
-      seeds: [`tcp://127.0.0.1:${port}`],
-    });
+    const node = new Node({ secret: "test", cluster: "connect-client" });
 
     t.after(() => node.close());
 
     const up = new Promise<boolean>((resolve) =>
       node.watch("math", (event) => {
-        if (event.type === "up" && event.instance.nodeId === seed.nodeId) {
+        if (event.type === "up" && event.instance.nodeId === peer.nodeId) {
           resolve(true);
         }
       }),
     );
+    const connecting = node.connect({ url: `tcp://127.0.0.1:${port}` });
     const late = new Promise<boolean>((resolve) =>
       setTimeout(() => resolve(false), 2000).unref(),
     );
 
     assert.equal(await Promise.race([up, late]), true);
+    await connecting;
 
     assert.equal(await node.call("math", "add", [1, 2]), 3);
   });
 
-  test("peers converge through a shared seed", async (t) => {
-    const seedPort = await freePort();
+  test("peers converge through a shared connect", async (t) => {
+    const hubPort = await freePort();
     const leftPort = await freePort();
     const rightPort = await freePort();
-    const seed = new Node({ secret: "test", cluster: "mesh-seed" });
-    const left = new Node({ secret: "test",
-      cluster: "mesh-seed",
-      seeds: [`tcp://127.0.0.1:${seedPort}`],
-    });
-    const right = new Node({ secret: "test",
-      cluster: "mesh-seed",
-      seeds: [`tcp://127.0.0.1:${seedPort}`],
-    });
+    const hub = new Node({ secret: "test", cluster: "mesh-connect" });
+    const left = new Node({ secret: "test", cluster: "mesh-connect" });
+    const right = new Node({ secret: "test", cluster: "mesh-connect" });
 
     t.after(() => {
       left.close();
       right.close();
-      seed.close();
+      hub.close();
     });
 
     serve(right, "math", {
@@ -4940,15 +4814,20 @@ describe("Node transport and mesh", () => {
       }),
     );
 
-    await seed.listen({ url: `tcp://0.0.0.0:${seedPort}` });
+    await hub.listen({ url: `tcp://0.0.0.0:${hubPort}` });
+    const connecting = Promise.all([
+      left.connect({ url: `tcp://127.0.0.1:${hubPort}` }),
+      right.connect({ url: `tcp://127.0.0.1:${hubPort}` }),
+    ]);
     await left.listen({ url: `tcp://0.0.0.0:${leftPort}`, advertise: `tcp://127.0.0.1:${leftPort}`, });
     await right.listen({ url: `tcp://0.0.0.0:${rightPort}`, advertise: `tcp://127.0.0.1:${rightPort}`, });
+    await connecting;
     await up;
 
     assert.equal(await left.call("math", "add", [1, 2]), 3);
   });
 
-  test("keeps one link when both peers seed each other", async (t) => {
+  test("keeps one link when both peers connect to each other", async (t) => {
     const leftPort = await freePort();
     const rightPort = await freePort();
     const left = new Node({ secret: "test", cluster: "dedupe-left" });
@@ -4973,8 +4852,10 @@ describe("Node transport and mesh", () => {
     await left.listen({ url: `tcp://0.0.0.0:${leftPort}`, advertise: `tcp://127.0.0.1:${leftPort}`, });
     await right.listen({ url: `tcp://0.0.0.0:${rightPort}`, advertise: `tcp://127.0.0.1:${rightPort}`, });
 
-    left.addSeed(`tcp://127.0.0.1:${rightPort}`);
-    right.addSeed(`tcp://127.0.0.1:${leftPort}`);
+    await Promise.all([
+      left.connect({ url: `tcp://127.0.0.1:${rightPort}` }),
+      right.connect({ url: `tcp://127.0.0.1:${leftPort}` }),
+    ]);
 
     assert.equal(
       await waitFor(
@@ -4995,7 +4876,7 @@ describe("Node transport and mesh", () => {
     );
   });
 
-  test("keeps one link when unix discovery and a seed overlap", async (t) => {
+  test("keeps one link when unix discovery and a connect overlap", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "swarm-dedupe-unix-"));
     const cluster = `dedupe-unix-${Date.now()}`;
     const port = await freePort();
@@ -5010,7 +4891,7 @@ describe("Node transport and mesh", () => {
 
     await a.listen({ url: `tcp://0.0.0.0:${port}`, advertise: `tcp://127.0.0.1:${port}`, });
 
-    b.addSeed(`tcp://127.0.0.1:${port}`);
+    await b.connect({ url: `tcp://127.0.0.1:${port}` });
 
     assert.equal(
       await waitFor(
@@ -5025,7 +4906,7 @@ describe("Node transport and mesh", () => {
     assert.equal(b.info().links.length, 1);
   });
 
-  test("discovers a peer over multicast without seeds", async (t) => {
+  test("discovers a peer over multicast without explicit connects", async (t) => {
     const providerPort = await freePort();
     const multicastPort = await freeUdpPort();
     const options = {
