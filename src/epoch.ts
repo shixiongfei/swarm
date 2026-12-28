@@ -23,7 +23,7 @@ class EpochImpl implements Epoch {
   readonly parent?: EpochImpl;
 
   private readonly controller = new AbortController();
-  private readonly childSet = new Set<EpochImpl>();
+  private readonly children = new Set<EpochImpl>();
   private finished = false;
   private self = false;
 
@@ -31,7 +31,7 @@ class EpochImpl implements Epoch {
     this.parent = parent;
     this.signal = this.controller.signal;
     if (parent !== undefined) {
-      parent.childSet.add(this);
+      parent.children.add(this);
     }
 
     if (parent !== undefined && !parent.live) {
@@ -75,12 +75,12 @@ class EpochImpl implements Epoch {
     this.finished = true;
     this.controller.abort();
 
-    for (const child of this.childSet) {
+    for (const child of this.children) {
       child.finish(false);
     }
 
-    this.childSet.clear();
-    this.parent?.childSet.delete(this);
+    this.children.clear();
+    this.parent?.children.delete(this);
   }
 }
 
