@@ -71,6 +71,10 @@ export class UnixDiscovery {
   private readonly interval: number;
   private readonly staleAfter: number;
   private readonly server = createServer((socket) => this.onAccept(socket));
+  private readonly announced = new Map<
+    string,
+    { endpoint: DiscoveryEndpoint; missing: boolean }
+  >();
   private timer: ReturnType<typeof setInterval> | undefined;
   private path: string | undefined;
   private readonly epoch: Epoch;
@@ -235,7 +239,27 @@ export class UnixDiscovery {
       return;
     }
 
-    this.events.emit("endpoints", endpoints);
+    const fresh = new Set(endpoints.map((endpoint) => endpoint.addr));
+    const merged = [...endpoints];
+
+    for (const [addr, announced] of this.announced) {
+      if (fresh.has(addr)) {
+        continue;
+      }
+
+      if (announced.missing) {
+        this.announced.delete(addr);
+      } else {
+        announced.missing = true;
+        merged.push(announced.endpoint);
+      }
+    }
+
+    for (const endpoint of endpoints) {
+      this.announced.set(endpoint.addr, { endpoint, missing: false });
+    }
+
+    this.events.emit("endpoints", merged);
   }
 
   private endpoint(path: string) {

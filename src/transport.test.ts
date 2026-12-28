@@ -646,6 +646,26 @@ describe("Transport dials", () => {
     transport.drop(addr, "connect");
     assert.equal(clients[2].closeCount, 1);
     assert.equal(transport.has(addr), false);
+
+    await transport.dial(addr)?.pending;
+    await transport.connect({ url: addr });
+    assert.equal(transport.ownerOf(addr), "connect");
+    transport.drop(addr, "auto");
+    assert.equal(clients[3].closeCount, 0);
+    assert.equal(transport.has(addr), true);
+    assert.equal(transport.ownerOf(addr), "connect");
+    transport.drop(addr, "connect");
+    assert.equal(clients[3].closeCount, 1);
+    assert.equal(transport.has(addr), false);
+
+    await transport.dial(addr)?.pending;
+    await transport.connect({ url: addr });
+    transport.drop(addr, "connect");
+    assert.equal(clients[4].closeCount, 0);
+    assert.equal(transport.ownerOf(addr), "auto");
+    transport.drop(addr, "auto");
+    assert.equal(clients[4].closeCount, 1);
+    assert.equal(transport.has(addr), false);
   });
 
   test("a stale create never takes over the dial that replaced it", async (t) => {

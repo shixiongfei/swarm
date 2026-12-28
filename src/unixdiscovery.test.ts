@@ -290,6 +290,23 @@ describe("UnixDiscovery", () => {
     await waitFor(() => latest.some((endpoint) => endpoint.addr === stale));
 
     assert.equal(await exists(stale), true);
+
+    const fresh = join(dir, markerName("a".repeat(32)));
+
+    await writeFile(fresh, "");
+    await waitFor(() => latest.some((endpoint) => endpoint.addr === fresh));
+
+    const seen: boolean[] = [];
+    const off = discovery.events.on("endpoints", (endpoints) =>
+      seen.push(endpoints.some((endpoint) => endpoint.addr === fresh)),
+    );
+
+    await unlink(fresh);
+    await waitFor(() => seen.length >= 3 && seen.some((present) => !present));
+    off();
+
+    assert.equal(seen[0], true);
+    assert.equal(seen.slice(1).every(Boolean), false);
   });
 
   test(

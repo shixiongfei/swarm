@@ -97,9 +97,9 @@ export type TransportOptions = {
 
 export type Dial = {
   addr: string;
-  owner: DialOwner;
+  auto: boolean;
+  connects: number;
   expected?: string;
-  established?: boolean;
   client?: Client;
   nodeLink?: NodeLink;
   pending?: Promise<NodeLink>;
@@ -139,8 +139,18 @@ export class Transport {
     return this.dials.has(addr);
   }
 
-  ownerOf(addr: string) {
-    return this.dials.get(addr)?.owner;
+  ownerOf(addr: string): DialOwner | undefined {
+    const record = this.dials.get(addr);
+
+    if (record === undefined) {
+      return undefined;
+    }
+
+    if (record.connects > 0) {
+      return "connect";
+    }
+
+    return record.auto ? "auto" : undefined;
   }
 
   async open(options: ListenOptions) {
@@ -183,50 +193,37 @@ export class Transport {
     const existing = this.dials.get(addr);
 
     if (existing !== undefined) {
-      if (existing.pending !== undefined) {
-        return await withTimeout(existing.pending, {
-          signal: options.signal,
-        });
+      existing.connects += 1;
+      this.cancelTimer(existing);
+
+      try {
+        if (existing.pending !== undefined) {
+          return await withTimeout(existing.pending, {
+            signal: options.signal,
+          });
+        }
+
+        if (existing.client !== undefined) {
+          await withTimeout(existing.client.connect(), {
+            signal: options.signal,
+          });
+
+          return this.linkOf(existing);
+        }
+      } catch (error) {
+        this.withdraw(existing);
+        throw error;
       }
-
-      if (existing.client !== undefined) {
-        await withTimeout(existing.client.connect(), {
-          signal: options.signal,
-        });
-
-        return this.linkOf(existing);
-      }
     }
 
-    const { pending } = this.begin(addr, { url: addr }, "connect");
+    const { record, pending } = this.begin(addr, { url: addr }, "connect");
 
-    return await withTimeout(pending, { signal: options.signal });
-  }
-
-  claim(nodeLink: NodeLink) {
-    if (nodeLink.addr === undefined) {
-      return;
+    try {
+      return await withTimeout(pending, { signal: options.signal });
+    } catch (error) {
+      this.withdraw(record);
+      throw error;
     }
-
-    const record = this.dials.get(nodeLink.addr);
-
-    if (record?.nodeLink !== nodeLink) {
-      return;
-    }
-
-    record.owner = "connect";
-    record.established = true;
-    this.cancelTimer(record);
-  }
-
-  discard(addr: string) {
-    const record = this.dials.get(addr);
-
-    if (record?.owner !== "connect" || record.established) {
-      return;
-    }
-
-    this.closeRecord(record);
   }
 
   dial(addr: string, expected?: string) {
@@ -239,10 +236,24 @@ export class Transport {
     return this.dialAuto(addr, { path: target }, expected);
   }
 
+  withdrawConnect(nodeLink: NodeLink) {
+    if (nodeLink.addr === undefined) {
+      return;
+    }
+
+    const record = this.dials.get(nodeLink.addr);
+
+    if (record?.nodeLink !== nodeLink) {
+      return;
+    }
+
+    this.withdraw(record);
+  }
+
   keep(addr: string) {
     const record = this.dials.get(addr);
 
-    if (record?.owner === "auto") {
+    if (record?.auto) {
       this.cancelTimer(record);
     }
   }
@@ -250,7 +261,7 @@ export class Transport {
   heal(addr: string) {
     const record = this.dials.get(addr);
 
-    if (record?.owner !== "auto") {
+    if (!record?.auto) {
       return;
     }
 
@@ -275,8 +286,29 @@ export class Transport {
       return;
     }
 
-    if (owner !== undefined && record.owner !== owner) {
-      return;
+    if (owner !== undefined) {
+      if (owner === "connect") {
+        if (record.connects === 0) {
+          return;
+        }
+
+        record.connects = 0;
+      } else {
+        if (!record.auto) {
+          return;
+        }
+
+        record.auto = false;
+        this.cancelTimer(record);
+      }
+
+      if (record.connects > 0 || record.auto) {
+        if (record.auto) {
+          this.heal(record.addr);
+        }
+
+        return;
+      }
     }
 
     this.closeRecord(record);
@@ -405,7 +437,12 @@ export class Transport {
     owner: DialOwner,
     expected?: string,
   ) {
-    const record: Dial = { addr, owner, expected };
+    const record: Dial = {
+      addr,
+      auto: owner === "auto",
+      connects: owner === "connect" ? 1 : 0,
+      expected,
+    };
     const url = "url" in target ? parseUrl(target.url) : undefined;
 
     this.dials.set(addr, record);
@@ -492,6 +529,24 @@ export class Transport {
     }
 
     return nodeLink;
+  }
+
+  private withdraw(record: Dial) {
+    if (this.dials.get(record.addr) !== record) {
+      return;
+    }
+
+    record.connects -= 1;
+
+    if (record.connects > 0) {
+      return;
+    }
+
+    if (record.auto) {
+      this.heal(record.addr);
+    } else {
+      this.closeRecord(record);
+    }
   }
 
   private cancelTimer(record: Dial) {

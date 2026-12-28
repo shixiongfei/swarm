@@ -459,7 +459,8 @@ describe("Node", () => {
     const internals = node as unknown as {
       learn: (entries: NodeMember[], local: boolean) => void;
       transport: {
-        dials: Map<string, { owner: string; nodeLink?: NodeLink }>;
+        dials: Map<string, { nodeLink?: NodeLink }>;
+        ownerOf: (addr: string) => string | undefined;
       };
     };
 
@@ -481,6 +482,7 @@ describe("Node", () => {
 
     const controller = new AbortController();
     const connecting = node.connect({ url, signal: controller.signal });
+    assert.equal(internals.transport.ownerOf(url), "connect");
 
     controller.abort();
 
@@ -488,7 +490,7 @@ describe("Node", () => {
       connecting,
       (err: SwarmError) => err.kind === "cancelled",
     );
-    assert.equal(internals.transport.dials.get(url)?.owner, "auto");
+    assert.equal(internals.transport.ownerOf(url), "auto");
 
     await waitFor(() => connections >= 2);
   });
@@ -2710,7 +2712,8 @@ setTimeout(() => console.log("survived"), 500);
       learn: (entries: NodeMember[], local: boolean) => void;
       membership: { isExcluded: (id: string) => boolean };
       transport: {
-        dials: Map<string, { owner: string; nodeLink?: NodeLink }>;
+        dials: Map<string, { nodeLink?: NodeLink }>;
+        ownerOf: (addr: string) => string | undefined;
       };
     };
 
@@ -2751,6 +2754,7 @@ setTimeout(() => console.log("survived"), 500);
     assert.equal(internals.transport.dials.has(url), true);
 
     const connecting = node.connect({ url });
+    assert.equal(internals.transport.ownerOf(url), "connect");
 
     sockets[0].write(
       wireFrame({
@@ -2766,7 +2770,7 @@ setTimeout(() => console.log("survived"), 500);
     await connecting;
     await waitFor(() => node.info().links.length === 1);
 
-    assert.equal(internals.transport.dials.get(url)?.owner, "connect");
+    assert.equal(internals.transport.ownerOf(url), "connect");
     assert.equal(internals.membership.isExcluded("ghost"), false);
     assert.deepEqual(ups, ["ghost"]);
     assert.deepEqual(downs, []);
@@ -4635,7 +4639,7 @@ describe("Node transport and mesh", () => {
 
     const internals = peer as unknown as {
       learn: (entries: NodeMember[], local: boolean) => void;
-      transport: { dials: Map<string, { owner: string }> };
+      transport: { ownerOf: (addr: string) => string | undefined };
     };
 
     internals.learn(
@@ -4645,7 +4649,7 @@ describe("Node transport and mesh", () => {
 
     await waitFor(() => peer.info().links.length === 1);
 
-    assert.equal(internals.transport.dials.get(url)?.owner, "auto");
+    assert.equal(internals.transport.ownerOf(url), "auto");
     assert.equal(hub.info().links.length, 1);
   });
 
@@ -6408,18 +6412,24 @@ describe("Node transport and mesh", () => {
 
     const dialer = a.nodeId < b.nodeId ? a : b;
     const receiver = dialer === a ? b : a;
-    const dials = (node: Node): Map<string, { addr: string; owner: string }> =>
+    const dials = (node: Node): Map<string, { addr: string }> =>
       (
         node as unknown as {
-          transport: { dials: Map<string, { addr: string; owner: string }> };
+          transport: { dials: Map<string, { addr: string }> };
         }
       ).transport.dials;
+    const ownerOf = (node: Node, addr: string) =>
+      (
+        node as unknown as {
+          transport: { ownerOf: (addr: string) => string | undefined };
+        }
+      ).transport.ownerOf(addr);
 
     assert.equal(dials(dialer).size, 1);
     assert.equal(dials(receiver).size, 0);
     const [record] = [...dials(dialer).values()];
 
-    assert.equal(record.owner, "auto");
+    assert.equal(ownerOf(dialer, record.addr), "auto");
     assert.equal(record.addr === unixMarker(dir, receiver.nodeId), true);
 
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
@@ -6446,42 +6456,6 @@ describe("Node transport and mesh", () => {
     );
 
     const markerB = unixMarker(dir, b.nodeId);
-    const internals = dialer as unknown as {
-      discoveredEndpoints: Map<
-        string,
-        { addr: string; target: string; nodeId: string }
-      >;
-      setDiscoveredEndpoints: (
-        endpoints: Array<{ addr: string; target: string; nodeId: string }>,
-      ) => void;
-      nodeLinks: Array<{
-        peerId?: string;
-        addr?: string;
-        close: () => void;
-      }>;
-    };
-    const endpointAddr = unixMarker(dir, receiver.nodeId);
-    const remaining = [...internals.discoveredEndpoints.values()].filter(
-      (endpoint) => endpoint.addr !== endpointAddr,
-    );
-
-    internals.setDiscoveredEndpoints(remaining);
-
-    assert.equal(
-      dialer.info().links.some((link) => link.peerId === receiver.nodeId),
-      true,
-    );
-    assert.equal(dials(dialer).has(endpointAddr), true);
-
-    const link = internals.nodeLinks.find(
-      (nodeLink) =>
-        nodeLink.peerId === receiver.nodeId &&
-        nodeLink.addr === endpointAddr,
-    );
-
-    assert.notEqual(link, undefined);
-    link!.close();
-    assert.equal(dials(dialer).has(endpointAddr), false);
 
     b.close();
 

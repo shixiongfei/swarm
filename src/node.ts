@@ -182,14 +182,12 @@ export class Node {
   );
   private readonly nodeLinks: NodeLink[] = [];
   private readonly discoveredEndpoints = new Map<string, DiscoveryEndpoint>();
-  private readonly vanishedEndpoints = new Set<string>();
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly pubsub: PubSub;
   private readonly router: Router;
   private readonly discovery: Discovery;
   private readonly drops = new Map<string, number>();
-  private readonly connecting = new Map<string, number>();
   private relayScheduled = false;
   private readonly callTimeout: number;
   private readonly maxHops: number;
@@ -636,49 +634,34 @@ export class Node {
   async connect(options: ConnectOptions) {
     this.checkOpen();
 
-    const addr = parseUrl(options.url).address;
-    const pending = this.connecting.get(addr) ?? 0;
-
-    this.connecting.set(addr, pending + 1);
+    const nodeLink = await this.transport.connect(options);
 
     try {
-      const nodeLink = await this.transport.connect(options);
+      await withTimeout(nodeLink.ready(), { signal: options.signal });
+    } catch (err) {
+      const peer = nodeLink.peerId;
 
-      try {
-        await withTimeout(nodeLink.ready(), { signal: options.signal });
-      } catch (err) {
-        const peer = nodeLink.peerId;
-
-        if (
-          nodeLink.closeReason !== "dedupe" ||
-          peer === undefined ||
-          !this.linkedPeers().has(peer)
-        ) {
-          throw err;
-        }
-      }
-
-      if (!this.isOpen) {
-        const reason = this.isClosed ? "node is closed" : "node is draining";
-
-        nodeLink.close("close", reason);
-        throw new SwarmError("rejected", "CLOSED", reason, false);
-      }
-
-      this.transport.claim(nodeLink);
-      this.scheduleReconcile();
-
-      return this;
-    } finally {
-      const remaining = (this.connecting.get(addr) ?? 1) - 1;
-
-      if (remaining > 0) {
-        this.connecting.set(addr, remaining);
-      } else {
-        this.connecting.delete(addr);
-        this.transport.discard(addr);
+      if (
+        nodeLink.closeReason !== "dedupe" ||
+        peer === undefined ||
+        !this.linkedPeers().has(peer)
+      ) {
+        this.transport.withdrawConnect(nodeLink);
+        throw err;
       }
     }
+
+    if (!this.isOpen) {
+      const reason = this.isClosed ? "node is closed" : "node is draining";
+
+      nodeLink.close("close", reason);
+      this.transport.withdrawConnect(nodeLink);
+      throw new SwarmError("rejected", "CLOSED", reason, false);
+    }
+
+    this.scheduleReconcile();
+
+    return this;
   }
 
   disconnect(url: string | URL) {
@@ -686,11 +669,7 @@ export class Node {
 
     const addr = parseUrl(url).address;
 
-    if (this.connecting.has(addr)) {
-      this.transport.drop(addr);
-    } else {
-      this.transport.drop(addr, "connect");
-    }
+    this.transport.drop(addr, "connect");
 
     this.scheduleReconcile();
 
@@ -1030,8 +1009,7 @@ export class Node {
       const explicit =
         !nodeLink.managed ||
         (nodeLink.addr !== undefined &&
-          (this.transport.ownerOf(nodeLink.addr) === "connect" ||
-            this.connecting.has(nodeLink.addr)));
+          this.transport.ownerOf(nodeLink.addr) === "connect");
 
       if (!explicit && this.membership.isExcluded(peer)) {
         nodeLink.close("error", "peer is excluded");
@@ -1085,11 +1063,6 @@ export class Node {
         this.transport.ownerOf(addr) !== "auto"
       ) {
         this.transport.release(nodeLink);
-      } else if (
-        addr !== undefined &&
-        this.vanishedEndpoints.delete(addr)
-      ) {
-        this.transport.drop(addr, "auto");
       }
 
       this.detach(nodeLink);
@@ -1410,21 +1383,11 @@ export class Node {
       }
 
       this.discoveredEndpoints.delete(addr);
-
-      if (
-        this.nodeLinks.some(
-          (nodeLink) => nodeLink.addr === addr && nodeLink.adopted,
-        )
-      ) {
-        this.vanishedEndpoints.add(addr);
-      } else {
-        this.transport.drop(addr, "auto");
-      }
+      this.transport.drop(addr, "auto");
     }
 
     for (const endpoint of endpoints) {
       this.discoveredEndpoints.set(endpoint.addr, endpoint);
-      this.vanishedEndpoints.delete(endpoint.addr);
     }
 
     this.scheduleReconcile();
