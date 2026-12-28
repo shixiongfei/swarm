@@ -80,10 +80,7 @@ class EpochImpl implements Epoch {
     }
 
     this.childSet.clear();
-
-    if (this.parent instanceof EpochImpl) {
-      this.parent.childSet.delete(this);
-    }
+    this.parent?.childSet.delete(this);
   }
 }
 

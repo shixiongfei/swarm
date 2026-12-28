@@ -182,6 +182,7 @@ export class Node {
   );
   private readonly nodeLinks: NodeLink[] = [];
   private readonly discoveredEndpoints = new Map<string, DiscoveryEndpoint>();
+  private readonly vanishedEndpoints = new Set<string>();
   private readonly transport: Transport;
   private readonly membership: Membership;
   private readonly pubsub: PubSub;
@@ -1076,12 +1077,19 @@ export class Node {
     nodeLink.events.on("drop", (error) => this.reportDrop(error));
 
     nodeLink.events.on("close", () => {
+      const addr = nodeLink.addr;
+
       if (
         !nodeLink.adopted &&
-        nodeLink.addr !== undefined &&
-        this.transport.ownerOf(nodeLink.addr) !== "auto"
+        addr !== undefined &&
+        this.transport.ownerOf(addr) !== "auto"
       ) {
         this.transport.release(nodeLink);
+      } else if (
+        addr !== undefined &&
+        this.vanishedEndpoints.delete(addr)
+      ) {
+        this.transport.drop(addr, "auto");
       }
 
       this.detach(nodeLink);
@@ -1397,14 +1405,26 @@ export class Node {
     const present = new Set(endpoints.map((endpoint) => endpoint.addr));
 
     for (const addr of [...this.discoveredEndpoints.keys()]) {
-      if (!present.has(addr)) {
-        this.discoveredEndpoints.delete(addr);
+      if (present.has(addr)) {
+        continue;
+      }
+
+      this.discoveredEndpoints.delete(addr);
+
+      if (
+        this.nodeLinks.some(
+          (nodeLink) => nodeLink.addr === addr && nodeLink.adopted,
+        )
+      ) {
+        this.vanishedEndpoints.add(addr);
+      } else {
         this.transport.drop(addr, "auto");
       }
     }
 
     for (const endpoint of endpoints) {
       this.discoveredEndpoints.set(endpoint.addr, endpoint);
+      this.vanishedEndpoints.delete(endpoint.addr);
     }
 
     this.scheduleReconcile();

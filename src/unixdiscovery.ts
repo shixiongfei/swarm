@@ -74,6 +74,10 @@ export class UnixDiscovery {
   private timer: ReturnType<typeof setInterval> | undefined;
   private path: string | undefined;
   private readonly epoch: Epoch;
+  private readonly reportServerError = (error: Error) => {
+    this.events.emit("error", error);
+  };
+  private reviving = false;
 
   constructor(config: UnixDiscoveryConfig) {
     const hash = discoveryHash(config.cluster, config.secret);
@@ -106,38 +110,11 @@ export class UnixDiscovery {
     await mkdir(this.dir, { recursive: true, mode: dirMode });
 
     const marker = join(this.dir, this.marker);
-    const endpoint = this.endpoint(marker);
 
-    if (!isWindows) {
-      await unlink(marker).catch(ignore);
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      const onError = (error: Error) => reject(error);
-
-      this.server.once("error", onError);
-      this.server.listen(endpoint, () => {
-        this.server.off("error", onError);
-        this.server.on("error", (error) => this.events.emit("error", error));
-        resolve();
-      });
-    });
+    await this.publish(marker);
 
     if (!this.epoch.live) {
-      if (this.server.listening) {
-        this.server.close();
-      }
-
-      await unlink(marker).catch(ignore);
       return;
-    }
-
-    this.path = marker;
-
-    if (isWindows) {
-      await writeFile(marker, "");
-    } else {
-      await chmod(marker, socketMode).catch(ignore);
     }
 
     await this.scan();
@@ -195,9 +172,7 @@ export class UnixDiscovery {
     const path = this.path;
 
     if (path !== undefined) {
-      const now = new Date();
-
-      await utimes(path, now, now).catch(ignore);
+      await this.refresh(path);
     }
 
     let names: string[];
@@ -269,6 +244,96 @@ export class UnixDiscovery {
     }
 
     return `${this.pipe}${basename(path).slice(0, -suffix.length)}`;
+  }
+
+  private listen(endpoint: string) {
+    return new Promise<void>((resolve, reject) => {
+      const onError = (error: Error) => reject(error);
+
+      this.server.once("error", onError);
+      this.server.listen(endpoint, () => {
+        this.server.off("error", onError);
+        resolve();
+      });
+    });
+  }
+
+  private async publish(marker: string) {
+    this.server.off("error", this.reportServerError);
+
+    if (this.server.listening) {
+      this.server.close();
+    }
+
+    if (!isWindows) {
+      await unlink(marker).catch(ignore);
+    }
+
+    try {
+      await this.listen(this.endpoint(marker));
+
+      if (!this.epoch.live) {
+        this.server.close();
+        await unlink(marker).catch(ignore);
+        return;
+      }
+
+      this.server.on("error", this.reportServerError);
+      this.path = marker;
+
+      if (isWindows) {
+        await writeFile(marker, "");
+      } else {
+        await chmod(marker, socketMode).catch(ignore);
+      }
+    } catch (error) {
+      this.server.on("error", this.reportServerError);
+      throw error;
+    }
+  }
+
+  private async refresh(path: string) {
+    const now = new Date();
+
+    try {
+      await utimes(path, now, now);
+      return;
+    } catch {
+      if (!this.epoch.live) {
+        return;
+      }
+    }
+
+    if (this.reviving) {
+      return;
+    }
+
+    this.reviving = true;
+
+    try {
+      if (isWindows) {
+        await writeFile(path, "").catch((error) => {
+          if (this.epoch.live) {
+            this.events.emit("error", error);
+          }
+        });
+
+        if (!this.epoch.live) {
+          await unlink(path).catch(ignore);
+        }
+      } else {
+        await this.publish(path);
+      }
+    } catch (error) {
+      if (this.epoch.live) {
+        this.events.emit(
+          "error",
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      }
+    } finally {
+      this.reviving = false;
+    }
   }
 }
 

@@ -6446,6 +6446,42 @@ describe("Node transport and mesh", () => {
     );
 
     const markerB = unixMarker(dir, b.nodeId);
+    const internals = dialer as unknown as {
+      discoveredEndpoints: Map<
+        string,
+        { addr: string; target: string; nodeId: string }
+      >;
+      setDiscoveredEndpoints: (
+        endpoints: Array<{ addr: string; target: string; nodeId: string }>,
+      ) => void;
+      nodeLinks: Array<{
+        peerId?: string;
+        addr?: string;
+        close: () => void;
+      }>;
+    };
+    const endpointAddr = unixMarker(dir, receiver.nodeId);
+    const remaining = [...internals.discoveredEndpoints.values()].filter(
+      (endpoint) => endpoint.addr !== endpointAddr,
+    );
+
+    internals.setDiscoveredEndpoints(remaining);
+
+    assert.equal(
+      dialer.info().links.some((link) => link.peerId === receiver.nodeId),
+      true,
+    );
+    assert.equal(dials(dialer).has(endpointAddr), true);
+
+    const link = internals.nodeLinks.find(
+      (nodeLink) =>
+        nodeLink.peerId === receiver.nodeId &&
+        nodeLink.addr === endpointAddr,
+    );
+
+    assert.notEqual(link, undefined);
+    link!.close();
+    assert.equal(dials(dialer).has(endpointAddr), false);
 
     b.close();
 

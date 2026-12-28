@@ -17,10 +17,11 @@ import {
   rename,
   rm,
   stat,
+  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -220,6 +221,21 @@ describe("UnixDiscovery", () => {
 
     assert.ok(Date.now() - (await stat(marker)).mtimeMs < 5000);
     assert.equal(discovery.active, true);
+
+    await unlink(marker);
+    await waitFor(() => exists(marker));
+
+    assert.ok(Date.now() - (await stat(marker)).mtimeMs < 5000);
+
+    if (!isWindows) {
+      const socket = connect(marker);
+
+      await new Promise<void>((resolve, reject) => {
+        socket.once("connect", () => resolve());
+        socket.once("error", reject);
+      });
+      socket.destroy();
+    }
   });
 
   test("scales the stale threshold with the scan interval", () => {
