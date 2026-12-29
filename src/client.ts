@@ -51,7 +51,6 @@ export abstract class Client<S = any> {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
   private onlineAt = 0;
-  private connecting = false;
   private abandoned = false;
   private inflight: Promise<void> | undefined;
 
@@ -99,7 +98,7 @@ export abstract class Client<S = any> {
       throw new SwarmError("rejected", "CLOSED", "client is closed", false);
     }
 
-    if (this.connecting || this.inflight !== undefined) {
+    if (this.inflight !== undefined) {
       throw new SwarmError("rejected", "REJECTED", "client is connecting");
     }
 
@@ -108,7 +107,6 @@ export abstract class Client<S = any> {
     }
 
     this.clearTimer();
-    this.connecting = true;
     this.abandoned = false;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -172,8 +170,6 @@ export abstract class Client<S = any> {
       if (timer !== undefined) {
         clearTimeout(timer);
       }
-
-      this.connecting = false;
     }
 
     return this;

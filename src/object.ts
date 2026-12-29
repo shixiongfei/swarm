@@ -65,10 +65,7 @@ function readonlyValue<T>(value: T, cache: WeakMap<object, object>): T {
     return value;
   }
 
-  const target =
-    !Object.isExtensible(value) && Object.isFrozen(value)
-      ? writableCopy(value)
-      : value;
+  const target = Object.isFrozen(value) ? writableCopy(value) : value;
 
   const view = new Proxy(target, {
     get(target, key, receiver) {
