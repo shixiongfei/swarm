@@ -2604,7 +2604,7 @@ describe("defineService", () => {
     );
   });
 
-  test("an owner that loses its dependency resigns and yields to a waiting candidate", async (t) => {
+  test("an owner that loses its dependency resigns and drops pending updates", async (t) => {
     const { first: a, second: b } = await connect("shared-ranking-live");
     const dep = defineService({
       name: "dep",
@@ -2627,6 +2627,10 @@ describe("defineService", () => {
         actions: ({ state }) => ({
           add: (_ctx: CallContext, delta: number) =>
             state.update((n) => n + delta),
+          poison: (_ctx: CallContext) => {
+            state.set(42);
+            dependency.stop();
+          },
           value: (_ctx: CallContext) => state.get(),
         }),
         [Symbol.dispose]: () => {
@@ -2678,7 +2682,7 @@ describe("defineService", () => {
         ),
     );
 
-    await dependency.stop();
+    await a.call("svc", "poison");
 
     await waitFor(() => owns(b, "svc"));
     assert.equal(owns(b, "svc"), true);
