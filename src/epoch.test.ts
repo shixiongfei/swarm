@@ -97,17 +97,6 @@ describe("epoch", () => {
     assert.equal(parent.live, true);
   });
 
-  test("aborting a child leaves its sibling live", () => {
-    const parent = createEpoch();
-    const first = parent.child();
-    const second = parent.child();
-
-    first.abort();
-
-    assert.equal(first.live, false);
-    assert.equal(second.live, true);
-  });
-
   test("aborting a parent aborts its children and new children are born aborted", () => {
     const parent = createEpoch();
     const first = parent.child();

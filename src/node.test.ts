@@ -35,7 +35,7 @@ import {
   waitFor,
   within,
 } from "./testutil.ts";
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import { encode, maxEnvelopeSize } from "./codec.ts";
 import type { Socket } from "node:net";
 import type { Transferable } from "node:worker_threads";
@@ -6567,7 +6567,7 @@ describe("Node transport and mesh", () => {
     await Promise.all([first.attach(port1), second.attach(port2)]);
     serve(second, "svc", {
       boom: () => {
-        throw new SwarmError("cancelled", "CANCELLED", "stop");
+        throw cancelled("stop");
       },
     });
 

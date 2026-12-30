@@ -19,7 +19,7 @@ import type { Server as NetServer, Socket } from "node:net";
 import type { Epoch } from "./epoch.ts";
 import type { Envelope } from "./envelope.ts";
 
-export type TcpServerOptions = {
+type TcpServerOptions = {
   backlog?: number;
   listener?: {
     server: NetServer;

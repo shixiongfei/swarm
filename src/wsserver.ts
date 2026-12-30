@@ -21,7 +21,7 @@ import type { ServerOptions as HttpsServerOptions } from "node:https";
 import type { Duplex } from "node:stream";
 import type { Epoch } from "./epoch.ts";
 
-export type WsServerOptions = {
+type WsServerOptions = {
   backlog?: number;
   path?: string;
   server?: HttpServer;

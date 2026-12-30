@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createEpoch } from "./epoch.ts";
-import { Registry, sameMeta } from "./registry.ts";
+import { Registry } from "./registry.ts";
 import { instanceMeta } from "./testutil.ts";
 import { SwarmError } from "./errors.ts";
 import type { WatchEvent } from "./registry.ts";
@@ -634,20 +634,3 @@ describe("Registry sources", () => {
   });
 });
 
-describe("sameMeta", () => {
-  test("compares the three meta fields", () => {
-    assert.equal(sameMeta(instanceMeta, { ...instanceMeta }), true);
-    assert.equal(
-      sameMeta(instanceMeta, { ...instanceMeta, phase: "candidate" }),
-      false,
-    );
-    assert.equal(
-      sameMeta(instanceMeta, { ...instanceMeta, startup: 1 }),
-      false,
-    );
-    assert.equal(
-      sameMeta(instanceMeta, { ...instanceMeta, stateful: true }),
-      false,
-    );
-  });
-});

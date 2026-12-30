@@ -10,7 +10,13 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { isRetriable, messageOf, SwarmError, toSwarmError } from "./errors.ts";
+import {
+  cancelled,
+  isRetriable,
+  messageOf,
+  SwarmError,
+  toSwarmError,
+} from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { protocolVersion } from "./envelope.ts";
 import { PendingCalls } from "./pending.ts";
@@ -90,7 +96,7 @@ export interface Provider {
   ): void;
 }
 
-export type NodeLinkConfig = {
+type NodeLinkConfig = {
   provider: Provider;
   inbound: boolean;
   managed: boolean;
@@ -304,11 +310,7 @@ export class NodeLink {
             controller.abort(
               message.code === "TIMEOUT"
                 ? new SwarmError("timeout", "TIMEOUT", "call timed out")
-                : new SwarmError(
-                    "cancelled",
-                    "CANCELLED",
-                    "call was cancelled",
-                  ),
+                : cancelled("call was cancelled"),
             );
           }
         }
@@ -653,9 +655,7 @@ export class NodeLink {
 
   acceptsPub() {
     return (
-      this.epoch.live &&
-      this.pubBytes < maxPubQueueBytes &&
-      this.adoptedState
+      this.epoch.live && this.pubBytes < maxPubQueueBytes && this.adoptedState
     );
   }
 

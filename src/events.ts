@@ -17,7 +17,7 @@ export function rethrowAsync(error: unknown) {
   });
 }
 
-export type ErrorEvents = {
+type ErrorEvents = {
   listenerCount(event: "error"): number;
   emit(event: "error", error: Error): void;
 };

@@ -10,8 +10,8 @@
  */
 
 import { randomId } from "./random.ts";
-import { cancelled, withTimeout } from "./timeout.ts";
-import { SwarmError } from "./errors.ts";
+import { withTimeout } from "./timeout.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import type { ErrorCode } from "./errors.ts";
 
 type Entry = {

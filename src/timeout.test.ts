@@ -14,14 +14,13 @@ import { getEventListeners } from "node:events";
 import { describe, test } from "node:test";
 import { SwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
-import type { SettleReason } from "./timeout.ts";
 
 const late = () => new SwarmError("timeout", "TIMEOUT", "late");
 const never = () => new Promise<never>(() => {});
 
 describe("withTimeout", () => {
   test("resolves before the deadline", async () => {
-    const reasons: SettleReason[] = [];
+    const reasons: string[] = [];
 
     assert.equal(
       await withTimeout(
@@ -52,7 +51,7 @@ describe("withTimeout", () => {
 
   test("rejects with the timeout error and removes the abort listener", async () => {
     const controller = new AbortController();
-    const reasons: SettleReason[] = [];
+    const reasons: string[] = [];
 
     await assert.rejects(
       withTimeout(
@@ -74,7 +73,7 @@ describe("withTimeout", () => {
 
   test("cancels on abort and settles once", async () => {
     const controller = new AbortController();
-    const reasons: SettleReason[] = [];
+    const reasons: string[] = [];
 
     const pending = withTimeout(
       never(),
@@ -103,7 +102,7 @@ describe("withTimeout", () => {
 
   test("ignores an abort after the deadline", async () => {
     const controller = new AbortController();
-    const reasons: SettleReason[] = [];
+    const reasons: string[] = [];
 
     await assert.rejects(
       withTimeout(
@@ -166,7 +165,7 @@ describe("withTimeout", () => {
   });
 
   test("rejects an invalid timeout", async () => {
-    const reasons: SettleReason[] = [];
+    const reasons: string[] = [];
 
     await assert.rejects(
       withTimeout(

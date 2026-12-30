@@ -30,7 +30,7 @@ export type DiscoveryEndpoint = {
   passive?: PassiveMode;
 };
 
-export type DiscoveryHostOptions = {
+type DiscoveryHostOptions = {
   epoch: Epoch;
   nodeId: string;
   cluster: string;

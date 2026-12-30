@@ -22,6 +22,10 @@ export type {
   StatefulDefinition,
   StatelessOptions,
   StatefulOptions,
+  StatelessSpec,
+  StatefulSpec,
+  StatelessActionsContext,
+  StatefulActionsContext,
   SetupOptions,
 } from "./service.ts";
 export type { StateChange } from "./feed.ts";

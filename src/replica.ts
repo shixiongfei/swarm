@@ -16,7 +16,7 @@ import type { Node } from "./node.ts";
 import type { Revision } from "./store.ts";
 import type { StateOp } from "./delta.ts";
 
-export type ReplicaOptions<T> = {
+type ReplicaOptions<T> = {
   onUpdate?: (
     value: T | undefined,
     changed: boolean,

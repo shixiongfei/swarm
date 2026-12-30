@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import { withTimeout } from "./timeout.ts";
 import { Balancer } from "./balancer.ts";
 import type { NodeLocal } from "./nodelocal.ts";
@@ -23,7 +23,7 @@ export type CallResult<T> =
   | { nodeId: string; ok: true; value: T }
   | { nodeId: string; ok: false; error: unknown };
 
-export type RouterOptions = {
+type RouterOptions = {
   nodeId: string;
   local: NodeLocal;
   maxHops: number;
@@ -65,9 +65,7 @@ export class Router {
     startedAt?: number,
   ) {
     if (signal !== undefined && signal.aborted) {
-      return Promise.reject(
-        new SwarmError("cancelled", "CANCELLED", "call was cancelled"),
-      );
+      return Promise.reject(cancelled("call was cancelled"));
     }
 
     const budget =
@@ -266,9 +264,7 @@ export class Router {
     options?: CallOptions,
   ): Promise<CallResult<unknown>[]> {
     if (options?.signal !== undefined && options.signal.aborted) {
-      return Promise.reject(
-        new SwarmError("cancelled", "CANCELLED", "call was cancelled"),
-      );
+      return Promise.reject(cancelled("call was cancelled"));
     }
 
     const timeout = options?.timeout ?? this.callTimeout;

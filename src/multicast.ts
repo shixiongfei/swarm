@@ -99,7 +99,7 @@ function isMulticastGroup(group: string, version: number) {
   return false;
 }
 
-export type MulticastConfig = MulticastOptions & {
+type MulticastConfig = MulticastOptions & {
   cluster: string;
   nodeId: string;
   secret: string;
@@ -107,7 +107,7 @@ export type MulticastConfig = MulticastOptions & {
   onError?: (error: unknown) => void;
 };
 
-export type MulticastEvents = {
+type MulticastEvents = {
   peers: (entries: PeerEntry[]) => void;
 };
 

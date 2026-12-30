@@ -11,7 +11,7 @@
 
 import { SwarmError } from "./errors.ts";
 
-export type ParsedUrl = {
+type ParsedUrl = {
   protocol: "tcp:" | "ws:";
   secure: boolean;
   host: string;

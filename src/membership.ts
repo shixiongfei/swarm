@@ -15,7 +15,7 @@ import type { Epoch } from "./epoch.ts";
 
 export type NodeMember = PeerEntry;
 
-export type LearnResult = {
+type LearnResult = {
   ups: NodeMember[];
   replaced: string[];
 };
@@ -28,7 +28,7 @@ type PeerRecord = {
   host: string | undefined;
 };
 
-export type MembershipOptions = {
+type MembershipOptions = {
   epoch: Epoch;
   id: string;
   memberTtl: number;

@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import { toArray } from "./object.ts";
 
 export type WaitOptions = {
@@ -17,9 +17,9 @@ export type WaitOptions = {
   signal?: AbortSignal | readonly AbortSignal[];
 };
 
-export type SettleReason = "value" | "timeout" | "cancelled";
+type SettleReason = "value" | "timeout" | "cancelled";
 
-export type WaitHooks = {
+type WaitHooks = {
   timeoutError?: () => SwarmError;
   onSettle?: (reason: SettleReason) => void;
 };
@@ -37,10 +37,6 @@ export function assertTimeout(timeout: number) {
       false,
     );
   }
-}
-
-export function cancelled() {
-  return new SwarmError("cancelled", "CANCELLED", "cancelled");
 }
 
 export function withTimeout<T>(

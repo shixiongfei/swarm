@@ -20,7 +20,7 @@ import type { Epoch } from "./epoch.ts";
 
 const maxSeenPubs = 1024;
 
-export type PubSubOptions = {
+type PubSubOptions = {
   nodeId: string;
   maxHops: number;
   links: () => NodeLink[];

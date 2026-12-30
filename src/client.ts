@@ -10,12 +10,12 @@
  */
 
 import { eventlite } from "eventlite.js";
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import { rethrowAsync } from "./events.ts";
 import { assertTimeout } from "./timeout.ts";
 import type { Epoch } from "./epoch.ts";
 
-export type ClientEvents<S = any> = {
+type ClientEvents<S = any> = {
   online: (socket: S) => void;
   offline: (socket: S) => void;
 };
@@ -91,7 +91,7 @@ export abstract class Client<S = any> {
     if (this.signal !== undefined && this.signal.aborted) {
       this.close();
 
-      throw connectCancelled();
+      throw cancelled("connect was cancelled");
     }
 
     if (!this.epoch.live) {
@@ -158,7 +158,7 @@ export abstract class Client<S = any> {
       ]);
     } catch (err) {
       if (this.signal !== undefined && this.signal.aborted) {
-        throw connectCancelled();
+        throw cancelled("connect was cancelled");
       }
 
       if (!this.abandoned) {
@@ -254,13 +254,4 @@ export abstract class Client<S = any> {
       this.timer = undefined;
     }
   }
-}
-
-function connectCancelled() {
-  return new SwarmError(
-    "cancelled",
-    "CANCELLED",
-    "connect was cancelled",
-    false,
-  );
 }

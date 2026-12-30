@@ -11,7 +11,7 @@
 
 import { isObject, isPlainObject } from "./object.ts";
 
-export type StatePath = Array<string | number>;
+type StatePath = Array<string | number>;
 
 export type StateOp =
   | ["set", StatePath, unknown]

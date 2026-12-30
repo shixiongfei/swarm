@@ -13,7 +13,7 @@ import { eventlite } from "eventlite.js";
 import { rethrowAsync } from "./events.ts";
 import type { Epoch } from "./epoch.ts";
 
-export type ServerEvents<S = any> = {
+type ServerEvents<S = any> = {
   online: (socket: S, remoteAddress?: string) => void;
   offline: (socket: S) => void;
   error: (error: Error) => void;

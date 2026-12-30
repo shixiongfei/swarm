@@ -11,7 +11,7 @@
 
 import { assertEncodable } from "./codec.ts";
 import { diffState } from "./delta.ts";
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
 import { createReplica } from "./replica.ts";
 import {
@@ -46,7 +46,7 @@ export type StateOwner<T> = {
   open(init: () => T | Promise<T>): Promise<StateSession<T>>;
 };
 
-export type StateOwnerOptions<T> = {
+type StateOwnerOptions<T> = {
   resetState?: boolean;
   merge?: (base: T, others: readonly T[]) => T;
 };
@@ -87,14 +87,6 @@ export function createOwner<T>(
     publish = undefined;
     active = undefined;
     frame = undefined;
-  };
-
-  const ensureReplica = () => {
-    if (replica === undefined) {
-      replica = createReplica<T>(node, name);
-    }
-
-    return replica;
   };
 
   const best = () => {
@@ -146,9 +138,9 @@ export function createOwner<T>(
   };
 
   const prime = async () => {
-    const current = ensureReplica();
+    const current = replica;
 
-    if (current.revision !== undefined) {
+    if (current === undefined || current.revision !== undefined) {
       return;
     }
 
@@ -276,7 +268,11 @@ export function createOwner<T>(
   };
 
   const open = async (init: () => T | Promise<T>): Promise<StateSession<T>> => {
-    const currentReplica = ensureReplica();
+    const currentReplica = replica;
+
+    if (currentReplica === undefined) {
+      throw cancelled();
+    }
 
     let current: Revision<T>;
     let published: Revision<T>;
@@ -391,8 +387,7 @@ export function createOwner<T>(
     };
 
     active = state;
-    frame = (since) =>
-      snapshotReply(currentReplica.revision, published, since);
+    frame = (since) => snapshotReply(currentReplica.revision, published, since);
 
     let closed = false;
 
@@ -421,7 +416,9 @@ export function createOwner<T>(
   const start = (recheck: () => void) => {
     clear();
 
-    const currentReplica = ensureReplica();
+    const currentReplica = createReplica<T>(node, name);
+
+    replica = currentReplica;
     const unwatch = node.watch(name, (event) => {
       track(event);
       recheck();

@@ -9,8 +9,8 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
-import { cancelled, withTimeout } from "./timeout.ts";
+import { cancelled, SwarmError } from "./errors.ts";
+import { withTimeout } from "./timeout.ts";
 import { isLoopback, parseUrl } from "./address.ts";
 import { LinkStream } from "./linkstream.ts";
 import { LinkWs } from "./linkws.ts";
@@ -69,7 +69,7 @@ function listenUrl(server: NetServer | undefined) {
   return `tcp://${host}:${address.port}`;
 }
 
-export type DialOwner = "connect" | "auto";
+type DialOwner = "connect" | "auto";
 
 export type Candidate = {
   link: Link;
@@ -79,9 +79,9 @@ export type Candidate = {
   expected?: string;
 };
 
-export type DialTarget = { url: string | URL } | { path: string };
+type DialTarget = { url: string | URL } | { path: string };
 
-export type TransportOptions = {
+type TransportOptions = {
   nodeId: string;
   cluster: string;
   handshakeTimeout: number;
@@ -95,7 +95,7 @@ export type TransportOptions = {
   epoch: Epoch;
 };
 
-export type Dial = {
+type Dial = {
   addr: string;
   auto: boolean;
   connects: number;

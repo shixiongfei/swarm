@@ -31,14 +31,14 @@ export function isSnapshot(value: unknown): value is Snapshot<unknown> {
   );
 }
 
-export type StoreResult = "applied" | "stale" | "gap";
+type StoreResult = "applied" | "stale" | "gap";
 
 export type Revision<T> = {
   version: number;
   value: T;
 };
 
-export type Store<T> = {
+type Store<T> = {
   readonly version: number;
   readonly raw: T | undefined;
   apply(input: unknown): StoreResult;

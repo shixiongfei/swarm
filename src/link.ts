@@ -18,7 +18,7 @@ import type { EventLite } from "eventlite.js";
 import type { Frame } from "./frame.ts";
 import type { Envelope, EnvelopeHandler, PassiveMode } from "./envelope.ts";
 
-export type LinkEvents = {
+type LinkEvents = {
   envelope: EnvelopeHandler;
   drop: (error: SwarmError) => void;
   drain: () => void;

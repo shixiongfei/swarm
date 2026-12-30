@@ -89,3 +89,7 @@ export function toSwarmError(
 
   return new SwarmError(kind, code, messageOf(error), false, error);
 }
+
+export function cancelled(message = "cancelled") {
+  return new SwarmError("cancelled", "CANCELLED", message);
+}

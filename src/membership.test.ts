@@ -13,11 +13,12 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Membership } from "./membership.ts";
 import { createEpoch } from "./epoch.ts";
-import type { MembershipOptions } from "./membership.ts";
 import type { NodeMember } from "./membership.ts";
 import type { PeerEntry } from "./envelope.ts";
 
-function makeMembership(overrides: Partial<MembershipOptions> = {}) {
+function makeMembership(
+  overrides: Partial<ConstructorParameters<typeof Membership>[0]> = {},
+) {
   const up: NodeMember[] = [];
   const down: NodeMember[] = [];
   const reasons: Array<"forget" | "expire"> = [];

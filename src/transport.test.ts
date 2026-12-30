@@ -23,7 +23,6 @@ import type { Envelope } from "./envelope.ts";
 import type { Link } from "./link.ts";
 import type { NodeLink } from "./nodelink.ts";
 import type { WsClientOptions } from "./wsclient.ts";
-import type { DialTarget } from "./transport.ts";
 import type { Socket, AddressInfo } from "node:net";
 
 type Attach = {
@@ -109,6 +108,8 @@ function fakeClient(online: () => void): FakeClient {
 
   return client as unknown as FakeClient;
 }
+
+type DialTarget = { url: string | URL } | { path: string };
 
 type CreateClient = (
   target: DialTarget,

@@ -45,7 +45,7 @@ type Entry = {
 const up = Symbol("up");
 const down = Symbol("down");
 
-export type RegistryEvents = {
+type RegistryEvents = {
   [up]: (instance: Instance) => void;
   [down]: (instance: Instance) => void;
   [service: string]: (event: WatchEvent) => void;
@@ -367,7 +367,7 @@ export function isInstanceMeta(value: unknown): value is InstanceMeta {
   );
 }
 
-export function sameMeta(a: InstanceMeta, b: InstanceMeta) {
+function sameMeta(a: InstanceMeta, b: InstanceMeta) {
   return (
     a === b ||
     (a.stateful === b.stateful &&

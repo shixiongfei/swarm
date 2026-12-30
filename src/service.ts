@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError, toSwarmError } from "./errors.ts";
+import { cancelled, SwarmError, toSwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
 import { createOwner } from "./owner.ts";
 import { Requires } from "./requires.ts";
@@ -29,7 +29,7 @@ export type SetupOptions = {
   signal: AbortSignal;
 };
 
-export type ServiceMethods<M extends Methods> = {
+type ServiceMethods<M extends Methods> = {
   methods: M;
 } & Partial<Disposable>;
 
@@ -38,7 +38,7 @@ type ServiceBase = {
   requires?: string[];
 };
 
-export type ServiceOptions<M extends Methods> = ServiceBase & {
+type ServiceOptions<M extends Methods> = ServiceBase & {
   stateful?: undefined;
   setup: (
     options: SetupOptions,
@@ -404,7 +404,21 @@ class ServiceImpl<T, M extends Methods> implements Service {
       };
 
       try {
-        session = await this.owner!.open(() => spec.state({ node, signal }));
+        if (signal.aborted) {
+          throw cancelled();
+        }
+
+        session = await this.owner!.open(() => {
+          if (signal.aborted) {
+            throw cancelled();
+          }
+
+          return spec.state({ node, signal });
+        });
+
+        if (signal.aborted) {
+          throw cancelled();
+        }
 
         const actions =
           spec.actions === undefined
@@ -598,8 +612,8 @@ export function defineService<T, M extends Methods, I = void>(
   const name = options.name;
   const requires = options.requires;
   const feeds = new WeakMap<Node, Feed<T>>();
-  const stateful = "stateful" in options;
-  const stateless = "stateless" in options;
+  const stateful = options.stateful !== undefined;
+  const stateless = options.stateless !== undefined;
 
   if (stateful === stateless) {
     throw new SwarmError(
@@ -633,6 +647,10 @@ export function defineService<T, M extends Methods, I = void>(
             const spec = await build({ node, signal }, input);
 
             try {
+              if (signal.aborted) {
+                throw cancelled();
+              }
+
               const actions =
                 spec.actions === undefined
                   ? {}

@@ -9,11 +9,8 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import type { CallContext, Methods } from "./nodelocal.ts";
-
-const cancelled = () =>
-  new SwarmError("cancelled", "CANCELLED", "call was cancelled");
 
 export function serial<M extends Methods<M>>(methods: M): M {
   let tail: Promise<unknown> = Promise.resolve();
@@ -29,7 +26,9 @@ export function serial<M extends Methods<M>>(methods: M): M {
       const reason = () => {
         const cause = ctx.signal.reason;
 
-        return cause instanceof SwarmError ? cause : cancelled();
+        return cause instanceof SwarmError
+          ? cause
+          : cancelled("call was cancelled");
       };
 
       if (ctx.signal.aborted) {

@@ -430,4 +430,15 @@ describe("owner replication", () => {
       stop();
     });
   });
+
+  test("refuses to open a session after it has been stopped", async () => {
+    const fake = fakeNode("me");
+    const owner = createOwner<number>(fake.node, "svc");
+    const stop = owner.start(() => {});
+
+    stop();
+
+    await assert.rejects(owner.open(() => 0), { code: "CANCELLED" });
+    assert.equal(fake.calls.length, 0);
+  });
 });

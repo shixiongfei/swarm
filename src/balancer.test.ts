@@ -190,45 +190,31 @@ describe("Balancer", () => {
     );
   });
 
-  test("invoke does not retry the next link when a call is rejected", async () => {
-    const balancer = new Balancer();
-    let calls = 0;
-    const rejecting = link("rejecting", async () => {
-      calls += 1;
-      throw new SwarmError("rejected", "REJECTED", "bad arguments");
-    });
-    const healthy = link("healthy", async () => 7);
+  test("invoke does not retry the next link when a call fails without being retriable", async () => {
+    for (const error of [
+      new SwarmError("rejected", "REJECTED", "bad arguments"),
+      new SwarmError("timeout", "TIMEOUT", "call timed out: math.add"),
+    ]) {
+      const balancer = new Balancer();
+      let calls = 0;
+      const failing = link("failing", async () => {
+        calls += 1;
+        throw error;
+      });
+      const healthy = link("healthy", async () => {
+        calls += 1;
+        return 7;
+      });
 
-    await assert.rejects(
-      balancer.invoke("math", "add", [], 10, 8, undefined, undefined, [
-        rejecting,
-        healthy,
-      ]),
-      (err: SwarmError) => err.kind === "rejected",
-    );
-    assert.equal(calls, 1);
-  });
-
-  test("invoke does not retry the next link when a call times out", async () => {
-    const balancer = new Balancer();
-    let calls = 0;
-    const slow = link("slow", async () => {
-      calls += 1;
-      throw new SwarmError("timeout", "TIMEOUT", "call timed out: math.add");
-    });
-    const healthy = link("healthy", async () => {
-      calls += 1;
-      return 7;
-    });
-
-    await assert.rejects(
-      balancer.invoke("math", "add", [1, 2], 10, 8, undefined, undefined, [
-        slow,
-        healthy,
-      ]),
-      (err: SwarmError) => err.kind === "timeout" && err.retriable === false,
-    );
-    assert.equal(calls, 1);
+      await assert.rejects(
+        balancer.invoke("math", "add", [1, 2], 10, 8, undefined, undefined, [
+          failing,
+          healthy,
+        ]),
+        (err: SwarmError) => err.kind === error.kind && err.retriable === false,
+      );
+      assert.equal(calls, 1);
+    }
   });
 
   test("invoke passes a reduced timeout to retried calls", async () => {

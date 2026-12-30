@@ -9,14 +9,14 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import type { LinkTransport } from "./link.ts";
 import type { NodeLink } from "./nodelink.ts";
 
 const bucketSize = 10;
 const maxCursors = 1024;
 
-export type Scannable = {
+type Scannable = {
   readonly transport: LinkTransport;
   readonly latency?: number;
   owned(service: string): boolean;
@@ -131,7 +131,7 @@ export class Balancer {
 
     const attempt = async (index: number): Promise<unknown> => {
       if (signal !== undefined && signal.aborted) {
-        throw new SwarmError("cancelled", "CANCELLED", "call was cancelled");
+        throw cancelled("call was cancelled");
       }
 
       const link = links[index];

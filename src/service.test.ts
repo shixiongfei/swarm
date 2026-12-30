@@ -667,6 +667,15 @@ describe("defineService", () => {
       { code: "SETUP_FAILED" },
     );
 
+    await defineService({
+      name: "stateless-with-undefined",
+      stateful: undefined,
+      stateless: () => ({
+        actions: () => ({ ping: (_ctx: CallContext) => "pong" }),
+      }),
+    }).serve(node);
+    assert.equal(await node.call("stateless-with-undefined", "ping"), "pong");
+
     let statefulDisposed = 0;
     const badActions = defineService({
       name: "bad-actions",
@@ -823,7 +832,7 @@ describe("defineService", () => {
     assert.deepEqual(localState.get(), { count: 1, list: [1, 2] });
   });
 
-  test("a follower cannot mutate dates or byte arrays it receives", async (t) => {
+  test("keeps follower copies of dates and bytes isolated across snapshots", async (t) => {
     const { a, b } = await pair("shared-binary");
 
     t.after(() => {
@@ -835,11 +844,14 @@ describe("defineService", () => {
       name: "clock",
       stateful: ({ node, signal }: SetupOptions) => ({
         state: () => ({
+          count: 0,
           at: new Date(1000),
           bytes: new Uint8Array([1, 2, 3]),
           buffer: Buffer.from([1, 2, 3]),
         }),
         actions: ({ state }) => ({
+          bump: (_ctx: CallContext) =>
+            state.update((current) => ({ ...current, count: current.count + 1 })),
           stamp: (_ctx: CallContext) => state.get().at.getTime(),
           first: (_ctx: CallContext) => state.get().bytes[0],
           buffered: (_ctx: CallContext) => state.get().buffer[0],
@@ -855,8 +867,10 @@ describe("defineService", () => {
     const host = clock.follow(a);
     const remote = clock.follow(b);
 
-    for (const localState of [await host.ready(), await remote.ready()]) {
+    for (const view of [host, remote]) {
+      const localState = await view.ready();
       const state = localState.get() as {
+        count: number;
         at: Date;
         bytes: Uint8Array;
         buffer: Uint8Array;
@@ -865,59 +879,12 @@ describe("defineService", () => {
       state.at.setTime(999);
       state.bytes[0] = 9;
       state.buffer[0] = 9;
-    }
 
-    assert.equal(await host.remote().stamp(), 1000);
-    assert.equal(await host.remote().first(), 1);
-    assert.equal(await host.remote().buffered(), 1);
-    assert.equal(await remote.remote().stamp(), 1000);
-    assert.equal(await remote.remote().first(), 1);
-    assert.equal(await remote.remote().buffered(), 1);
-  });
+      assert.equal(await view.remote().stamp(), 1000);
+      assert.equal(await view.remote().first(), 1);
+      assert.equal(await view.remote().buffered(), 1);
 
-  test("a new snapshot replaces the cached date and byte copies", async (t) => {
-    const { a, b } = await pair("shared-binary-rebind");
-
-    t.after(() => {
-      a.close();
-      b.close();
-    });
-
-    const clock = defineService({
-      name: "rebind",
-      stateful: ({ node, signal }: SetupOptions) => ({
-        state: () => ({
-          count: 0,
-          at: new Date(1000),
-          bytes: new Uint8Array([1, 2, 3]),
-        }),
-        actions: ({ state }) => ({
-          bump: (_ctx: CallContext) =>
-            state.update((current) => ({ ...current, count: current.count + 1 })),
-        }),
-      }),
-    });
-
-    await clock.serve(a);
-    await waitFor(() =>
-      b.registrations().some((instance) => instance.service === "rebind"),
-    );
-
-    const host = clock.follow(a);
-    const remote = clock.follow(b);
-
-    for (const view of [host, remote]) {
-      const localState = await view.ready();
-      const state = localState.get() as {
-        count: number;
-        at: Date;
-        bytes: Uint8Array;
-      };
-
-      state.at.setTime(999);
-      state.bytes[0] = 9;
-
-      const seen: Array<{ at: number; first: number }> = [];
+      const seen: Array<{ at: number; first: number; buffered: number }> = [];
 
       localState.onChange((change) => {
         const next = localState.get();
@@ -927,7 +894,11 @@ describe("defineService", () => {
           ["count"],
         );
         assert.deepEqual(change.removed, []);
-        seen.push({ at: next.at.getTime(), first: next.bytes[0] });
+        seen.push({
+          at: next.at.getTime(),
+          first: next.bytes[0],
+          buffered: next.buffer[0],
+        });
       });
 
       await view.remote().bump();
@@ -936,6 +907,7 @@ describe("defineService", () => {
       for (const entry of seen) {
         assert.equal(entry.at, 1000);
         assert.equal(entry.first, 1);
+        assert.equal(entry.buffered, 1);
       }
     }
   });
@@ -2133,82 +2105,80 @@ describe("defineService", () => {
     await waitFor(() => state.get() === 1);
   });
 
-  test("disposes the state of a setup that finishes after the node closed", async () => {
-    const node = new Node({ secret: "test", cluster: "service-setup-close" });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let disposed = 0;
+  test("disposes a setup that finishes after the node closed", async (t) => {
+    for (const stateful of [true, false]) {
+      const node = new Node({
+        secret: "test",
+        cluster: `service-setup-close-${stateful ? "stateful" : "stateless"}`,
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let disposed = 0;
+      let actions = 0;
 
-    const started = defineService({
-      name: "worker",
-      stateful: ({ node, signal }: SetupOptions) => ({
-        state: async () => {
-          await gate;
+      t.after(() => node.close());
 
-          return 0;
-        },
-        actions: () => ({
-          value: (_ctx: CallContext) => 0,
-        }),
-        [Symbol.dispose]: () => {
-          disposed += 1;
-        },
-      }),
-    }).serve(node);
+      let started: Promise<{ readonly status: string }>;
 
-    await waitFor(() =>
-      node
-        .registrations()
-        .some(
-          (instance) =>
-            instance.service === "worker" && instance.nodeId === node.nodeId,
-        ),
-    );
+      if (stateful) {
+        started = defineService({
+          name: "worker",
+          stateful: ({ node, signal }: SetupOptions) => ({
+            state: async () => {
+              await gate;
 
-    node.close();
-    release();
+              return 0;
+            },
+            actions: () => {
+              actions += 1;
 
-    const service = await started;
+              return {
+                value: (_ctx: CallContext) => 0,
+              };
+            },
+            [Symbol.dispose]: () => {
+              disposed += 1;
+            },
+          }),
+        }).serve(node);
+      } else {
+        started = defineService({
+          name: "worker",
+          stateless: async () => {
+            await gate;
 
-    assert.equal(disposed, 1);
-    assert.equal(service.status, "stopped");
-  });
+            return {
+              actions: () => {
+                actions += 1;
 
-  test("disposes a stateless setup that finishes after the node closed", async (t) => {
-    const node = new Node({
-      secret: "test",
-      cluster: "service-stateless-setup-close",
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let disposed = 0;
-
-    const started = defineService({
-      name: "worker",
-      stateless: async () => {
-        await gate;
-
-        return {
-          actions: () => ({ value: (_ctx: CallContext) => 0 }),
-          [Symbol.dispose]: () => {
-            disposed += 1;
+                return { value: (_ctx: CallContext) => 0 };
+              },
+              [Symbol.dispose]: () => {
+                disposed += 1;
+              },
+            };
           },
-        };
-      },
-    }).serve(node);
+        }).serve(node);
+      }
 
-    await waitFor(() =>
-      node.registrations().some((instance) => instance.service === "worker"),
-    );
+      await waitFor(() =>
+        node
+          .registrations()
+          .some((instance) => instance.service === "worker"),
+      );
 
-    node.close();
-    release();
-    await started;
+      node.close();
+      release();
 
-    assert.equal(disposed, 1, "the aborted setup's methods must be disposed");
-    assert.equal(owns(node, "worker"), false);
+      const service = await started;
+
+      assert.equal(disposed, 1);
+      assert.equal(actions, 0);
+      assert.equal(service.status, "stopped");
+      assert.equal(owns(node, "worker"), false);
+    }
   });
 
   test("does not report a stateless setup that throws after the node closed", async (t) => {
@@ -3578,47 +3548,7 @@ describe("defineService", () => {
     feed.dispose();
   });
 
-  test("does not repeat a pull that belonged to a stopped cycle", async () => {
-    let answer!: (value: unknown) => void;
-    let calls = 0;
-    const { node, riseOwner } = bareFeedNode({
-      call: () => {
-        calls += 1;
-        return new Promise((resolve) => {
-          answer = resolve;
-        });
-      },
-    });
-
-    const feed = createFeed(node, "cycle", "$swarm:cycle");
-
-    feed.start();
-    riseOwner("cycle");
-
-    assert.equal(calls, 1);
-
-    feed.apply({ version: 3, since: 99, ops: [] });
-
-    feed.stop();
-    feed.start();
-    riseOwner("cycle");
-
-    assert.equal(calls, 2);
-
-    answer({ version: 4, value: { v: 4 } });
-
-    await new Promise<void>((resolve) => setImmediate(resolve));
-
-    assert.equal(
-      calls,
-      2,
-      "the gap belonged to the stopped cycle and must not re-pull",
-    );
-
-    feed.dispose();
-  });
-
-  test("ignores both outcomes of a pull from a previous cycle", async () => {
+  test("ignores a stopped cycle's gap and pull outcomes", async () => {
     const settles: Array<{
       resolve: (value: unknown) => void;
       reject: (error: unknown) => void;
@@ -3636,6 +3566,11 @@ describe("defineService", () => {
 
     feed.start();
     riseOwner("cycle");
+
+    assert.equal(settles.length, 1);
+
+    feed.apply({ version: 3, since: 99, ops: [] });
+
     feed.stop();
     feed.start();
     riseOwner("cycle");
@@ -3646,6 +3581,11 @@ describe("defineService", () => {
 
     await new Promise<void>((resolve) => setImmediate(resolve));
 
+    assert.equal(
+      settles.length,
+      2,
+      "the gap belonged to the stopped cycle and must not re-pull",
+    );
     assert.deepEqual(feed.value, undefined, "a stale frame must not land");
     assert.equal(feed.hasValue, false);
 

@@ -20,8 +20,8 @@ export function envelopeLimit(transport: LinkTransport) {
   return transport === "port" ? Infinity : maxEnvelopeSize;
 }
 
-export type Chunk<T> = { items: T[]; frame: Frame };
-export type ChunkDrop<T> = { item: T; error: SwarmError };
+type Chunk<T> = { items: T[]; frame: Frame };
+type ChunkDrop<T> = { item: T; error: SwarmError };
 
 export function chunk<T>(
   items: T[],

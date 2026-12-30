@@ -9,7 +9,7 @@
  * https://github.com/shixiongfei/swarm
  */
 
-import { SwarmError } from "./errors.ts";
+import { cancelled, SwarmError } from "./errors.ts";
 import { createFeed } from "./feed.ts";
 import { sharedTopic } from "./store.ts";
 import { toArray } from "./object.ts";
@@ -139,12 +139,7 @@ export function createFollow<T, M extends Methods>(
 
   const assertLive = () => {
     if (!lifetime.live) {
-      throw new SwarmError(
-        "cancelled",
-        "CANCELLED",
-        `service ${name} view is closed`,
-        false,
-      );
+      throw cancelled(`service ${name} view is closed`);
     }
   };
 

@@ -31,7 +31,7 @@ import type { DiscoveryEndpoint } from "./discovery.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { Epoch } from "./epoch.ts";
 
-export type UnixDiscoveryConfig = {
+type UnixDiscoveryConfig = {
   nodeId: string;
   cluster: string;
   secret: string;
@@ -42,7 +42,7 @@ export type UnixDiscoveryConfig = {
   onError?: (error: unknown) => void;
 };
 
-export type UnixDiscoveryEvents = {
+type UnixDiscoveryEvents = {
   accept: (socket: Socket) => void;
   endpoints: (endpoints: DiscoveryEndpoint[]) => void;
   error: (error: Error) => void;
