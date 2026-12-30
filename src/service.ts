@@ -29,10 +29,6 @@ export type SetupOptions = {
   signal: AbortSignal;
 };
 
-type ServiceMethods<M extends Methods> = {
-  methods: M;
-} & Partial<Disposable>;
-
 type ServiceBase = {
   name: string;
   requires?: string[];
@@ -42,7 +38,7 @@ type ServiceOptions<M extends Methods> = ServiceBase & {
   stateful?: undefined;
   setup: (
     options: SetupOptions,
-  ) => ServiceMethods<M> | Promise<ServiceMethods<M>>;
+  ) => StatelessSpec<M> | Promise<StatelessSpec<M>>;
 };
 
 type StatefulRuntime<T, M extends Methods> = ServiceBase & {
@@ -128,6 +124,20 @@ type PreparedMethods<M> = {
   release(saveFinal: boolean): void;
 };
 
+type ServicePart<T, M extends Methods> =
+  | {
+      readonly owner: StateOwner<T>;
+      readonly setup: (
+        options: SetupOptions,
+      ) => StatefulSpec<T, M> | Promise<StatefulSpec<T, M>>;
+    }
+  | {
+      readonly owner: undefined;
+      readonly setup: (
+        options: SetupOptions,
+      ) => StatelessSpec<M> | Promise<StatelessSpec<M>>;
+    };
+
 function runDispose(node: Node, cleanup: (() => void) | undefined) {
   if (cleanup === undefined) {
     return;
@@ -145,9 +155,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
   readonly node: Node;
 
   private readonly requires: Requires;
-  private readonly stateful: boolean;
-  private readonly runtime: ServiceRuntime<T, M>;
-  private readonly owner: StateOwner<T> | undefined;
+  private readonly part: ServicePart<T, M>;
   private readonly unsubscribes: Array<() => void> = [];
   private prepared: PreparedMethods<M> | undefined;
   private evaluating = false;
@@ -159,15 +167,16 @@ class ServiceImpl<T, M extends Methods> implements Service {
     this.name = runtime.name;
     this.node = node;
     this.requires = new Requires(node, runtime.requires ?? []);
-    this.runtime = runtime;
-    this.stateful = runtime.stateful !== undefined;
-
-    if (runtime.stateful !== undefined) {
-      this.owner = createOwner<T>(node, runtime.name, {
-        resetState: runtime.stateful.resetState,
-        merge: runtime.stateful.merge,
-      });
-    }
+    this.part =
+      runtime.stateful === undefined
+        ? { owner: undefined, setup: runtime.setup }
+        : {
+            owner: createOwner<T>(node, runtime.name, {
+              resetState: runtime.stateful.resetState,
+              merge: runtime.stateful.merge,
+            }),
+            setup: runtime.stateful.setup,
+          };
 
     this.lifetime = node.epoch.child();
   }
@@ -185,7 +194,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 
   get state(): StateApi<T> {
-    if (this.owner === undefined) {
+    if (this.part.owner === undefined) {
       throw new SwarmError(
         "rejected",
         "NOT_OWNER",
@@ -194,7 +203,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
       );
     }
 
-    const state = this.owner.state();
+    const state = this.part.owner.state();
 
     if (state === undefined) {
       throw new SwarmError(
@@ -248,14 +257,16 @@ class ServiceImpl<T, M extends Methods> implements Service {
 
       this.unsubscribes.push(node.events.on("close", () => this.stop()));
 
-      if (this.owner !== undefined) {
-        this.unsubscribes.push(this.owner.start(() => this.recheck()));
+      const owner = this.part.owner;
+
+      if (owner !== undefined) {
+        this.unsubscribes.push(owner.start(() => this.recheck()));
       }
 
       this.requested = false;
 
-      if (this.owner !== undefined) {
-        await this.owner.prime();
+      if (owner !== undefined) {
+        await owner.prime();
 
         if (!this.lifetime.live) {
           return this;
@@ -320,10 +331,6 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 
   private async serve(): Promise<SwarmError | undefined> {
-    if (!this.lifetime.live || this.served()) {
-      return undefined;
-    }
-
     for (;;) {
       if (!this.lifetime.live || this.served()) {
         return undefined;
@@ -386,35 +393,27 @@ class ServiceImpl<T, M extends Methods> implements Service {
 
   private async prepare(signal: AbortSignal): Promise<PreparedMethods<M>> {
     const node = this.node;
+    const part = this.part;
+    let session: StateSession<T> | undefined;
+    let cleanup: (() => void) | undefined;
+    let done = false;
 
-    if (this.runtime.stateful !== undefined) {
-      const spec = await this.runtime.stateful.setup({ node, signal });
-      let session: StateSession<T> | undefined;
-      let done = false;
+    const release = (saveFinal: boolean) => {
+      if (done) {
+        return;
+      }
 
-      const release = (saveFinal: boolean) => {
-        if (done) {
-          return;
-        }
+      done = true;
+      session?.close(saveFinal);
+      session = undefined;
+      runDispose(node, cleanup);
+    };
 
-        done = true;
-        session?.close(saveFinal);
-        session = undefined;
-        runDispose(node, spec[Symbol.dispose]);
-      };
+    try {
+      if (part.owner === undefined) {
+        const spec = await part.setup({ node, signal });
 
-      try {
-        if (signal.aborted) {
-          throw cancelled();
-        }
-
-        session = await this.owner!.open(() => {
-          if (signal.aborted) {
-            throw cancelled();
-          }
-
-          return spec.state({ node, signal });
-        });
+        cleanup = spec[Symbol.dispose];
 
         if (signal.aborted) {
           throw cancelled();
@@ -423,29 +422,41 @@ class ServiceImpl<T, M extends Methods> implements Service {
         const actions =
           spec.actions === undefined
             ? {}
-            : await spec.actions({ node, state: session.state, signal });
+            : await spec.actions({ node, signal });
 
         return { methods: Object.assign({}, actions) as M, release };
-      } catch (error) {
-        release(false);
-        throw error;
       }
-    }
 
-    const attempt = await this.runtime.setup({ node, signal });
-    let done = false;
+      const spec = await part.setup({ node, signal });
 
-    return {
-      methods: attempt.methods,
-      release: () => {
-        if (done) {
-          return;
+      cleanup = spec[Symbol.dispose];
+
+      if (signal.aborted) {
+        throw cancelled();
+      }
+
+      session = await part.owner.open(() => {
+        if (signal.aborted) {
+          throw cancelled();
         }
 
-        done = true;
-        runDispose(node, attempt[Symbol.dispose]);
-      },
-    };
+        return spec.state({ node, signal });
+      });
+
+      if (signal.aborted) {
+        throw cancelled();
+      }
+
+      const actions =
+        spec.actions === undefined
+          ? {}
+          : await spec.actions({ node, state: session.state, signal });
+
+      return { methods: Object.assign({}, actions) as M, release };
+    } catch (error) {
+      release(false);
+      throw error;
+    }
   }
 
   private withdraw() {
@@ -479,12 +490,14 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 
   private elected() {
-    return this.owner === undefined || this.owner.elect();
+    const owner = this.part.owner;
+
+    return owner === undefined || owner.elect();
   }
 
   private meta(phase: "candidate" | "owner") {
     return {
-      stateful: this.stateful,
+      stateful: this.part.owner !== undefined,
       startup: this.node.startup,
       phase,
     } as const;
@@ -551,7 +564,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 
   private attachSnapshot(methods: M, method: string): M {
-    const owner = this.owner;
+    const owner = this.part.owner;
 
     if (owner !== undefined) {
       Object.assign(methods, {
@@ -638,33 +651,13 @@ export function defineService<T, M extends Methods, I = void>(
       }
 
       if (!stateful) {
-        const build = (options as StatelessOptions<M, I>).stateless;
+        const statelessOptions = options as StatelessOptions<M, I>;
 
         return createService<M>(node, {
           name,
           requires,
-          setup: async ({ node, signal }) => {
-            const spec = await build({ node, signal }, input);
-
-            try {
-              if (signal.aborted) {
-                throw cancelled();
-              }
-
-              const actions =
-                spec.actions === undefined
-                  ? {}
-                  : await spec.actions({ node, signal });
-
-              return {
-                methods: Object.assign({}, actions) as M,
-                [Symbol.dispose]: spec[Symbol.dispose],
-              };
-            } catch (error) {
-              runDispose(node, spec[Symbol.dispose]);
-              throw error;
-            }
-          },
+          setup: (setupOptions) =>
+            statelessOptions.stateless(setupOptions, input),
         });
       }
 

@@ -277,10 +277,11 @@ export function createOwner<T>(
     let current: Revision<T>;
     let published: Revision<T>;
 
-    const collected = resetState ? undefined : await collectBase();
-    const base = collected ?? currentReplica.revision;
+    const base = resetState
+      ? undefined
+      : ((await collectBase()) ?? currentReplica.revision);
 
-    if (base !== undefined && !resetState) {
+    if (base !== undefined) {
       current = base;
       published = current;
     } else {
