@@ -2655,7 +2655,6 @@ describe("defineService", () => {
       await a.call("svc", "add", [1]);
     }
 
-    await rival.serve(b);
     await waitFor(() =>
       b
         .registrations()
@@ -2664,6 +2663,18 @@ describe("defineService", () => {
             instance.service === "svc" &&
             instance.nodeId === a.nodeId &&
             instance.meta.phase === "owner",
+        ),
+    );
+
+    await rival.serve(b);
+    await waitFor(() =>
+      b
+        .registrations()
+        .some(
+          (instance) =>
+            instance.service === "svc" &&
+            instance.nodeId === b.nodeId &&
+            instance.meta.phase === "candidate",
         ),
     );
 
