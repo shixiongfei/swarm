@@ -44,15 +44,9 @@ describe("NodeLocal", () => {
     assert.equal(local.hasMethod("math", "add"), true);
   });
 
-  test("register replaces a duplicate service without disposing the old methods", () => {
+  test("register replaces a duplicate service", () => {
     const local = makeLocal();
-    let disposed = 0;
-    const previous = {
-      add: () => 0,
-      [Symbol.dispose]: () => {
-        disposed += 1;
-      },
-    };
+    const previous = { add: () => 0 };
 
     register(local, "math", previous);
     register(local, "math", { add: () => 1 });
@@ -61,7 +55,6 @@ describe("NodeLocal", () => {
 
     register(local, "math", previous);
 
-    assert.equal(disposed, 0);
     assert.equal(local.call("math", "add", ctx, []), 0);
   });
 

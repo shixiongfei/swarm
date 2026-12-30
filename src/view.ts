@@ -30,7 +30,7 @@ export type LocalState<T> = {
 };
 
 export type RemoteActions<M extends Methods> = {
-  [K in Exclude<keyof M, typeof Symbol.dispose>]: M[K] extends (
+  [K in keyof M]: M[K] extends (
     ctx: CallContext,
     ...args: infer A
   ) => infer R
@@ -39,7 +39,7 @@ export type RemoteActions<M extends Methods> = {
 };
 
 export type RemoteAll<M extends Methods> = {
-  [K in Exclude<keyof M, typeof Symbol.dispose>]: M[K] extends (
+  [K in keyof M]: M[K] extends (
     ctx: CallContext,
     ...args: infer A
   ) => infer R

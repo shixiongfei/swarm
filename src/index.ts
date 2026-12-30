@@ -15,7 +15,6 @@ export * from "./serial.ts";
 export * from "./guard.ts";
 export { defineService } from "./service.ts";
 export type {
-  Service,
   ServiceStatus,
   StatefulService,
   StatelessService,
@@ -23,6 +22,7 @@ export type {
   StatefulDefinition,
   StatelessOptions,
   StatefulOptions,
+  SetupOptions,
 } from "./service.ts";
 export type { StateChange } from "./feed.ts";
 export type {

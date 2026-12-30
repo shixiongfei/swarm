@@ -15,14 +15,8 @@ import type { CallContext, Methods } from "./nodelocal.ts";
 const cancelled = () =>
   new SwarmError("cancelled", "CANCELLED", "call was cancelled");
 
-const closedError = () =>
-  new SwarmError("rejected", "CLOSED", "service is closed", false);
-
 export function serial<M extends Methods<M>>(methods: M): M {
   let tail: Promise<unknown> = Promise.resolve();
-  let closed = false;
-
-  const dispose = methods[Symbol.dispose];
   const wrapped: Record<string | symbol, unknown> = {};
 
   for (const [name, value] of Object.entries(methods)) {
@@ -50,10 +44,6 @@ export function serial<M extends Methods<M>>(methods: M): M {
       });
 
       const run = () => {
-        if (closed) {
-          throw closedError();
-        }
-
         if (ctx.signal.aborted) {
           throw reason();
         }
@@ -78,14 +68,6 @@ export function serial<M extends Methods<M>>(methods: M): M {
       return result;
     };
   }
-
-  wrapped[Symbol.dispose] = () => {
-    closed = true;
-
-    if (dispose !== undefined) {
-      dispose.call(methods);
-    }
-  };
 
   return wrapped as unknown as M;
 }

@@ -23,15 +23,32 @@ import {
 import type { Delta, StateOp } from "./delta.ts";
 import type { Revision, Snapshot } from "./store.ts";
 import type { Replica } from "./replica.ts";
-import type { CallContext, Methods } from "./nodelocal.ts";
 import type { Node } from "./node.ts";
 import type { WatchEvent } from "./registry.ts";
-import type { ServiceOptions } from "./service.ts";
 
 export type StateApi<T> = {
   get(): T;
   set(next: T): void;
   update(updater: (previous: T) => T): void;
+};
+
+export type StateSession<T> = {
+  readonly state: StateApi<T>;
+  close(saveFinal: boolean): void;
+};
+
+export type StateOwner<T> = {
+  start(recheck: () => void): () => void;
+  prime(): Promise<void>;
+  elect(): boolean;
+  snapshot(since: number | null): Snapshot<T> | Delta | null;
+  state(): StateApi<T> | undefined;
+  open(init: () => T | Promise<T>): Promise<StateSession<T>>;
+};
+
+export type StateOwnerOptions<T> = {
+  resetState?: boolean;
+  merge?: (base: T, others: readonly T[]) => T;
 };
 
 function assertChange<T>(previous: T, next: T): StateOp[] {
@@ -50,31 +67,29 @@ function stamp(from: number) {
   return Math.max(Date.now(), from + 1);
 }
 
-export function createOwnerService<T, M extends Methods>(
+export function createOwner<T>(
+  node: Node,
   name: string,
-  initial: () => T | Promise<T>,
-  buildMethods: (
-    node: Node,
-    state: StateApi<T>,
-  ) => Promise<
-    Record<string, (ctx: CallContext, ...args: unknown[]) => unknown>
-  >,
-  requires: string[] = [],
-  resetState = false,
-  merge?: (base: T, others: readonly T[]) => T,
-): ServiceOptions<M> & { state: () => StateApi<T> } {
+  options: StateOwnerOptions<T> = {},
+): StateOwner<T> {
   const topic = sharedTopic(name);
+  const { resetState = false, merge } = options;
 
   let replica: Replica<T> | undefined;
-  let host: Node | undefined;
   let wasSole = false;
   let publish: ((snapshot?: boolean) => void) | undefined;
   let active: StateApi<T> | undefined;
   let frame: ((since: number | null) => Snapshot<T> | Delta | null) | undefined;
-  let finalize: (() => void) | undefined;
   let final: Revision<T> | undefined;
 
-  const ensureReplica = (node: Node) => {
+  const clear = () => {
+    wasSole = false;
+    publish = undefined;
+    active = undefined;
+    frame = undefined;
+  };
+
+  const ensureReplica = () => {
     if (replica === undefined) {
       replica = createReplica<T>(node, name);
     }
@@ -82,7 +97,7 @@ export function createOwnerService<T, M extends Methods>(
     return replica;
   };
 
-  const best = (node: Node) => {
+  const best = () => {
     let winner: { nodeId: string; startup: number } | undefined;
 
     for (const instance of node.registrations(name)) {
@@ -100,8 +115,38 @@ export function createOwnerService<T, M extends Methods>(
     return winner;
   };
 
-  const prime = async (node: Node) => {
-    const current = ensureReplica(node);
+  const sole = () => {
+    const owners = node
+      .registrations(name)
+      .filter((instance) => instance.meta.phase === "owner");
+
+    return owners.length === 1 && owners[0].nodeId === node.nodeId;
+  };
+
+  const track = (event: WatchEvent) => {
+    const before = wasSole;
+
+    if (
+      event.type === "up" &&
+      event.instance.nodeId !== node.nodeId &&
+      event.instance.meta.phase === "owner"
+    ) {
+      const current = replica;
+
+      if (current !== undefined && current.revision === undefined) {
+        void current.sync();
+      }
+    }
+
+    wasSole = sole();
+
+    if (!before && wasSole) {
+      publish?.(true);
+    }
+  };
+
+  const prime = async () => {
+    const current = ensureReplica();
 
     if (current.revision !== undefined) {
       return;
@@ -118,15 +163,38 @@ export function createOwnerService<T, M extends Methods>(
     await current.sync();
   };
 
-  const teardown = () => {
-    finalize?.();
-    wasSole = false;
-    publish = undefined;
-    active = undefined;
-    frame = undefined;
+  const elect = () => {
+    const instances = node.registrations(name);
+    const others = instances.filter(
+      (instance) =>
+        instance.meta.phase === "owner" && instance.nodeId !== node.nodeId,
+    );
+
+    if (instances.length === 0 || others.length > 0) {
+      return false;
+    }
+
+    return best()?.nodeId === node.nodeId;
   };
 
-  const collectBase = async (node: Node): Promise<Revision<T> | undefined> => {
+  const snapshot = (since: number | null) => {
+    if (frame !== undefined) {
+      return frame(since);
+    }
+
+    if (final === undefined) {
+      throw new SwarmError(
+        "rejected",
+        "NOT_OWNER",
+        `service ${name} is not the state owner`,
+        false,
+      );
+    }
+
+    return snapshotReply(undefined, final, since);
+  };
+
+  const collectBase = async (): Promise<Revision<T> | undefined> => {
     const byVersion = new Map<
       number,
       { nodeId: string; version: number; value: T }
@@ -207,57 +275,20 @@ export function createOwnerService<T, M extends Methods>(
     }
   };
 
-  const sole = () => {
-    const node = host;
+  const open = async (init: () => T | Promise<T>): Promise<StateSession<T>> => {
+    const currentReplica = ensureReplica();
 
-    if (node === undefined) {
-      return false;
-    }
-
-    const owners = node
-      .registrations(name)
-      .filter((instance) => instance.meta.phase === "owner");
-
-    return owners.length === 1 && owners[0].nodeId === node.nodeId;
-  };
-
-  const track = (event: WatchEvent) => {
-    const before = wasSole;
-
-    if (
-      event.type === "up" &&
-      event.instance.nodeId !== host?.nodeId &&
-      event.instance.meta.phase === "owner"
-    ) {
-      const current = replica;
-
-      if (current !== undefined && current.revision === undefined) {
-        void current.sync();
-      }
-    }
-
-    wasSole = sole();
-
-    if (!before && wasSole) {
-      publish?.(true);
-    }
-  };
-
-  const setup = async ({ node }: { node: Node }) => {
-    const currentReplica = ensureReplica(node);
     let current: Revision<T>;
     let published: Revision<T>;
-    let force = true;
-    let scheduled = false;
 
-    const collected = resetState ? undefined : await collectBase(node);
+    const collected = resetState ? undefined : await collectBase();
     const base = collected ?? currentReplica.revision;
 
     if (base !== undefined && !resetState) {
       current = base;
       published = current;
     } else {
-      const value = await initial();
+      const value = await init();
       const latest = currentReplica.revision;
 
       current = {
@@ -268,6 +299,9 @@ export function createOwnerService<T, M extends Methods>(
     }
 
     assertEncodable(current.value);
+
+    let force = true;
+    let scheduled = false;
 
     const flush = () => {
       scheduled = false;
@@ -299,6 +333,7 @@ export function createOwnerService<T, M extends Methods>(
       }
 
       const since = published.version;
+
       published = current;
       node.publish(topic, {
         version: published.version,
@@ -356,110 +391,66 @@ export function createOwnerService<T, M extends Methods>(
     };
 
     active = state;
-    frame = (since) => snapshotReply(currentReplica.revision, published, since);
-    finalize = () => {
-      if (publish !== emit) {
-        return;
-      }
+    frame = (since) =>
+      snapshotReply(currentReplica.revision, published, since);
 
-      final = current;
-    };
+    let closed = false;
 
-    return (await buildMethods(node, state)) as M;
-  };
-
-  return {
-    name,
-    requires,
-    stateful: true,
-    prime,
-    setup,
-    snapshot: (since) => {
-      if (frame !== undefined) {
-        return frame(since);
-      }
-
-      if (final === undefined) {
-        throw new SwarmError(
-          "rejected",
-          "NOT_OWNER",
-          `service ${name} is not the state owner`,
-          false,
-        );
-      }
-
-      return snapshotReply(undefined, final, since);
-    },
-    gate: () => {
-      const node = host;
-
-      if (node === undefined) {
-        teardown();
-        return false;
-      }
-
-      const instances = node.registrations(name);
-      const others = instances.filter(
-        (instance) =>
-          instance.meta.phase === "owner" && instance.nodeId !== node.nodeId,
-      );
-
-      if (instances.length === 0 || others.length > 0) {
-        teardown();
-        return false;
-      }
-
-      if (best(node)?.nodeId === node.nodeId) {
-        return true;
-      }
-
-      teardown();
-      return false;
-    },
-    state: () => {
-      if (active === undefined) {
-        throw new SwarmError(
-          "rejected",
-          "NOT_OWNER",
-          `service ${name} is not the state owner`,
-          false,
-        );
-      }
-
-      return active;
-    },
-    start: (node, recheck) => {
-      const currentReplica = ensureReplica(node);
-
-      host = node;
-      wasSole = false;
-      publish = undefined;
-      active = undefined;
-
-      const unwatch = node.watch(name, (event) => {
-        track(event);
-        recheck();
-      });
-      const unsubscribe = node.subscribe(topic, (input) => {
-        if (active !== undefined) {
+    return {
+      state,
+      close(saveFinal) {
+        if (closed) {
           return;
         }
 
-        currentReplica.receive(input);
-      });
+        closed = true;
 
-      return () => {
-        unwatch();
-        unsubscribe();
+        if (publish !== emit) {
+          return;
+        }
 
-        currentReplica.close();
-        replica = undefined;
+        if (saveFinal) {
+          final = current;
+        }
 
-        host = undefined;
-        wasSole = false;
-        publish = undefined;
-        active = undefined;
-      };
-    },
+        clear();
+      },
+    };
+  };
+
+  const start = (recheck: () => void) => {
+    clear();
+
+    const currentReplica = ensureReplica();
+    const unwatch = node.watch(name, (event) => {
+      track(event);
+      recheck();
+    });
+    const unsubscribe = node.subscribe(topic, (input) => {
+      if (active !== undefined) {
+        return;
+      }
+
+      currentReplica.receive(input);
+    });
+
+    return () => {
+      unwatch();
+      unsubscribe();
+
+      currentReplica.close();
+      replica = undefined;
+
+      clear();
+    };
+  };
+
+  return {
+    start,
+    prime,
+    elect,
+    snapshot,
+    state: () => active,
+    open,
   };
 }

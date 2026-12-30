@@ -27,10 +27,9 @@ export type CallContext = {
 };
 
 export type Methods<M = Record<string, any>> = Record<
-  Exclude<keyof M, typeof Symbol.dispose>,
+  keyof M,
   (ctx: CallContext, ...args: any[]) => any
-> &
-  Partial<Disposable>;
+>;
 
 export type TopicHandler = (data: unknown, origin: string) => void;
 
@@ -129,7 +128,9 @@ export class NodeLocal {
       );
     }
 
-    const handler = Object.hasOwn(methods, method) ? methods[method] : undefined;
+    const handler = Object.hasOwn(methods, method)
+      ? methods[method]
+      : undefined;
 
     if (typeof handler !== "function") {
       throw new SwarmError(

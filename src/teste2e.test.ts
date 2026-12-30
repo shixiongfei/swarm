@@ -39,7 +39,7 @@ test("calls across processes in both directions", async (t) => {
     (name) =>
       new Peer(`
 const node = createNode({ secret: "test", cluster: ${JSON.stringify(cluster)}, discovery: false });
-await defineService({ name: "echo", actions: () => ({ who: () => ${JSON.stringify(name)} }) }).serve(node);
+await defineService({ name: "echo", stateless: () => ({ actions: () => ({ who: () => ${JSON.stringify(name)} }) }) }).serve(node);
 await node.connect({ url: ${JSON.stringify(url)} });
 const deadline = Date.now() + 5000;
 while (!node.registrations().some((instance) => instance.service === "sum")) {
@@ -86,7 +86,7 @@ test("recovers after a peer is killed and restarted", async (t) => {
   const start = (tag: string, listenAt = "tcp://127.0.0.1:0") =>
     new Peer(`
 const node = createNode({ secret: "test", cluster: ${JSON.stringify(cluster)}, discovery: false });
-await defineService({ name: "worker", actions: () => ({ tag: () => ${JSON.stringify(tag)} }) }).serve(node);
+await defineService({ name: "worker", stateless: () => ({ actions: () => ({ tag: () => ${JSON.stringify(tag)} }) }) }).serve(node);
 const { port } = await node.listen({ url: ${JSON.stringify(listenAt)} });
 console.log(JSON.stringify({ tag: ${JSON.stringify(tag)}, url: "tcp://127.0.0.1:" + port }));
 `);
@@ -140,7 +140,8 @@ const node = createNode({ secret: "test", cluster: ${JSON.stringify(cluster)}, d
 let blocked = false;
 await defineService({
   name: "stall",
-  actions: () => ({
+  stateless: () => ({
+    actions: () => ({
     spin: (_ctx, ms) => {
       if (!blocked) {
         blocked = true;
@@ -149,6 +150,7 @@ await defineService({
       }
       return "done";
     },
+    }),
   }),
 }).serve(node);
 await node.connect({ url: ${JSON.stringify(url)} });
@@ -192,7 +194,7 @@ test("close releases every subsystem so the process can exit", async (t) => {
   const peer = new Peer(`
 const node = createNode({ secret: "test", cluster: "e2e-shutdown" });
 await node.listen({ url: "tcp://127.0.0.1:0" });
-await defineService({ name: "worker", actions: () => ({ tag: () => "x" }) }).serve(node);
+await defineService({ name: "worker", stateless: () => ({ actions: () => ({ tag: () => "x" }) }) }).serve(node);
 node.close();
 console.log(JSON.stringify({ closed: true }));
 `);

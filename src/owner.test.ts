@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createOwnerService } from "./owner.ts";
+import { createOwner } from "./owner.ts";
 import { createEpoch } from "./epoch.ts";
 import { snapshotMethod } from "./store.ts";
 import { waitFor } from "./testutil.ts";
@@ -148,21 +148,12 @@ function fakeNode(nodeId: string) {
   };
 }
 
-function createService() {
-  return createOwnerService(
-    "svc",
-    () => 0,
-    async () => ({ value: (_ctx: unknown) => 0 }),
-  );
-}
-
 describe("owner replication", () => {
   test("pulls a baseline when an owner appears before the candidate has one", async () => {
     const fake = fakeNode("me");
-    const service = createService();
-    const stop = service.start?.(fake.node, () => {});
-
-    await service.setup?.({ node: fake.node });
+    const owner = createOwner<number>(fake.node, "svc");
+    const stop = owner.start(() => {});
+    const session = await owner.open(() => 0);
 
     assert.equal(fake.calls.length, 0);
 
@@ -175,13 +166,14 @@ describe("owner replication", () => {
     assert.equal(call?.service, "svc");
     assert.equal(call?.method, snapshotMethod);
 
-    stop?.();
+    session.close(false);
+    stop();
   });
 
   test("repairs a broken delta chain instead of keeping a poisoned baseline", async () => {
     const fake = fakeNode("me");
-    const service = createService();
-    const stop = service.start?.(fake.node, () => {});
+    const owner = createOwner<number>(fake.node, "svc");
+    const stop = owner.start(() => {});
 
     fake.feed({ version: 9, since: 8, ops: [] });
 
@@ -195,15 +187,14 @@ describe("owner replication", () => {
 
     assert.equal(fake.calls.length, 1);
 
-    stop?.();
+    stop();
   });
 
   test("does not assert ownership over another node's registration", async () => {
     const fake = fakeNode("me");
-    const service = createService();
-    const stop = service.start?.(fake.node, () => {});
-
-    await service.setup?.({ node: fake.node });
+    const owner = createOwner<number>(fake.node, "svc");
+    const stop = owner.start(() => {});
+    const session = await owner.open(() => 0);
 
     fake.track(fake.up("other"));
 
@@ -216,15 +207,15 @@ describe("owner replication", () => {
 
     await waitFor(() => fake.frames.length === 1);
 
-    stop?.();
+    session.close(false);
+    stop();
   });
 
   test("publishes one baseline per ownership, not per phase echo", async () => {
     const fake = fakeNode("me");
-    const service = createService();
-    const stop = service.start?.(fake.node, () => {});
-
-    await service.setup?.({ node: fake.node });
+    const owner = createOwner<number>(fake.node, "svc");
+    const stop = owner.start(() => {});
+    const session = await owner.open(() => 0);
 
     fake.track(fake.up("me"));
 
@@ -237,95 +228,100 @@ describe("owner replication", () => {
 
     assert.equal(fake.frames.length, 1);
 
-    stop?.();
+    session.close(false);
+    stop();
   });
 
   describe("demotion handover", () => {
     test("keeps the last written value as a snapshot after demotion", async () => {
       const fake = fakeNode("me");
-      const service = createService();
-      const stop = service.start?.(fake.node, () => {});
+      const owner = createOwner<number>(fake.node, "svc");
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => 0);
 
-      await service.setup?.({ node: fake.node });
-      const state = service.state?.();
-
-      state!.set(7);
+      session.state.set(7);
       await waitFor(() => fake.frames.length === 1);
 
-      assert.equal(service.gate?.(), false);
+      assert.equal(owner.elect(), false);
 
-      const reply = service.snapshot?.(null);
+      session.close(true);
+
+      const reply = owner.snapshot(null);
+
       assert.equal(typeof reply, "object");
       assert.equal((reply as { value: number }).value, 7);
 
-      stop?.();
+      stop();
     });
 
     test("takes the highest version from peer handovers as the baseline", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.track(fake.up("b"));
       fake.handovers.set("a", { version: 10, value: 10 });
       fake.handovers.set("b", { version: 20, value: 20 });
       fake.fallible.add("c");
 
-      const service = createService();
-      const stop = service.start?.(fake.node, () => {});
+      const owner = createOwner<number>(fake.node, "svc");
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => 0);
 
-      await service.setup?.({ node: fake.node });
+      assert.equal(session.state.get(), 20);
 
-      const value = service.state?.().get();
-      assert.equal(value, 20);
-
-      stop?.();
+      session.close(false);
+      stop();
     });
 
     test("a stalled peer does not delay the healthy ones", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.track(fake.up("b"));
       fake.handovers.set("a", { version: 10, value: 10 });
       fake.handovers.set("b", { version: 20, value: 20 });
       fake.stalled.add("a");
 
-      const service = createService();
-      const stop = service.start?.(fake.node, () => {});
+      const owner = createOwner<number>(fake.node, "svc");
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => 0);
 
-      await service.setup?.({ node: fake.node });
-
-      assert.equal(service.state?.().get(), 20);
+      assert.equal(session.state.get(), 20);
       assert.deepEqual(fake.timeouts, [200, 200]);
       assert.deepEqual(fake.launchedAtTimeout, [2]);
 
-      stop?.();
+      session.close(false);
+      stop();
     });
 
     test("uses the local final when every peer is unreachable", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.fallible.add("a");
 
-      const service = createOwnerService(
-        "svc",
-        () => 3,
-        async () => ({ value: (_ctx: unknown) => 0 }),
-      );
-      const stop = service.start?.(fake.node, () => {});
+      const owner = createOwner<number>(fake.node, "svc");
+      const stop = owner.start(() => {});
+      const first = await owner.open(() => 3);
 
-      await service.setup?.({ node: fake.node });
-      service.state?.().set(9);
+      first.state.set(9);
       await waitFor(() => fake.frames.length === 1);
 
-      assert.equal(service.gate?.(), false);
-      await service.setup?.({ node: fake.node });
+      assert.equal(owner.elect(), false);
 
-      assert.equal(service.state?.().get(), 9);
+      first.close(true);
 
-      stop?.();
+      const second = await owner.open(() => 3);
+
+      assert.equal(second.state.get(), 9);
+
+      second.close(false);
+      stop();
     });
 
     test("merges older handovers into the winner as base", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.track(fake.up("b"));
       fake.track(fake.up("c"));
@@ -335,28 +331,22 @@ describe("owner replication", () => {
 
       let seenBase: string[] | undefined;
       let seenOthers: string[][] | undefined;
-      const service = createOwnerService(
-        "svc",
-        () => [] as string[],
-        async () => ({ value: (_ctx: unknown) => 0 }),
-        [],
-        false,
-        (base, others) => {
+      const owner = createOwner<string[]>(fake.node, "svc", {
+        merge: (base, others) => {
           seenBase = base;
           seenOthers = [...others];
 
           return [...new Set([...base, ...others.flat()])];
         },
-      );
-      const stop = service.start?.(fake.node, () => {});
-
-      await service.setup?.({ node: fake.node });
+      });
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => []);
 
       assert.deepEqual(seenBase, ["a", "b"]);
       assert.deepEqual(seenOthers, [["a"], ["b", "c"]]);
-      assert.deepEqual(service.state?.().get(), ["a", "b", "c"]);
+      assert.deepEqual(session.state.get(), ["a", "b", "c"]);
 
-      const frame = service.snapshot?.(null) as {
+      const frame = owner.snapshot(null) as {
         version: number;
         value: string[];
       };
@@ -364,91 +354,80 @@ describe("owner replication", () => {
       assert.deepEqual(frame.value, ["a", "b", "c"]);
       assert.ok(frame.version > 30);
 
-      stop?.();
+      session.close(false);
+      stop();
     });
 
     test("keeps the winner revision when merge returns base", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.track(fake.up("b"));
       fake.handovers.set("a", { version: 10, value: 1 });
       fake.handovers.set("b", { version: 30, value: 3 });
 
-      const service = createOwnerService(
-        "svc",
-        () => 0,
-        async () => ({ value: (_ctx: unknown) => 0 }),
-        [],
-        false,
-        (base) => base,
-      );
-      const stop = service.start?.(fake.node, () => {});
+      const owner = createOwner<number>(fake.node, "svc", {
+        merge: (base) => base,
+      });
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => 0);
 
-      await service.setup?.({ node: fake.node });
+      assert.deepEqual(owner.snapshot(null), { version: 30, value: 3 });
 
-      assert.deepEqual(service.snapshot?.(null), { version: 30, value: 3 });
-
-      stop?.();
+      session.close(false);
+      stop();
     });
 
     test("falls back to the winner and reports when merge throws", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.track(fake.up("b"));
       fake.handovers.set("a", { version: 10, value: 1 });
       fake.handovers.set("b", { version: 30, value: 3 });
 
-      const service = createOwnerService(
-        "svc",
-        () => 0,
-        async () => ({ value: (_ctx: unknown) => 0 }),
-        [],
-        false,
-        () => {
+      const owner = createOwner<number>(fake.node, "svc", {
+        merge: () => {
           throw new Error("merge failed");
         },
-      );
-      const stop = service.start?.(fake.node, () => {});
+      });
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => 0);
 
-      await service.setup?.({ node: fake.node });
-
-      assert.deepEqual(service.snapshot?.(null), { version: 30, value: 3 });
+      assert.deepEqual(owner.snapshot(null), { version: 30, value: 3 });
       assert.deepEqual(
         fake.errors.map((error) => error.message),
         ["merge failed"],
       );
 
-      stop?.();
+      session.close(false);
+      stop();
     });
 
     test("keeps one candidate per version and skips merge alone", async () => {
       const fake = fakeNode("me");
+
       fake.track(fake.up("a"));
       fake.track(fake.up("b"));
       fake.handovers.set("a", { version: 10, value: 1 });
       fake.handovers.set("b", { version: 10, value: 2 });
 
       let calls = 0;
-      const service = createOwnerService(
-        "svc",
-        () => 0,
-        async () => ({ value: (_ctx: unknown) => 0 }),
-        [],
-        false,
-        (base) => {
+      const owner = createOwner<number>(fake.node, "svc", {
+        merge: (base) => {
           calls += 1;
 
           return base;
         },
-      );
-      const stop = service.start?.(fake.node, () => {});
-
-      await service.setup?.({ node: fake.node });
+      });
+      const stop = owner.start(() => {});
+      const session = await owner.open(() => 0);
 
       assert.equal(calls, 0);
-      assert.deepEqual(service.snapshot?.(null), { version: 10, value: 1 });
+      assert.deepEqual(owner.snapshot(null), { version: 10, value: 1 });
 
-      stop?.();
+      session.close(false);
+      stop();
     });
   });
 });

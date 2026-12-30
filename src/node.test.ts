@@ -165,7 +165,7 @@ const { parentPort, workerData } = require("node:worker_threads");
   const port = workerData.port;
 
   if (${JSON.stringify(role)} === "server") {
-    await defineService({ name: "echo", actions: () => ({ ping: (_ctx, value) => value * 2 }) }).serve(node);
+    await defineService({ name: "echo", stateless: () => ({ actions: () => ({ ping: (_ctx, value) => value * 2 }) }) }).serve(node);
     node.subscribe("news", (data) => parentPort.postMessage({ kind: "news", value: data }));
     await node.attach(port);
     return;
@@ -179,12 +179,12 @@ const { parentPort, workerData } = require("node:worker_threads");
 
   if (${JSON.stringify(role)} === "late") {
     await node.attach(port);
-    await defineService({ name: "late", actions: () => ({ ping: () => 1 }) }).serve(node);
+    await defineService({ name: "late", stateless: () => ({ actions: () => ({ ping: () => 1 }) }) }).serve(node);
     return;
   }
 
   if (${JSON.stringify(role)} === "self") {
-    await defineService({ name: "self", actions: () => ({ ping: () => 1 }) }).serve(node);
+    await defineService({ name: "self", stateless: () => ({ actions: () => ({ ping: () => 1 }) }) }).serve(node);
     node.watch("self", (event) => {
       if (event.type === "up") parentPort.postMessage({ kind: "self-up", value: event.instance.nodeId });
     });
