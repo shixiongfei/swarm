@@ -11,6 +11,7 @@
 
 import { cancelled, SwarmError, toSwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
+import { once } from "./once.ts";
 import { createOwner } from "./owner.ts";
 import { Requires } from "./requires.ts";
 import { createFollow } from "./view.ts";
@@ -396,18 +397,12 @@ class ServiceImpl<T, M extends Methods> implements Service {
     const part = this.part;
     let session: StateSession<T> | undefined;
     let cleanup: (() => void) | undefined;
-    let done = false;
 
-    const release = (saveFinal: boolean) => {
-      if (done) {
-        return;
-      }
-
-      done = true;
+    const release = once((saveFinal: boolean) => {
       session?.close(saveFinal);
       session = undefined;
       runDispose(node, cleanup);
-    };
+    });
 
     try {
       if (part.owner === undefined) {

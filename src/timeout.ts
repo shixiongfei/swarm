@@ -10,6 +10,7 @@
  */
 
 import { cancelled, SwarmError } from "./errors.ts";
+import { once } from "./once.ts";
 import { toArray } from "./object.ts";
 
 export type WaitOptions = {
@@ -78,16 +79,9 @@ export function withTimeout<T>(
     (() => new SwarmError("timeout", "TIMEOUT", "wait timed out"));
 
   return new Promise<Awaited<T>>((resolve, reject) => {
-    let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    function finish(reason: SettleReason, settle: () => void) {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-
+    const finish = once((reason: SettleReason, settle: () => void) => {
       if (timer !== undefined) {
         clearTimeout(timer);
       }
@@ -98,7 +92,7 @@ export function withTimeout<T>(
 
       settle();
       hooks?.onSettle?.(reason);
-    }
+    });
 
     function onAbort() {
       finish("cancelled", () => reject(cancelled()));

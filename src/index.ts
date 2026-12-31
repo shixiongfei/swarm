@@ -13,21 +13,7 @@ export * from "./errors.ts";
 export * from "./node.ts";
 export * from "./serial.ts";
 export * from "./guard.ts";
-export { defineService } from "./service.ts";
-export type {
-  ServiceStatus,
-  StatefulService,
-  StatelessService,
-  StatelessDefinition,
-  StatefulDefinition,
-  StatelessOptions,
-  StatefulOptions,
-  StatelessSpec,
-  StatefulSpec,
-  StatelessActionsContext,
-  StatefulActionsContext,
-  SetupOptions,
-} from "./service.ts";
+export * from "./service.ts";
 export type { StateChange } from "./feed.ts";
 export type {
   FollowOptions,

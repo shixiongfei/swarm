@@ -13,6 +13,7 @@ import { assertEncodable } from "./codec.ts";
 import { diffState } from "./delta.ts";
 import { cancelled, SwarmError } from "./errors.ts";
 import { reportError } from "./events.ts";
+import { once } from "./once.ts";
 import { createReplica } from "./replica.ts";
 import {
   handoverMethod,
@@ -390,28 +391,19 @@ export function createOwner<T>(
     active = state;
     frame = (since) => snapshotReply(currentReplica.revision, published, since);
 
-    let closed = false;
+    const close = once((saveFinal: boolean) => {
+      if (publish !== emit) {
+        return;
+      }
 
-    return {
-      state,
-      close(saveFinal) {
-        if (closed) {
-          return;
-        }
+      if (saveFinal) {
+        final = current;
+      }
 
-        closed = true;
+      clear();
+    });
 
-        if (publish !== emit) {
-          return;
-        }
-
-        if (saveFinal) {
-          final = current;
-        }
-
-        clear();
-      },
-    };
+    return { state, close };
   };
 
   const start = (recheck: () => void) => {
