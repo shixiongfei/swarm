@@ -9,11 +9,40 @@
  * https://github.com/shixiongfei/swarm
  */
 
-export * from "./errors.ts";
-export * from "./node.ts";
-export * from "./serial.ts";
-export * from "./guard.ts";
-export * from "./service.ts";
+export { createNode, Node } from "./node.ts";
+export { defineService } from "./service.ts";
+export { serial } from "./serial.ts";
+export { guard } from "./guard.ts";
+export { errorCodes, errorKinds, isRetriable, SwarmError } from "./errors.ts";
+export type { ErrorCode, ErrorKind } from "./errors.ts";
+export type { Epoch } from "./epoch.ts";
+export type {
+  CallOptions,
+  NodeConfig,
+  NodeEvents,
+  NodeHealth,
+  NodeInfo,
+  NodeLinkDown,
+  NodeLinkInfo,
+  NodeOptions,
+  PublishOptions,
+} from "./node.ts";
+export type {
+  Service,
+  ServiceStatus,
+  SetupOptions,
+  StatefulActionsContext,
+  StatefulDefinition,
+  StatefulOptions,
+  StatefulService,
+  StatefulSpec,
+  StatelessActionsContext,
+  StatelessDefinition,
+  StatelessOptions,
+  StatelessService,
+  StatelessSpec,
+} from "./service.ts";
+export type { Check, Guarded } from "./guard.ts";
 export type { StateChange } from "./feed.ts";
 export type {
   FollowOptions,
