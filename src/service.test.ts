@@ -15,7 +15,6 @@ import { describe, test } from "node:test";
 import { Node } from "./node.ts";
 import { createEpoch } from "./epoch.ts";
 import { defineService } from "./service.ts";
-import type { SetupOptions } from "./service.ts";
 import { createFeed } from "./feed.ts";
 import { sharedTopic } from "./store.ts";
 import { isSnapshot, snapshotMethod } from "./store.ts";
@@ -27,6 +26,7 @@ import {
   waitFor,
 } from "./testutil.ts";
 import { isRetriable, SwarmError } from "./errors.ts";
+import type { SetupOptions } from "./service.ts";
 import type { StateChange } from "./feed.ts";
 import type { CallContext } from "./nodelocal.ts";
 import type { PassiveMode } from "./envelope.ts";
@@ -428,7 +428,8 @@ function counterService(resetState?: boolean) {
     stateful: ({ node, signal }: SetupOptions) => ({
       state: () => 0,
       actions: ({ state }) => ({
-        add: (_ctx: CallContext, delta: number) => state.update((n) => n + delta),
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
         value: (_ctx: CallContext) => state.get(),
       }),
     }),
@@ -769,7 +770,13 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "broken"),
     );
 
-    const broken = defineService({ name: "broken", stateful: ({ node, signal }: SetupOptions) => ({ state: () => 0 }) });
+    const broken = defineService({
+      name: "broken",
+      stateful: ({ node, signal }: SetupOptions) => ({
+        state: () => 0,
+        actions: () => ({}),
+      }),
+    });
     const failed = broken.follow(b, {
       onError: (error) => hooks.push(error),
     });
@@ -789,7 +796,10 @@ describe("defineService", () => {
         state: () => ({ count: 0, list: [1, 2] }),
         actions: ({ state }) => ({
           add: (_ctx: CallContext) =>
-            state.update((current) => ({ ...current, count: current.count + 1 })),
+            state.update((current) => ({
+              ...current,
+              count: current.count + 1,
+            })),
           extensible: (_ctx: CallContext) => Object.isExtensible(state.get()),
         }),
       }),
@@ -851,7 +861,10 @@ describe("defineService", () => {
         }),
         actions: ({ state }) => ({
           bump: (_ctx: CallContext) =>
-            state.update((current) => ({ ...current, count: current.count + 1 })),
+            state.update((current) => ({
+              ...current,
+              count: current.count + 1,
+            })),
           stamp: (_ctx: CallContext) => state.get().at.getTime(),
           first: (_ctx: CallContext) => state.get().bytes[0],
           buffered: (_ctx: CallContext) => state.get().buffer[0],
@@ -931,7 +944,10 @@ describe("defineService", () => {
         }),
         actions: ({ state }) => ({
           damage: (_ctx: CallContext, amount: number) =>
-            state.update((current) => ({ ...current, hp: current.hp - amount })),
+            state.update((current) => ({
+              ...current,
+              hp: current.hp - amount,
+            })),
         }),
       }),
     });
@@ -1186,7 +1202,10 @@ describe("defineService", () => {
         state: () => ({ hp: 100 }),
         actions: ({ state }) => ({
           damage: (_ctx: CallContext, amount: number) =>
-            state.update((current) => ({ ...current, hp: current.hp - amount })),
+            state.update((current) => ({
+              ...current,
+              hp: current.hp - amount,
+            })),
         }),
       }),
     });
@@ -1230,7 +1249,10 @@ describe("defineService", () => {
         state: () => ({ hp: 100, team: { id: "red" } }),
         actions: ({ state }) => ({
           damage: (_ctx: CallContext, amount: number) =>
-            state.update((current) => ({ ...current, hp: current.hp - amount })),
+            state.update((current) => ({
+              ...current,
+              hp: current.hp - amount,
+            })),
         }),
       }),
     });
@@ -1271,7 +1293,10 @@ describe("defineService", () => {
           }) as { count: number; nested: { a: number }; list: number[] },
         actions: ({ state }) => ({
           add: (_ctx: CallContext) =>
-            state.update((current) => ({ ...current, count: current.count + 1 })),
+            state.update((current) => ({
+              ...current,
+              count: current.count + 1,
+            })),
           read: (_ctx: CallContext) => state.get().nested.a,
         }),
       }),
@@ -1441,6 +1466,7 @@ describe("defineService", () => {
       name: "player",
       stateful: ({ node, signal }: SetupOptions) => ({
         state: () => ({ hp: 100 }),
+        actions: () => ({}),
       }),
     });
 
@@ -1510,6 +1536,7 @@ describe("defineService", () => {
       name: "counter",
       stateful: ({ node, signal }: SetupOptions) => ({
         state: () => 0,
+        actions: () => ({}),
       }),
     });
     const stateless = defineService({
@@ -1544,6 +1571,7 @@ describe("defineService", () => {
       name: "bad",
       stateful: ({ node, signal }: SetupOptions) => ({
         state: () => ({ map: new Map([["a", 1]]) }),
+        actions: () => ({}),
       }),
     });
 
@@ -1766,7 +1794,13 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "manual"),
     );
 
-    const manual = defineService({ name: "manual", stateful: ({ node, signal }: SetupOptions) => ({ state: () => 0 }) });
+    const manual = defineService({
+      name: "manual",
+      stateful: ({ node, signal }: SetupOptions) => ({
+        state: () => 0,
+        actions: () => ({}),
+      }),
+    });
     const view = manual.follow(b);
 
     view.subscribe(() => {
@@ -1804,7 +1838,13 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "broken"),
     );
 
-    const broken = defineService({ name: "broken", stateful: ({ node, signal }: SetupOptions) => ({ state: () => 0 }) });
+    const broken = defineService({
+      name: "broken",
+      stateful: ({ node, signal }: SetupOptions) => ({
+        state: () => 0,
+        actions: () => ({}),
+      }),
+    });
 
     broken.follow(b, {
       onError: () => {
@@ -1848,7 +1888,9 @@ describe("defineService", () => {
         state: () => 3,
         actions: () =>
           ({
-            then(resolve: (m: { value: (_ctx: CallContext) => number }) => void) {
+            then(
+              resolve: (m: { value: (_ctx: CallContext) => number }) => void,
+            ) {
               resolve({ value: (_ctx: CallContext) => 7 });
             },
           }) as unknown as { value: (_ctx: CallContext) => number },
@@ -2173,9 +2215,7 @@ describe("defineService", () => {
       }
 
       await waitFor(() =>
-        node
-          .registrations()
-          .some((instance) => instance.service === "worker"),
+        node.registrations().some((instance) => instance.service === "worker"),
       );
 
       node.close();

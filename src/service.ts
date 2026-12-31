@@ -89,11 +89,11 @@ export type StatefulActionsContext<T> = {
 
 export type StatefulSpec<T, M extends Methods> = {
   state: (options: SetupOptions) => T | Promise<T>;
-  actions?: (ctx: StatefulActionsContext<T>) => M | Promise<M>;
+  actions: (ctx: StatefulActionsContext<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
 export type StatelessSpec<M extends Methods> = {
-  actions?: (ctx: StatelessActionsContext) => M | Promise<M>;
+  actions: (ctx: StatelessActionsContext) => M | Promise<M>;
 } & Partial<Disposable>;
 
 export type StatefulOptions<T, M extends Methods, I = void> = {
@@ -414,10 +414,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
           throw cancelled();
         }
 
-        const actions =
-          spec.actions === undefined
-            ? {}
-            : await spec.actions({ node, signal });
+        const actions = await spec.actions({ node, signal });
 
         return { methods: Object.assign({}, actions) as M, release };
       }
@@ -442,10 +439,11 @@ class ServiceImpl<T, M extends Methods> implements Service {
         throw cancelled();
       }
 
-      const actions =
-        spec.actions === undefined
-          ? {}
-          : await spec.actions({ node, state: session.state, signal });
+      const actions = await spec.actions({
+        node,
+        state: session.state,
+        signal,
+      });
 
       return { methods: Object.assign({}, actions) as M, release };
     } catch (error) {
