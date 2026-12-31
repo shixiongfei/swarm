@@ -2116,6 +2116,7 @@ describe("defineService", () => {
         release = resolve;
       });
       let disposed = 0;
+      let bound = 0;
       let actions = 0;
 
       t.after(() => node.close());
@@ -2138,8 +2139,12 @@ describe("defineService", () => {
                 value: (_ctx: CallContext) => 0,
               };
             },
-            [Symbol.dispose]: () => {
+            [Symbol.dispose]() {
               disposed += 1;
+
+              if (this !== undefined) {
+                bound += 1;
+              }
             },
           }),
         }).serve(node);
@@ -2155,8 +2160,12 @@ describe("defineService", () => {
 
                 return { value: (_ctx: CallContext) => 0 };
               },
-              [Symbol.dispose]: () => {
+              [Symbol.dispose]() {
                 disposed += 1;
+
+                if (this !== undefined) {
+                  bound += 1;
+                }
               },
             };
           },
@@ -2175,6 +2184,7 @@ describe("defineService", () => {
       const service = await started;
 
       assert.equal(disposed, 1);
+      assert.equal(bound, 1);
       assert.equal(actions, 0);
       assert.equal(service.status, "stopped");
       assert.equal(owns(node, "worker"), false);

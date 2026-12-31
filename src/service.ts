@@ -56,7 +56,7 @@ type ServiceRuntime<T, M extends Methods> =
   | ServiceOptions<M>
   | StatefulRuntime<T, M>;
 
-type Service = {
+export type Service = {
   readonly name: string;
   readonly node: Node;
   readonly status: ServiceStatus;
@@ -408,7 +408,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
       if (part.owner === undefined) {
         const spec = await part.setup({ node, signal });
 
-        cleanup = spec[Symbol.dispose];
+        cleanup = spec[Symbol.dispose]?.bind(spec);
 
         if (signal.aborted) {
           throw cancelled();
@@ -424,7 +424,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
 
       const spec = await part.setup({ node, signal });
 
-      cleanup = spec[Symbol.dispose];
+      cleanup = spec[Symbol.dispose]?.bind(spec);
 
       if (signal.aborted) {
         throw cancelled();
