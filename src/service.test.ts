@@ -147,6 +147,7 @@ describe("Service", () => {
   test("disposes and rebuilds setup across dependency flaps", async (t) => {
     const node = new Node({ secret: "test", cluster: "service" });
     let calls = 0;
+    let actions = 0;
     let disposed = 0;
     let closed = false;
 
@@ -163,15 +164,19 @@ describe("Service", () => {
         closed = false;
 
         return {
-          actions: () => ({
-            ping: () => {
-              if (closed) {
-                throw new Error("closed");
-              }
+          actions: () => {
+            actions++;
 
-              return "pong";
-            },
-          }),
+            return {
+              ping: () => {
+                if (closed) {
+                  throw new Error("closed");
+                }
+
+                return "pong";
+              },
+            };
+          },
           [Symbol.dispose]: () => {
             closed = true;
             disposed++;
@@ -185,17 +190,26 @@ describe("Service", () => {
     await db;
     await waitFor(() => owns(node, "api"));
 
+    assert.equal(calls, 1);
+    assert.equal(actions, 1);
+    assert.equal(await node.call("api", "ping"), "pong");
+    assert.equal(await node.call("api", "ping"), "pong");
+    assert.equal(actions, 1);
+
     (await db).stop();
     await waitFor(() => !owns(node, "api"));
 
     assert.equal(disposed, 1);
     assert.equal(closed, true);
+    assert.equal(actions, 1);
 
     await defineService(dbOptions).serve(node);
     await waitFor(() => owns(node, "api"));
 
     assert.equal(calls, 2);
+    assert.equal(actions, 2);
     assert.equal(await node.call("api", "ping"), "pong");
+    assert.equal(actions, 2);
   });
 
   test("follows a dependency provided by another node", async (t) => {
@@ -2986,6 +3000,7 @@ describe("defineService", () => {
 
     let inits = 0;
     let setups = 0;
+    let actions = 0;
     let disposals = 0;
     const counter = defineService({
       name: "counter",
@@ -2997,11 +3012,15 @@ describe("defineService", () => {
             inits += 1;
             return 0;
           },
-          actions: ({ state }) => ({
-            add: (_ctx: CallContext, delta: number) =>
-              state.update((n) => n + delta),
-            value: (_ctx: CallContext) => state.get(),
-          }),
+          actions: ({ state }) => {
+            actions += 1;
+
+            return {
+              add: (_ctx: CallContext, delta: number) =>
+                state.update((n) => n + delta),
+              value: (_ctx: CallContext) => state.get(),
+            };
+          },
           [Symbol.dispose]: () => {
             disposals += 1;
           },
@@ -3021,13 +3040,20 @@ describe("defineService", () => {
 
     assert.equal(inits, 1);
     assert.equal(setups, 1);
+    assert.equal(actions, 1);
+    assert.equal(await a.call("counter", "value"), 0);
+    assert.equal(await a.call("counter", "value"), 0);
+    assert.equal(actions, 1);
 
     a.close();
     await waitFor(() => owns(b, "counter"));
 
     assert.equal(inits, 1);
     assert.equal(setups, 2);
+    assert.equal(actions, 2);
     assert.equal(disposals, 1);
+    assert.equal(await b.call("counter", "value"), 0);
+    assert.equal(actions, 2);
   });
 
   test("rechecks when ownership changes while an evaluation is in flight", async (t) => {
