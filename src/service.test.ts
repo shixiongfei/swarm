@@ -16,8 +16,8 @@ import { Node } from "./node.ts";
 import { createEpoch } from "./epoch.ts";
 import { defineService } from "./service.ts";
 import { createFeed } from "./feed.ts";
-import { sharedTopic } from "./store.ts";
-import { isSnapshot, snapshotMethod } from "./store.ts";
+import { isRetriable, SwarmError } from "./errors.ts";
+import { isSnapshot, sharedTopic, snapshotMethod } from "./store.ts";
 import {
   freePort,
   instanceMeta,
@@ -25,7 +25,6 @@ import {
   serve,
   waitFor,
 } from "./testutil.ts";
-import { isRetriable, SwarmError } from "./errors.ts";
 import type { SetupOptions } from "./service.ts";
 import type { StateChange } from "./feed.ts";
 import type { CallContext } from "./nodelocal.ts";
@@ -42,7 +41,7 @@ describe("Service", () => {
 
     const db = await defineService({
       name: "db",
-      stateless: ({ node }) => ({
+      stateless: ({ node }: SetupOptions) => ({
         actions: () => ({ self: () => node.nodeId }),
       }),
     }).serve(node);
@@ -438,7 +437,7 @@ function owns(node: Node, service: string) {
 function counterService(reset?: boolean) {
   return defineService({
     name: "counter",
-    stateful: ({ node, signal }: SetupOptions) => ({
+    stateful: () => ({
       state: () => 0,
       upgrade: reset ? () => 0 : undefined,
       actions: (state) => ({
@@ -453,7 +452,7 @@ function counterService(reset?: boolean) {
 function workerService() {
   return defineService({
     name: "worker",
-    stateless: ({ node }) => ({
+    stateless: ({ node }: SetupOptions) => ({
       actions: () => ({
         id: (_ctx: CallContext) => node.nodeId,
         echo: (_ctx: CallContext, value: number) => value,
@@ -551,7 +550,7 @@ describe("defineService", () => {
 
     const seeded = defineService({
       name: "seeded",
-      stateful: ({ node, signal }: SetupOptions, seed: number) => {
+      stateful: ({ node }: SetupOptions, seed: number) => {
         const initial = (source: Node, seed: number) => {
           factories.push(source);
           return { count: seed };
@@ -567,7 +566,7 @@ describe("defineService", () => {
     });
     const tagged = defineService({
       name: "tagged",
-      stateless: ({ node, signal }: SetupOptions, tag: string) => ({
+      stateless: (_options: SetupOptions, tag: string) => ({
         actions: () => ({ tag: (_ctx: CallContext) => tag }),
       }),
     });
@@ -688,7 +687,7 @@ describe("defineService", () => {
     let statefulDisposed = 0;
     const badActions = defineService({
       name: "bad-actions",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: () => {
           throw new Error("actions boom");
@@ -780,7 +779,7 @@ describe("defineService", () => {
 
     const broken = defineService({
       name: "broken",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: () => ({}),
       }),
@@ -800,7 +799,7 @@ describe("defineService", () => {
     const { a, b } = await pair("shared-readonly");
     const items = defineService({
       name: "items",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ count: 0, list: [1, 2] }),
         actions: (state) => ({
           add: (_ctx: CallContext) =>
@@ -860,7 +859,7 @@ describe("defineService", () => {
 
     const clock = defineService({
       name: "clock",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({
           count: 0,
           at: new Date(1000),
@@ -944,7 +943,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "player",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({
           hp: 100,
           team: { id: "red", score: 0 },
@@ -992,7 +991,7 @@ describe("defineService", () => {
 
     const presence = defineService({
       name: "presence",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({}) as Record<string, { session: number }>,
         actions: (state) => ({
           enter: (_ctx: CallContext, id: string, session: number) =>
@@ -1090,7 +1089,7 @@ describe("defineService", () => {
 
     const ledger = defineService({
       name: "ledger",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => [] as number[],
         actions: (state) => ({
           append: (_ctx: CallContext, n: number) =>
@@ -1142,7 +1141,7 @@ describe("defineService", () => {
 
     const bag = defineService({
       name: "bag",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ items: ["sword", "shield"] }),
         actions: (state) => ({
           add: (_ctx: CallContext, item: string) =>
@@ -1206,7 +1205,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "gap",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ hp: 100 }),
         actions: (state) => ({
           damage: (_ctx: CallContext, amount: number) =>
@@ -1253,7 +1252,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "frame",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ hp: 100, team: { id: "red" } }),
         actions: (state) => ({
           damage: (_ctx: CallContext, amount: number) =>
@@ -1292,7 +1291,7 @@ describe("defineService", () => {
 
     const frozen = defineService({
       name: "frozen",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () =>
           Object.freeze({
             count: 0,
@@ -1365,7 +1364,7 @@ describe("defineService", () => {
 
     const shaped = defineService({
       name: "shaped",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () =>
           Object.freeze({
             at: Object.freeze({
@@ -1409,7 +1408,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "player",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ hp: 100 }),
         actions: (state) => {
           const initial = state.get().hp;
@@ -1472,7 +1471,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "player",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ hp: 100 }),
         actions: () => ({}),
       }),
@@ -1542,7 +1541,7 @@ describe("defineService", () => {
 
     const stateful = defineService({
       name: "counter",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: () => ({}),
       }),
@@ -1577,7 +1576,7 @@ describe("defineService", () => {
 
     const bad = defineService({
       name: "bad",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ map: new Map([["a", 1]]) }),
         actions: () => ({}),
       }),
@@ -1597,7 +1596,7 @@ describe("defineService", () => {
 
     const good = defineService({
       name: "good",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ count: 0 }) as { count: number; extra?: unknown },
         actions: (state) => ({
           broken: () =>
@@ -1647,7 +1646,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "no-diff",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ count: 0, list: [1, 2] }),
         actions: (state) => ({
           noop: (_ctx: CallContext) => state.update((current) => current),
@@ -1702,7 +1701,7 @@ describe("defineService", () => {
 
     const player = defineService({
       name: "in-place",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ list: [1, 2], count: 0 }),
         actions: (state) => ({
           grow: (_ctx: CallContext) => {
@@ -1804,7 +1803,7 @@ describe("defineService", () => {
 
     const manual = defineService({
       name: "manual",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: () => ({}),
       }),
@@ -1848,7 +1847,7 @@ describe("defineService", () => {
 
     const broken = defineService({
       name: "broken",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: () => ({}),
       }),
@@ -1872,7 +1871,7 @@ describe("defineService", () => {
     const { a, b } = await pair("shared-async");
     const counter = defineService({
       name: "counter",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: async () => {
           await new Promise<void>((resolve) => setTimeout(resolve, 10));
           return 7;
@@ -1892,7 +1891,7 @@ describe("defineService", () => {
     });
     const lazy = defineService({
       name: "lazy-thenable",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 3,
         actions: () =>
           ({
@@ -2090,7 +2089,7 @@ describe("defineService", () => {
 
     const slow = defineService({
       name: "worker",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: async () => {
           await pending;
           return 0;
@@ -2106,7 +2105,7 @@ describe("defineService", () => {
     });
     const fast = defineService({
       name: "worker",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -2175,7 +2174,7 @@ describe("defineService", () => {
       if (stateful) {
         started = defineService({
           name: "worker",
-          stateful: ({ node, signal }: SetupOptions) => ({
+          stateful: () => ({
             state: async () => {
               await gate;
 
@@ -2352,7 +2351,7 @@ describe("defineService", () => {
     const service = await defineService({
       name: "worker",
       requires: ["dep"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => {
           builds += 1;
 
@@ -2409,7 +2408,7 @@ describe("defineService", () => {
     const defs = ranked.map((node) =>
       defineService({
         name: "counter",
-        stateful: ({ node, signal }: SetupOptions) => ({
+        stateful: ({ node }: SetupOptions) => ({
           state: () => {
             if (node === failing) {
               throw new Error("initial boom");
@@ -2638,7 +2637,7 @@ describe("defineService", () => {
     const blocked = defineService({
       name: "db",
       requires: ["ghost"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 1,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -2689,7 +2688,7 @@ describe("defineService", () => {
     const owner = defineService({
       name: "svc",
       requires: ["dep"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           add: (_ctx: CallContext, delta: number) =>
@@ -2708,7 +2707,7 @@ describe("defineService", () => {
 
     const rival = defineService({
       name: "svc",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           add: (_ctx: CallContext, delta: number) =>
@@ -2791,7 +2790,7 @@ describe("defineService", () => {
     let restored: number | undefined;
     const counter = defineService({
       name: "counter",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => {
           inits += 1;
           return 0;
@@ -2861,7 +2860,7 @@ describe("defineService", () => {
 
     const counter = defineService({
       name: "counter",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           add: (_ctx: CallContext, delta: number) =>
@@ -2952,7 +2951,7 @@ describe("defineService", () => {
 
     const db = defineService({
       name: "db",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => ({ v: 1 }),
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get().v,
@@ -3014,7 +3013,7 @@ describe("defineService", () => {
     let disposals = 0;
     const counter = defineService({
       name: "counter",
-      stateful: ({ node, signal }: SetupOptions) => {
+      stateful: () => {
         setups += 1;
 
         return {
@@ -3471,7 +3470,7 @@ describe("defineService", () => {
 
     const shadowed = defineService({
       name: "shadowed-snapshot",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: () => ({ $snapshot: () => 0 }),
       }),
@@ -3933,7 +3932,7 @@ describe("defineService", () => {
 
     const probe = defineService({
       name: "probe",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: ({ node }: SetupOptions) => ({
         state: () => ({ list: [] as number[], count: 0 }),
         actions: (state) => ({
           seed: (_ctx: CallContext) => {
@@ -3973,7 +3972,7 @@ describe("defineService", () => {
 
     const counter = defineService({
       name: "counter",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           burst: (_ctx: CallContext) => {
@@ -4009,7 +4008,7 @@ describe("defineService", () => {
     const counter = defineService({
       name: "counter",
       requires: ["worker"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -4030,7 +4029,7 @@ describe("defineService", () => {
     const late = defineService({
       name: "late",
       requires: ["worker"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -4073,7 +4072,7 @@ describe("defineService", () => {
     const slow = defineService({
       name: "slow",
       requires: ["worker"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: async () => {
           await new Promise<void>((resolve) => setTimeout(resolve, 30));
@@ -4097,7 +4096,7 @@ describe("defineService", () => {
 
     const worker = defineService({
       name: "worker",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -4107,7 +4106,7 @@ describe("defineService", () => {
     const counter = defineService({
       name: "counter",
       requires: ["worker"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -4117,7 +4116,7 @@ describe("defineService", () => {
     const api = defineService({
       name: "api",
       requires: ["counter"],
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: () => 0,
         actions: (state) => ({
           value: (_ctx: CallContext) => state.get(),
@@ -4202,7 +4201,7 @@ describe("defineService", () => {
 
     const worker = defineService({
       name: "worker",
-      stateful: ({ node, signal }: SetupOptions) => ({
+      stateful: () => ({
         state: async () => {
           await pending;
           return initial;
