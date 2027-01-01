@@ -36,7 +36,6 @@ export type {
   StatefulOptions,
   StatefulService,
   StatefulSpec,
-  StatelessActionsContext,
   StatelessDefinition,
   StatelessOptions,
   StatelessService,

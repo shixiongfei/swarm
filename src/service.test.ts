@@ -453,9 +453,9 @@ function counterService(resetState?: boolean) {
 function workerService() {
   return defineService({
     name: "worker",
-    stateless: () => ({
-      actions: ({ node }) => ({
-        id: (_ctx: CallContext) => node.nodeId,
+      stateless: ({ node }) => ({
+        actions: () => ({
+          id: (_ctx: CallContext) => node.nodeId,
         echo: (_ctx: CallContext, value: number) => value,
       }),
     }),
@@ -629,17 +629,11 @@ describe("defineService", () => {
         const view = tracked.follow(node);
 
         return {
-          state: ({ signal: stateSignal }) => {
-            assert.equal(stateSignal, signal);
-            return 0;
-          },
-          actions: ({ signal: actionSignal }) => {
-            assert.equal(actionSignal, signal);
-            return {
-              seen: (_ctx: CallContext) => follows,
-              hasView: (_ctx: CallContext) => view !== undefined,
-            };
-          },
+          state: () => 0,
+          actions: () => ({
+            seen: (_ctx: CallContext) => follows,
+            hasView: (_ctx: CallContext) => view !== undefined,
+          }),
           [Symbol.dispose]: () => {
             view.unfollow();
             disposals += 1;
@@ -3919,7 +3913,7 @@ describe("defineService", () => {
       name: "probe",
       stateful: ({ node, signal }: SetupOptions) => ({
         state: () => ({ list: [] as number[], count: 0 }),
-        actions: ({ node, state }) => ({
+        actions: ({ state }) => ({
           seed: (_ctx: CallContext) => {
             const value = state.get();
 

@@ -81,19 +81,17 @@ export type StatefulDefinition<T, M extends Methods, I = void> = {
   follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
 };
 
-export type StatelessActionsContext = SetupOptions;
-
 export type StatefulActionsContext<T> = {
   state: StateApi<T>;
-} & StatelessActionsContext;
+};
 
 export type StatefulSpec<T, M extends Methods> = {
-  state: (options: SetupOptions) => T | Promise<T>;
+  state: () => T | Promise<T>;
   actions: (ctx: StatefulActionsContext<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
 export type StatelessSpec<M extends Methods> = {
-  actions: (ctx: StatelessActionsContext) => M | Promise<M>;
+  actions: () => M | Promise<M>;
 } & Partial<Disposable>;
 
 export type StatefulOptions<T, M extends Methods, I = void> = {
@@ -414,7 +412,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
           throw cancelled();
         }
 
-        const actions = await spec.actions({ node, signal });
+        const actions = await spec.actions();
 
         return { methods: Object.assign({}, actions) as M, release };
       }
@@ -432,7 +430,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
           throw cancelled();
         }
 
-        return spec.state({ node, signal });
+        return spec.state();
       });
 
       if (signal.aborted) {
@@ -440,9 +438,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
       }
 
       const actions = await spec.actions({
-        node,
         state: session.state,
-        signal,
       });
 
       return { methods: Object.assign({}, actions) as M, release };
