@@ -79,13 +79,9 @@ export type StatefulDefinition<T, M extends Methods, I = void> = {
   follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
 };
 
-export type StatefulActionsContext<T> = {
-  state: StateApi<T>;
-};
-
 export type StatefulSpec<T, M extends Methods> = {
   state: (previous: T | undefined, others: readonly T[]) => T | Promise<T>;
-  actions: (ctx: StatefulActionsContext<T>) => M | Promise<M>;
+  actions: (state: StateApi<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
 export type StatelessSpec<M extends Methods> = {
@@ -428,9 +424,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
         throw cancelled();
       }
 
-      const actions = await spec.actions({
-        state: session.state,
-      });
+      const actions = await spec.actions(session.state);
 
       return { methods: Object.assign({}, actions) as M, release };
     } catch (error) {

@@ -31,7 +31,6 @@ export type {
   Service,
   ServiceStatus,
   SetupOptions,
-  StatefulActionsContext,
   StatefulDefinition,
   StatefulOptions,
   StatefulService,
