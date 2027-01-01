@@ -44,7 +44,6 @@ type ServiceOptions<M extends Methods> = ServiceBase & {
 
 type StatefulRuntime<T, M extends Methods> = ServiceBase & {
   stateful: {
-    merge?: (base: T, others: readonly T[]) => T;
     setup: (
       options: SetupOptions,
     ) => StatefulSpec<T, M> | Promise<StatefulSpec<T, M>>;
@@ -85,7 +84,7 @@ export type StatefulActionsContext<T> = {
 };
 
 export type StatefulSpec<T, M extends Methods> = {
-  state: (previous: T | undefined) => T | Promise<T>;
+  state: (previous: T | undefined, others: readonly T[]) => T | Promise<T>;
   actions: (ctx: StatefulActionsContext<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
@@ -96,7 +95,6 @@ export type StatelessSpec<M extends Methods> = {
 export type StatefulOptions<T, M extends Methods, I = void> = {
   name: string;
   requires?: string[];
-  merge?: (base: T, others: readonly T[]) => T;
   stateless?: never;
   stateful: (
     options: SetupOptions,
@@ -107,7 +105,6 @@ export type StatefulOptions<T, M extends Methods, I = void> = {
 export type StatelessOptions<M extends Methods, I = void> = {
   name: string;
   requires?: string[];
-  merge?: never;
   stateful?: never;
   stateless: (
     options: SetupOptions,
@@ -167,9 +164,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
       runtime.stateful === undefined
         ? { owner: undefined, setup: runtime.setup }
         : {
-            owner: createOwner<T>(node, runtime.name, {
-              merge: runtime.stateful.merge,
-            }),
+            owner: createOwner<T>(node, runtime.name),
             setup: runtime.stateful.setup,
           };
 
@@ -421,12 +416,12 @@ class ServiceImpl<T, M extends Methods> implements Service {
         throw cancelled();
       }
 
-      session = await part.owner.open((previous) => {
+      session = await part.owner.open((previous, others) => {
         if (signal.aborted) {
           throw cancelled();
         }
 
-        return spec.state(previous);
+        return spec.state(previous, others);
       });
 
       if (signal.aborted) {
@@ -652,7 +647,6 @@ export function defineService<T, M extends Methods, I = void>(
         name,
         requires,
         stateful: {
-          merge: statefulOptions.merge,
           setup: (setupOptions) =>
             statefulOptions.stateful(setupOptions, input),
         },

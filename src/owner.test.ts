@@ -340,7 +340,7 @@ describe("owner replication", () => {
       stop();
     });
 
-    test("merges older handovers into the winner as base", async () => {
+    test("passes lower versions to state as others", async () => {
       const fake = fakeNode("me");
 
       fake.track(fake.up("a"));
@@ -350,20 +350,18 @@ describe("owner replication", () => {
       fake.handovers.set("b", { version: 10, value: ["a"] });
       fake.handovers.set("c", { version: 20, value: ["b", "c"] });
 
-      let seenBase: string[] | undefined;
+      let seenPrevious: string[] | undefined;
       let seenOthers: string[][] | undefined;
-      const owner = createOwner<string[]>(fake.node, "svc", {
-        merge: (base, others) => {
-          seenBase = base;
-          seenOthers = [...others];
-
-          return [...new Set([...base, ...others.flat()])];
-        },
-      });
+      const owner = createOwner<string[]>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const session = await owner.open((previous) => previous ?? []);
+      const session = await owner.open((previous, others) => {
+        seenPrevious = previous;
+        seenOthers = [...others];
 
-      assert.deepEqual(seenBase, ["a", "b"]);
+        return [...new Set([...(previous ?? []), ...others.flat()])];
+      });
+
+      assert.deepEqual(seenPrevious, ["a", "b"]);
       assert.deepEqual(seenOthers, [["a"], ["b", "c"]]);
       assert.deepEqual(session.state.get(), ["a", "b", "c"]);
 
@@ -379,7 +377,7 @@ describe("owner replication", () => {
       stop();
     });
 
-    test("keeps the winner revision when merge returns base", async () => {
+    test("keeps the winner revision when state returns previous", async () => {
       const fake = fakeNode("me");
 
       fake.track(fake.up("a"));
@@ -387,9 +385,7 @@ describe("owner replication", () => {
       fake.handovers.set("a", { version: 10, value: 1 });
       fake.handovers.set("b", { version: 30, value: 3 });
 
-      const owner = createOwner<number>(fake.node, "svc", {
-        merge: (base) => base,
-      });
+      const owner = createOwner<number>(fake.node, "svc");
       const stop = owner.start(() => {});
       const session = await owner.open((previous) => previous ?? 0);
 
@@ -399,33 +395,7 @@ describe("owner replication", () => {
       stop();
     });
 
-    test("falls back to the winner and reports when merge throws", async () => {
-      const fake = fakeNode("me");
-
-      fake.track(fake.up("a"));
-      fake.track(fake.up("b"));
-      fake.handovers.set("a", { version: 10, value: 1 });
-      fake.handovers.set("b", { version: 30, value: 3 });
-
-      const owner = createOwner<number>(fake.node, "svc", {
-        merge: () => {
-          throw new Error("merge failed");
-        },
-      });
-      const stop = owner.start(() => {});
-      const session = await owner.open((previous) => previous ?? 0);
-
-      assert.deepEqual(owner.snapshot(null), { version: 30, value: 3 });
-      assert.deepEqual(
-        fake.errors.map((error) => error.message),
-        ["merge failed"],
-      );
-
-      session.close(false);
-      stop();
-    });
-
-    test("keeps one candidate per version and skips merge alone", async () => {
+    test("keeps one candidate per version", async () => {
       const fake = fakeNode("me");
 
       fake.track(fake.up("a"));
@@ -433,18 +403,16 @@ describe("owner replication", () => {
       fake.handovers.set("a", { version: 10, value: 1 });
       fake.handovers.set("b", { version: 10, value: 2 });
 
-      let calls = 0;
-      const owner = createOwner<number>(fake.node, "svc", {
-        merge: (base) => {
-          calls += 1;
-
-          return base;
-        },
-      });
+      let seenOthers: readonly number[] | undefined;
+      const owner = createOwner<number>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const session = await owner.open((previous) => previous ?? 0);
+      const session = await owner.open((previous, others) => {
+        seenOthers = others;
 
-      assert.equal(calls, 0);
+        return previous ?? 0;
+      });
+
+      assert.deepEqual(seenOthers, []);
       assert.deepEqual(owner.snapshot(null), { version: 10, value: 1 });
 
       session.close(false);

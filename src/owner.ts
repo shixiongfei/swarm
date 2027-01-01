@@ -12,7 +12,6 @@
 import { assertEncodable } from "./codec.ts";
 import { diffState } from "./delta.ts";
 import { cancelled, SwarmError } from "./errors.ts";
-import { reportError } from "./events.ts";
 import { once } from "./once.ts";
 import { createReplica } from "./replica.ts";
 import {
@@ -45,12 +44,8 @@ export type StateOwner<T> = {
   snapshot(since: number | null): Snapshot<T> | Delta | null;
   state(): StateApi<T> | undefined;
   open(
-    init: (previous: T | undefined) => T | Promise<T>,
+    init: (previous: T | undefined, others: readonly T[]) => T | Promise<T>,
   ): Promise<StateSession<T>>;
-};
-
-type StateOwnerOptions<T> = {
-  merge?: (base: T, others: readonly T[]) => T;
 };
 
 function assertChange<T>(previous: T, next: T): StateOp[] {
@@ -69,13 +64,8 @@ function stamp(from: number) {
   return Math.max(Date.now(), from + 1);
 }
 
-export function createOwner<T>(
-  node: Node,
-  name: string,
-  options: StateOwnerOptions<T> = {},
-): StateOwner<T> {
+export function createOwner<T>(node: Node, name: string): StateOwner<T> {
   const topic = sharedTopic(name);
-  const { merge } = options;
 
   let replica: Replica<T> | undefined;
   let wasSole = false;
@@ -188,7 +178,9 @@ export function createOwner<T>(
     return snapshotReply(undefined, final, since);
   };
 
-  const collectBase = async (): Promise<Revision<T> | undefined> => {
+  const collectBase = async (): Promise<
+    { base: Revision<T>; others: T[] } | undefined
+  > => {
     const byVersion = new Map<
       number,
       { nodeId: string; version: number; value: T }
@@ -245,32 +237,14 @@ export function createOwner<T>(
 
     const winner = candidates[candidates.length - 1];
 
-    if (merge === undefined || candidates.length === 1) {
-      return { version: winner.version, value: winner.value };
-    }
-
-    try {
-      const merged = merge(
-        winner.value,
-        candidates.slice(0, -1).map((candidate) => candidate.value),
-      );
-
-      if (Object.is(merged, winner.value)) {
-        return { version: winner.version, value: winner.value };
-      }
-
-      assertEncodable(merged);
-
-      return { version: stamp(winner.version), value: merged };
-    } catch (error) {
-      reportError(node.events, error);
-
-      return { version: winner.version, value: winner.value };
-    }
+    return {
+      base: { version: winner.version, value: winner.value },
+      others: candidates.slice(0, -1).map((candidate) => candidate.value),
+    };
   };
 
   const open = async (
-    init: (previous: T | undefined) => T | Promise<T>,
+    init: (previous: T | undefined, others: readonly T[]) => T | Promise<T>,
   ): Promise<StateSession<T>> => {
     const currentReplica = replica;
 
@@ -278,8 +252,9 @@ export function createOwner<T>(
       throw cancelled();
     }
 
-    const base = (await collectBase()) ?? currentReplica.revision;
-    const value = await init(base?.value);
+    const collected = await collectBase();
+    const base = collected?.base ?? currentReplica.revision;
+    const value = await init(base?.value, collected?.others ?? []);
     let current: Revision<T>;
 
     if (base !== undefined && Object.is(base.value, value)) {
