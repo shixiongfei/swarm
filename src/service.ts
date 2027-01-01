@@ -562,20 +562,22 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 }
 
-function createService<M extends Methods>(
+async function createService<M extends Methods>(
   node: Node,
   options: ServiceOptions<M>,
 ): Promise<Service> {
   const service = new ServiceImpl<unknown, M>(node, options);
-  return service.start().then(() => service);
+  await service.start();
+  return service;
 }
 
-function createStatefulService<T, M extends Methods>(
+async function createStatefulService<T, M extends Methods>(
   node: Node,
   options: StatefulRuntime<T, M>,
 ): Promise<StatefulService<T>> {
   const service = new ServiceImpl<T, M>(node, options);
-  return service.start().then(() => service);
+  await service.start();
+  return service;
 }
 
 export function defineService<T, M extends Methods, I = void>(
