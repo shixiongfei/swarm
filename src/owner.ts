@@ -45,7 +45,7 @@ export type StateOwner<T> = {
   state(): StateApi<T> | undefined;
   open(spec: {
     state: () => T | Promise<T>;
-    upgrade?: (previous: T, others: readonly T[] | undefined) => T | Promise<T>;
+    upgrade?: (previous: T, others: readonly T[]) => T | Promise<T>;
   }): Promise<StateSession<T>>;
 };
 
@@ -246,7 +246,7 @@ export function createOwner<T>(node: Node, name: string): StateOwner<T> {
 
   const open = async (spec: {
     state: () => T | Promise<T>;
-    upgrade?: (previous: T, others: readonly T[] | undefined) => T | Promise<T>;
+    upgrade?: (previous: T, others: readonly T[]) => T | Promise<T>;
   }): Promise<StateSession<T>> => {
     const currentReplica = replica;
 
@@ -262,7 +262,7 @@ export function createOwner<T>(node: Node, name: string): StateOwner<T> {
         ? await spec.state()
         : spec.upgrade === undefined
           ? base.value
-          : await spec.upgrade(base.value, collected?.others);
+          : await spec.upgrade(base.value, collected?.others ?? []);
 
     let current: Revision<T>;
 

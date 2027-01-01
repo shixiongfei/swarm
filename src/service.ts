@@ -81,7 +81,7 @@ export type StatefulDefinition<T, M extends Methods, I = void> = {
 
 export type StatefulSpec<T, M extends Methods> = {
   state: () => T | Promise<T>;
-  upgrade?: (previous: T, others: readonly T[] | undefined) => T | Promise<T>;
+  upgrade?: (previous: T, others: readonly T[]) => T | Promise<T>;
   actions: (state: StateApi<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
