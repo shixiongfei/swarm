@@ -43,9 +43,10 @@ export type StateOwner<T> = {
   elect(): boolean;
   snapshot(since: number | null): Snapshot<T> | Delta | null;
   state(): StateApi<T> | undefined;
-  open(
-    init: (previous: T | undefined, others?: readonly T[]) => T | Promise<T>,
-  ): Promise<StateSession<T>>;
+  open(spec: {
+    state: () => T | Promise<T>;
+    upgrade?: (previous: T, others: readonly T[] | undefined) => T | Promise<T>;
+  }): Promise<StateSession<T>>;
 };
 
 function assertChange<T>(previous: T, next: T): StateOp[] {
@@ -243,9 +244,10 @@ export function createOwner<T>(node: Node, name: string): StateOwner<T> {
     };
   };
 
-  const open = async (
-    init: (previous: T | undefined, others?: readonly T[]) => T | Promise<T>,
-  ): Promise<StateSession<T>> => {
+  const open = async (spec: {
+    state: () => T | Promise<T>;
+    upgrade?: (previous: T, others: readonly T[] | undefined) => T | Promise<T>;
+  }): Promise<StateSession<T>> => {
     const currentReplica = replica;
 
     if (currentReplica === undefined) {
@@ -254,7 +256,14 @@ export function createOwner<T>(node: Node, name: string): StateOwner<T> {
 
     const collected = await collectBase();
     const base = collected?.base ?? currentReplica.revision;
-    const value = await init(base?.value, collected?.others);
+
+    const value =
+      base === undefined
+        ? await spec.state()
+        : spec.upgrade === undefined
+          ? base.value
+          : await spec.upgrade(base.value, collected?.others);
+
     let current: Revision<T>;
 
     if (base !== undefined && Object.is(base.value, value)) {

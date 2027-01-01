@@ -80,7 +80,8 @@ export type StatefulDefinition<T, M extends Methods, I = void> = {
 };
 
 export type StatefulSpec<T, M extends Methods> = {
-  state: (previous: T | undefined, others?: readonly T[]) => T | Promise<T>;
+  state: () => T | Promise<T>;
+  upgrade?: (previous: T, others: readonly T[] | undefined) => T | Promise<T>;
   actions: (state: StateApi<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
@@ -394,12 +395,26 @@ class ServiceImpl<T, M extends Methods> implements Service {
         throw cancelled();
       }
 
-      session = await part.owner.open((previous, others) => {
-        if (signal.aborted) {
-          throw cancelled();
-        }
+      const { state, upgrade } = spec;
 
-        return spec.state(previous, others);
+      session = await part.owner.open({
+        state: () => {
+          if (signal.aborted) {
+            throw cancelled();
+          }
+
+          return state();
+        },
+        upgrade:
+          upgrade === undefined
+            ? undefined
+            : (previous, others) => {
+                if (signal.aborted) {
+                  throw cancelled();
+                }
+
+                return upgrade(previous, others);
+              },
       });
 
       if (signal.aborted) {
