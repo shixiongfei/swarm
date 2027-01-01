@@ -229,37 +229,25 @@ class ServiceImpl<T, M extends Methods> implements Service {
     }
 
     try {
-      this.evaluating = true;
-
-      this.unsubscribes.push(
-        ...this.requires.watch(() => {
-          if (!this.requires.usable()) {
-            this.attempting?.abort();
-          }
-
-          this.recheck();
-        }),
-      );
-
-      this.unsubscribes.push(node.events.on("close", () => this.stop()));
-
       const owner = this.part.owner;
+      const failure = await this.evaluate(async () => {
+        this.unsubscribes.push(
+          ...this.requires.watch(() => {
+            if (!this.requires.usable()) {
+              this.attempting?.abort();
+            }
 
-      if (owner !== undefined) {
-        this.unsubscribes.push(owner.start(() => this.recheck()));
-      }
+            this.recheck();
+          }),
+        );
 
-      this.requested = false;
+        this.unsubscribes.push(node.events.on("close", () => this.stop()));
 
-      if (owner !== undefined) {
-        await owner.prime();
-
-        if (!this.lifetime.live) {
-          return this;
+        if (owner !== undefined) {
+          this.unsubscribes.push(owner.start(() => this.recheck()));
+          await owner.prime();
         }
-      }
-
-      const failure = await this.runEvaluate();
+      });
 
       if (failure !== undefined) {
         throw failure;
@@ -269,12 +257,6 @@ class ServiceImpl<T, M extends Methods> implements Service {
     } catch (error) {
       this.stop();
       throw toSwarmError(error, "SETUP_FAILED");
-    } finally {
-      this.evaluating = false;
-
-      if (this.requested && this.lifetime.live) {
-        this.recheck();
-      }
     }
   }
 
@@ -487,10 +469,19 @@ class ServiceImpl<T, M extends Methods> implements Service {
       return;
     }
 
-    void this.evaluate().catch((error) => reportError(this.node.events, error));
+    void this.evaluate().then(
+      (failure) => {
+        if (failure !== undefined) {
+          reportError(this.node.events, failure);
+        }
+      },
+      (error) => reportError(this.node.events, error),
+    );
   }
 
-  private async evaluate(): Promise<SwarmError | undefined> {
+  private async evaluate(
+    initial?: () => Promise<void>,
+  ): Promise<SwarmError | undefined> {
     if (!this.lifetime.live || this.evaluating) {
       return undefined;
     }
@@ -498,15 +489,15 @@ class ServiceImpl<T, M extends Methods> implements Service {
     this.evaluating = true;
 
     try {
+      if (initial !== undefined) {
+        await initial();
+      }
+
       let failure: SwarmError | undefined;
 
       do {
         this.requested = false;
         failure = await this.runEvaluate();
-
-        if (failure !== undefined) {
-          reportError(this.node.events, failure);
-        }
       } while (failure === undefined && this.requested && this.lifetime.live);
 
       return failure;
