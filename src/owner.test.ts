@@ -354,7 +354,7 @@ describe("owner replication", () => {
       let seenOthers: string[][] | undefined;
       const owner = createOwner<string[]>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const session = await owner.open((previous, others) => {
+      const session = await owner.open((previous, others = []) => {
         seenPrevious = previous;
         seenOthers = [...others];
 

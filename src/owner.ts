@@ -44,7 +44,7 @@ export type StateOwner<T> = {
   snapshot(since: number | null): Snapshot<T> | Delta | null;
   state(): StateApi<T> | undefined;
   open(
-    init: (previous: T | undefined, others: readonly T[]) => T | Promise<T>,
+    init: (previous: T | undefined, others?: readonly T[]) => T | Promise<T>,
   ): Promise<StateSession<T>>;
 };
 
@@ -244,7 +244,7 @@ export function createOwner<T>(node: Node, name: string): StateOwner<T> {
   };
 
   const open = async (
-    init: (previous: T | undefined, others: readonly T[]) => T | Promise<T>,
+    init: (previous: T | undefined, others?: readonly T[]) => T | Promise<T>,
   ): Promise<StateSession<T>> => {
     const currentReplica = replica;
 
@@ -254,7 +254,7 @@ export function createOwner<T>(node: Node, name: string): StateOwner<T> {
 
     const collected = await collectBase();
     const base = collected?.base ?? currentReplica.revision;
-    const value = await init(base?.value, collected?.others ?? []);
+    const value = await init(base?.value, collected?.others);
     let current: Revision<T>;
 
     if (base !== undefined && Object.is(base.value, value)) {

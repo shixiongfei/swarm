@@ -80,7 +80,7 @@ export type StatefulDefinition<T, M extends Methods, I = void> = {
 };
 
 export type StatefulSpec<T, M extends Methods> = {
-  state: (previous: T | undefined, others: readonly T[]) => T | Promise<T>;
+  state: (previous: T | undefined, others?: readonly T[]) => T | Promise<T>;
   actions: (state: StateApi<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
