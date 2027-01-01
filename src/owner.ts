@@ -44,11 +44,12 @@ export type StateOwner<T> = {
   elect(): boolean;
   snapshot(since: number | null): Snapshot<T> | Delta | null;
   state(): StateApi<T> | undefined;
-  open(init: () => T | Promise<T>): Promise<StateSession<T>>;
+  open(
+    init: (previous: T | undefined) => T | Promise<T>,
+  ): Promise<StateSession<T>>;
 };
 
 type StateOwnerOptions<T> = {
-  resetState?: boolean;
   merge?: (base: T, others: readonly T[]) => T;
 };
 
@@ -74,7 +75,7 @@ export function createOwner<T>(
   options: StateOwnerOptions<T> = {},
 ): StateOwner<T> {
   const topic = sharedTopic(name);
-  const { resetState = false, merge } = options;
+  const { merge } = options;
 
   let replica: Replica<T> | undefined;
   let wasSole = false;
@@ -268,33 +269,31 @@ export function createOwner<T>(
     }
   };
 
-  const open = async (init: () => T | Promise<T>): Promise<StateSession<T>> => {
+  const open = async (
+    init: (previous: T | undefined) => T | Promise<T>,
+  ): Promise<StateSession<T>> => {
     const currentReplica = replica;
 
     if (currentReplica === undefined) {
       throw cancelled();
     }
 
+    const base = (await collectBase()) ?? currentReplica.revision;
+    const value = await init(base?.value);
     let current: Revision<T>;
-    let published: Revision<T>;
 
-    const base = resetState
-      ? undefined
-      : ((await collectBase()) ?? currentReplica.revision);
-
-    if (base !== undefined) {
+    if (base !== undefined && Object.is(base.value, value)) {
       current = base;
-      published = current;
     } else {
-      const value = await init();
-      const latest = currentReplica.revision;
+      const latest = Math.max(
+        base?.version ?? 0,
+        currentReplica.revision?.version ?? 0,
+      );
 
-      current = {
-        version: latest === undefined ? stamp(0) : stamp(latest.version),
-        value,
-      };
-      published = current;
+      current = { version: stamp(latest), value };
     }
+
+    let published: Revision<T> = current;
 
     assertEncodable(current.value);
 

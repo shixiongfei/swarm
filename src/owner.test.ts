@@ -153,7 +153,7 @@ describe("owner replication", () => {
     const fake = fakeNode("me");
     const owner = createOwner<number>(fake.node, "svc");
     const stop = owner.start(() => {});
-    const session = await owner.open(() => 0);
+    const session = await owner.open((previous) => previous ?? 0);
 
     assert.equal(fake.calls.length, 0);
 
@@ -194,7 +194,7 @@ describe("owner replication", () => {
     const fake = fakeNode("me");
     const owner = createOwner<number>(fake.node, "svc");
     const stop = owner.start(() => {});
-    const session = await owner.open(() => 0);
+    const session = await owner.open((previous) => previous ?? 0);
 
     fake.track(fake.up("other"));
 
@@ -215,7 +215,7 @@ describe("owner replication", () => {
     const fake = fakeNode("me");
     const owner = createOwner<number>(fake.node, "svc");
     const stop = owner.start(() => {});
-    const session = await owner.open(() => 0);
+    const session = await owner.open((previous) => previous ?? 0);
 
     fake.track(fake.up("me"));
 
@@ -237,7 +237,7 @@ describe("owner replication", () => {
       const fake = fakeNode("me");
       const owner = createOwner<number>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const session = await owner.open(() => 0);
+      const session = await owner.open((previous) => previous ?? 0);
 
       session.state.set(7);
       await waitFor(() => fake.frames.length === 1);
@@ -265,7 +265,7 @@ describe("owner replication", () => {
 
       const owner = createOwner<number>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const session = await owner.open(() => 0);
+      const session = await owner.open((previous) => previous ?? 0);
 
       assert.equal(session.state.get(), 20);
 
@@ -284,7 +284,7 @@ describe("owner replication", () => {
 
       const owner = createOwner<number>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const session = await owner.open(() => 0);
+      const session = await owner.open((previous) => previous ?? 0);
 
       assert.equal(session.state.get(), 20);
       assert.deepEqual(fake.timeouts, [200, 200]);
@@ -302,7 +302,7 @@ describe("owner replication", () => {
 
       const owner = createOwner<number>(fake.node, "svc");
       const stop = owner.start(() => {});
-      const first = await owner.open(() => 3);
+      const first = await owner.open((previous) => previous ?? 3);
 
       first.state.set(9);
       await waitFor(() => fake.frames.length === 1);
@@ -311,11 +311,32 @@ describe("owner replication", () => {
 
       first.close(true);
 
-      const second = await owner.open(() => 3);
+      let seen: number | undefined;
+      const second = await owner.open((previous) => {
+        seen = previous;
+        return previous ?? 3;
+      });
 
+      assert.equal(seen, 9);
       assert.equal(second.state.get(), 9);
 
+      const prior = owner.snapshot(null) as { version: number };
+
       second.close(false);
+
+      const replaced = await owner.open((previous) => (previous ?? 0) + 1);
+
+      assert.equal(replaced.state.get(), 10);
+
+      const frame = owner.snapshot(null) as {
+        version: number;
+        value: number;
+      };
+
+      assert.equal(frame.value, 10);
+      assert.ok(frame.version > prior.version);
+
+      replaced.close(false);
       stop();
     });
 
@@ -340,7 +361,7 @@ describe("owner replication", () => {
         },
       });
       const stop = owner.start(() => {});
-      const session = await owner.open(() => []);
+      const session = await owner.open((previous) => previous ?? []);
 
       assert.deepEqual(seenBase, ["a", "b"]);
       assert.deepEqual(seenOthers, [["a"], ["b", "c"]]);
@@ -370,7 +391,7 @@ describe("owner replication", () => {
         merge: (base) => base,
       });
       const stop = owner.start(() => {});
-      const session = await owner.open(() => 0);
+      const session = await owner.open((previous) => previous ?? 0);
 
       assert.deepEqual(owner.snapshot(null), { version: 30, value: 3 });
 
@@ -392,7 +413,7 @@ describe("owner replication", () => {
         },
       });
       const stop = owner.start(() => {});
-      const session = await owner.open(() => 0);
+      const session = await owner.open((previous) => previous ?? 0);
 
       assert.deepEqual(owner.snapshot(null), { version: 30, value: 3 });
       assert.deepEqual(
@@ -421,7 +442,7 @@ describe("owner replication", () => {
         },
       });
       const stop = owner.start(() => {});
-      const session = await owner.open(() => 0);
+      const session = await owner.open((previous) => previous ?? 0);
 
       assert.equal(calls, 0);
       assert.deepEqual(owner.snapshot(null), { version: 10, value: 1 });
@@ -438,7 +459,7 @@ describe("owner replication", () => {
 
     stop();
 
-    await assert.rejects(owner.open(() => 0), { code: "CANCELLED" });
+    await assert.rejects(owner.open((previous) => previous ?? 0), { code: "CANCELLED" });
     assert.equal(fake.calls.length, 0);
   });
 });

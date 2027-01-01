@@ -44,7 +44,6 @@ type ServiceOptions<M extends Methods> = ServiceBase & {
 
 type StatefulRuntime<T, M extends Methods> = ServiceBase & {
   stateful: {
-    resetState: boolean;
     merge?: (base: T, others: readonly T[]) => T;
     setup: (
       options: SetupOptions,
@@ -86,7 +85,7 @@ export type StatefulActionsContext<T> = {
 };
 
 export type StatefulSpec<T, M extends Methods> = {
-  state: () => T | Promise<T>;
+  state: (previous: T | undefined) => T | Promise<T>;
   actions: (ctx: StatefulActionsContext<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
@@ -97,7 +96,6 @@ export type StatelessSpec<M extends Methods> = {
 export type StatefulOptions<T, M extends Methods, I = void> = {
   name: string;
   requires?: string[];
-  resetState?: boolean;
   merge?: (base: T, others: readonly T[]) => T;
   stateless?: never;
   stateful: (
@@ -109,7 +107,6 @@ export type StatefulOptions<T, M extends Methods, I = void> = {
 export type StatelessOptions<M extends Methods, I = void> = {
   name: string;
   requires?: string[];
-  resetState?: never;
   merge?: never;
   stateful?: never;
   stateless: (
@@ -171,7 +168,6 @@ class ServiceImpl<T, M extends Methods> implements Service {
         ? { owner: undefined, setup: runtime.setup }
         : {
             owner: createOwner<T>(node, runtime.name, {
-              resetState: runtime.stateful.resetState,
               merge: runtime.stateful.merge,
             }),
             setup: runtime.stateful.setup,
@@ -425,12 +421,12 @@ class ServiceImpl<T, M extends Methods> implements Service {
         throw cancelled();
       }
 
-      session = await part.owner.open(() => {
+      session = await part.owner.open((previous) => {
         if (signal.aborted) {
           throw cancelled();
         }
 
-        return spec.state();
+        return spec.state(previous);
       });
 
       if (signal.aborted) {
@@ -656,7 +652,6 @@ export function defineService<T, M extends Methods, I = void>(
         name,
         requires,
         stateful: {
-          resetState: statefulOptions.resetState === true,
           merge: statefulOptions.merge,
           setup: (setupOptions) =>
             statefulOptions.stateful(setupOptions, input),
