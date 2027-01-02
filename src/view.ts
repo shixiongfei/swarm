@@ -89,7 +89,6 @@ export function createFollow<M extends Methods<M>>(
   followOptions: FollowOptions | undefined,
   name: string,
   stateful: false,
-  feeds?: WeakMap<Node, Feed<unknown>>,
 ): StatelessView<M>;
 export function createFollow<T, M extends Methods<M>>(
   node: Node,
