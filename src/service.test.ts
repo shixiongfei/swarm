@@ -679,6 +679,149 @@ describe("defineService", () => {
     assert.equal(echoed, "ok");
   });
 
+  test("checks implement results against the declared state and actions contract", () => {
+    type Count = { count: number | string };
+    type CountActions = { read: (_ctx: CallContext) => Count };
+    const unionField = defineService<Count, CountActions>({
+      name: "union-field",
+      stateful: true,
+    });
+
+    unionField.implement(() => ({
+      state: () => ({ count: 1 }),
+      actions: () => ({ read: () => ({ count: "a" }) }),
+    }));
+    unionField.implement(() => ({
+      // @ts-expect-error boolean is outside number | string
+      state: () => ({ count: true }),
+      actions: () => ({ read: () => ({ count: 1 }) }),
+    }));
+    unionField.implement(() => ({
+      // @ts-expect-error excess state key
+      state: () => ({ count: 1, extra: 2 }),
+      actions: () => ({ read: () => ({ count: 1 }) }),
+    }));
+
+    const topUnion = defineService<
+      number | string,
+      { read: (_ctx: CallContext) => number | string }
+    >({ name: "top-union", stateful: true });
+
+    topUnion.implement(() => ({
+      state: () => 1,
+      actions: () => ({ read: () => "a" }),
+    }));
+    topUnion.implement(() => ({
+      // @ts-expect-error boolean is outside the top-level union
+      state: () => true,
+      actions: () => ({ read: () => 1 }),
+    }));
+
+    const literal = defineService<
+      "ready" | "busy",
+      { read: (_ctx: CallContext) => "ready" | "busy" }
+    >({ name: "literal", stateful: true });
+
+    literal.implement(() => ({
+      state: () => "ready",
+      actions: () => ({ read: () => "busy" }),
+    }));
+    literal.implement(() => ({
+      // @ts-expect-error value is outside the literal union
+      state: () => "broken",
+      actions: () => ({ read: () => "ready" }),
+    }));
+
+    const readonlyArray = defineService<
+      readonly number[],
+      { read: (_ctx: CallContext) => readonly number[] }
+    >({ name: "readonly-array", stateful: true });
+
+    readonlyArray.implement(() => ({
+      state: () => [1, 2],
+      actions: () => ({ read: () => [3] }),
+    }));
+    readonlyArray.implement(() => ({
+      // @ts-expect-error array element is outside number
+      state: () => ["a"],
+      actions: () => ({ read: () => [] }),
+    }));
+
+    const tuple = defineService<
+      [number, string],
+      { read: (_ctx: CallContext) => [number, string] }
+    >({ name: "tuple", stateful: true });
+
+    tuple.implement(() => ({
+      state: () => [1, "a"],
+      actions: () => ({ read: () => [2, "b"] }),
+    }));
+
+    const stateless = defineService<{ ping: (_ctx: CallContext) => string }>({
+      name: "stateless",
+      stateful: false,
+    });
+
+    stateless.implement(() => ({
+      // @ts-expect-error stateless services have no state
+      state: () => 0,
+      actions: () => ({ ping: () => "pong" }),
+    }));
+    stateless.implement(() => ({
+      // @ts-expect-error excess action
+      actions: () => ({ ping: () => "pong", extra: () => 1 }),
+    }));
+
+    unionField.implement(() => ({
+      state: () => ({ count: 1 }),
+      upgrade: () => ({ count: 2 }),
+      actions: () => ({ read: () => ({ count: 3 }) }),
+    }));
+    unionField.implement(() => ({
+      state: () => ({ count: 1 }),
+      // @ts-expect-error excess upgrade key
+      upgrade: () => ({ count: 2, extra: 3 }),
+      actions: () => ({ read: () => ({ count: 3 }) }),
+    }));
+
+    // @ts-expect-error async setup must not bypass the contract check
+    unionField.implement(async () => ({
+      state: () => ({ count: 1, extra: 2 }),
+      actions: () => ({ read: () => ({ count: 3 }) }),
+    }));
+    // @ts-expect-error async setup must not bypass the contract check
+    unionField.implement(async () => ({
+      state: () => ({ count: 1 }),
+      upgrade: async () => ({ count: 2, extra: 3 }),
+      actions: () => ({ read: () => ({ count: 3 }) }),
+    }));
+    // @ts-expect-error async setup must not bypass the contract check
+    unionField.implement(async () => ({
+      state: () => ({ count: 1 }),
+      actions: () => ({ read: () => ({ count: 3 }), extra: () => 4 }),
+    }));
+    unionField.implement(async (_options, seed: number) => ({
+      state: () => ({ count: seed }),
+      upgrade: async () => ({ count: seed }),
+      actions: async () => ({ read: () => ({ count: seed }) }),
+    }));
+    // @ts-expect-error stateless async setup must not bypass the contract check
+    stateless.implement(async () => ({
+      actions: () => ({ ping: () => "pong", extra: () => 1 }),
+    }));
+    unionField.implement((_options, flag: boolean) => ({
+      state: () => ({ count: 1 }),
+      ...(flag ? { upgrade: () => ({ count: 2 }) } : {}),
+      actions: () => ({ read: () => ({ count: 3 }) }),
+    }));
+    // @ts-expect-error optional upgrade must not bypass the contract check
+    unionField.implement((_options, flag: boolean) => ({
+      state: () => ({ count: 1 }),
+      ...(flag ? { upgrade: () => ({ count: 2, extra: 3 }) } : {}),
+      actions: () => ({ read: () => ({ count: 3 }) }),
+    }));
+  });
+
   test("shares one setup scope between state initialization and actions", async (t) => {
     const node = new Node({ secret: "test", cluster: "setup-scope" });
 

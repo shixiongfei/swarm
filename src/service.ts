@@ -67,25 +67,57 @@ export type StatefulService<T> = Service & {
 
 export type StatelessService = Service;
 
+type Fits<S, T> = true extends (
+  T extends unknown
+    ? S extends T
+      ? S extends readonly unknown[]
+        ? true
+        : string extends keyof T
+          ? true
+          : Exclude<keyof S, keyof T> extends never
+            ? true
+            : false
+      : false
+    : never
+)
+  ? true
+  : false;
+
+type SpecCheck<R, T, M> = (R extends { state: () => infer S }
+  ? Fits<Awaited<S>, T> extends true
+    ? unknown
+    : { state: () => never }
+  : unknown) &
+  (R extends { upgrade?: (...args: any[]) => infer U }
+    ? Fits<Awaited<U>, T> extends true
+      ? unknown
+      : { upgrade?: () => never }
+    : unknown) &
+  (R extends { actions: (...args: any[]) => infer A }
+    ? Fits<Awaited<A>, M> extends true
+      ? unknown
+      : { actions: () => never }
+    : unknown);
+
 export type StatefulRef<T, M extends Methods<M>> = {
   readonly name: string;
   follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
-  implement<I = void>(
+  implement<R extends StatefulSpec<T, M>, I = void>(
     setup: (
       options: SetupOptions,
       input: I,
-    ) => StatefulSpec<T, M> | Promise<StatefulSpec<T, M>>,
+    ) => (R & SpecCheck<R, T, M>) | Promise<R & SpecCheck<R, T, M>>,
   ): StatefulImplementation<T, I>;
 };
 
 export type StatelessRef<M extends Methods<M>> = {
   readonly name: string;
   follow(node: Node, options?: FollowOptions): StatelessView<M>;
-  implement<I = void>(
+  implement<R extends StatelessSpec<M>, I = void>(
     setup: (
       options: SetupOptions,
       input: I,
-    ) => StatelessSpec<M> | Promise<StatelessSpec<M>>,
+    ) => (R & SpecCheck<R, never, M>) | Promise<R & SpecCheck<R, never, M>>,
   ): StatelessImplementation<I>;
 };
 
