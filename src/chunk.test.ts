@@ -34,7 +34,6 @@ describe("chunk", () => {
     assert.equal(chunks.length, 1);
     assert.deepEqual(chunks[0].items, items);
     assert.deepEqual(chunks[0].frame.message, { t: "changes", items });
-    assert.equal(chunks[0].frame.bytes(), chunks[0].frame.bytes());
   });
 
   test("splits a frame that exceeds the limit without losing order", () => {

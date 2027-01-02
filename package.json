@@ -26,8 +26,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "node --test ./src/*.test.ts",
-    "coverage": "node --test --experimental-test-coverage ./src/*.test.ts"
+    "test": "tsc --noEmit && node --test ./src/*.test.ts",
+    "coverage": "tsc --noEmit && node --test --experimental-test-coverage ./src/*.test.ts"
   },
   "files": [
     "dist",
