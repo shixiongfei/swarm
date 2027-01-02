@@ -29,31 +29,31 @@ export type LocalState<T> = {
   onChange(handler: (change: StateChange<T>) => void): () => void;
 };
 
-export type RemoteActions<M extends Methods> = {
+export type RemoteActions<M extends Methods<M>> = {
   [K in keyof M]: M[K] extends (ctx: CallContext, ...args: infer A) => infer R
     ? (...args: A) => Promise<Awaited<R>>
     : never;
 };
 
-export type RemoteAll<M extends Methods> = {
+export type RemoteAll<M extends Methods<M>> = {
   [K in keyof M]: M[K] extends (ctx: CallContext, ...args: infer A) => infer R
     ? (...args: A) => Promise<CallResult<Awaited<R>>[]>
     : never;
 };
 
-export type RemoteApi<M extends Methods> = {
+export type RemoteApi<M extends Methods<M>> = {
   (options?: CallOptions): RemoteActions<M>;
   to(nodeId: string, options?: CallOptions): RemoteActions<M>;
   all(options?: CallOptions): RemoteAll<M>;
 };
 
-export type StatelessView<M extends Methods> = {
+export type StatelessView<M extends Methods<M>> = {
   readonly remote: RemoteApi<M>;
   ready(options?: WaitOptions): Promise<void>;
   unfollow(): void;
 };
 
-export type StatefulView<T, M extends Methods> = Omit<
+export type StatefulView<T, M extends Methods<M>> = Omit<
   StatelessView<M>,
   "ready"
 > & {
@@ -77,21 +77,21 @@ function actionProxy<T>(
   ) as T;
 }
 
-export function createFollow<T, M extends Methods>(
+export function createFollow<T, M extends Methods<M>>(
   node: Node,
   followOptions: FollowOptions | undefined,
   name: string,
   stateful: true,
   feeds: WeakMap<Node, Feed<T>>,
 ): StatefulView<T, M>;
-export function createFollow<M extends Methods>(
+export function createFollow<M extends Methods<M>>(
   node: Node,
   followOptions: FollowOptions | undefined,
   name: string,
   stateful: false,
   feeds?: WeakMap<Node, Feed<unknown>>,
 ): StatelessView<M>;
-export function createFollow<T, M extends Methods>(
+export function createFollow<T, M extends Methods<M>>(
   node: Node,
   followOptions: FollowOptions | undefined,
   name: string,

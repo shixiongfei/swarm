@@ -35,14 +35,14 @@ type ServiceBase = {
   requires?: string[];
 };
 
-type StatelessRuntime<M extends Methods> = ServiceBase & {
+type StatelessRuntime<M extends Methods<M>> = ServiceBase & {
   stateful?: undefined;
   setup: (
     options: SetupOptions,
   ) => StatelessSpec<M> | Promise<StatelessSpec<M>>;
 };
 
-type StatefulRuntime<T, M extends Methods> = ServiceBase & {
+type StatefulRuntime<T, M extends Methods<M>> = ServiceBase & {
   stateful: {
     setup: (
       options: SetupOptions,
@@ -50,7 +50,7 @@ type StatefulRuntime<T, M extends Methods> = ServiceBase & {
   };
 };
 
-type ServiceRuntime<T, M extends Methods> =
+type ServiceRuntime<T, M extends Methods<M>> =
   | StatelessRuntime<M>
   | StatefulRuntime<T, M>;
 
@@ -67,7 +67,7 @@ export type StatefulService<T> = Service & {
 
 export type StatelessService = Service;
 
-export type StatefulRef<T, M extends Methods> = {
+export type StatefulRef<T, M extends Methods<M>> = {
   readonly name: string;
   follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
   implement<I = void>(
@@ -78,7 +78,7 @@ export type StatefulRef<T, M extends Methods> = {
   ): StatefulImplementation<T, I>;
 };
 
-export type StatelessRef<M extends Methods> = {
+export type StatelessRef<M extends Methods<M>> = {
   readonly name: string;
   follow(node: Node, options?: FollowOptions): StatelessView<M>;
   implement<I = void>(
@@ -97,13 +97,13 @@ export type StatelessImplementation<I = void> = {
   serve(node: Node, input: I): Promise<StatelessService>;
 };
 
-export type StatefulSpec<T, M extends Methods> = {
+export type StatefulSpec<T, M extends Methods<M>> = {
   state: () => T | Promise<T>;
   upgrade?: (previous: T, others: readonly T[]) => T | Promise<T>;
   actions: (state: StateApi<T>) => M | Promise<M>;
 } & Partial<Disposable>;
 
-export type StatelessSpec<M extends Methods> = {
+export type StatelessSpec<M extends Methods<M>> = {
   actions: () => M | Promise<M>;
 } & Partial<Disposable>;
 
@@ -115,7 +115,7 @@ type PreparedMethods<M> = {
   release(saveFinal: boolean): void;
 };
 
-type ServicePart<T, M extends Methods> =
+type ServicePart<T, M extends Methods<M>> =
   | {
       readonly owner: StateOwner<T>;
       readonly setup: (
@@ -141,7 +141,7 @@ function runDispose(node: Node, cleanup: (() => void) | undefined) {
   }
 }
 
-class ServiceImpl<T, M extends Methods> implements Service {
+class ServiceImpl<T, M extends Methods<M>> implements Service {
   readonly name: string;
   readonly node: Node;
 
@@ -578,7 +578,7 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 }
 
-async function createStatelessService<M extends Methods>(
+async function createStatelessService<M extends Methods<M>>(
   node: Node,
   options: StatelessRuntime<M>,
 ): Promise<StatelessService> {
@@ -587,7 +587,7 @@ async function createStatelessService<M extends Methods>(
   return service;
 }
 
-async function createStatefulService<T, M extends Methods>(
+async function createStatefulService<T, M extends Methods<M>>(
   node: Node,
   options: StatefulRuntime<T, M>,
 ): Promise<StatefulService<T>> {
@@ -605,7 +605,7 @@ async function createStatefulService<T, M extends Methods>(
   return service;
 }
 
-function defineStatefulService<T, M extends Methods>(
+function defineStatefulService<T, M extends Methods<M>>(
   name: string,
   requires?: string[],
 ): StatefulRef<T, M> {
@@ -632,7 +632,7 @@ function defineStatefulService<T, M extends Methods>(
   };
 }
 
-function defineStatelessService<M extends Methods>(
+function defineStatelessService<M extends Methods<M>>(
   name: string,
   requires?: string[],
 ): StatelessRef<M> {
@@ -657,13 +657,13 @@ function defineStatelessService<M extends Methods>(
   };
 }
 
-export function defineService<T, M extends Methods>(
+export function defineService<T, M extends Methods<M>>(
   options: StatefulOptions,
 ): StatefulRef<T, M>;
-export function defineService<M extends Methods>(
+export function defineService<M extends Methods<M>>(
   options: StatelessOptions,
 ): StatelessRef<M>;
-export function defineService<T, M extends Methods>(
+export function defineService<T, M extends Methods<M>>(
   options: StatefulOptions | StatelessOptions,
 ): StatefulRef<T, M> | StatelessRef<M> {
   const { name, requires, stateful } = options;
