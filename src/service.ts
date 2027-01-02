@@ -18,8 +18,8 @@ import { createFollow } from "./view.ts";
 import { handoverMethod, snapshotMethod } from "./store.ts";
 import type { Epoch } from "./epoch.ts";
 import type { Feed } from "./feed.ts";
-import type { CallContext, Methods } from "./nodelocal.ts";
 import type { Node } from "./node.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 import type { StateApi, StateOwner, StateSession } from "./owner.ts";
 import type { FollowOptions, StatelessView, StatefulView } from "./view.ts";
 
@@ -35,7 +35,7 @@ type ServiceBase = {
   requires?: string[];
 };
 
-type ServiceOptions<M extends Methods> = ServiceBase & {
+type StatelessRuntime<M extends Methods> = ServiceBase & {
   stateful?: undefined;
   setup: (
     options: SetupOptions,
@@ -51,7 +51,7 @@ type StatefulRuntime<T, M extends Methods> = ServiceBase & {
 };
 
 type ServiceRuntime<T, M extends Methods> =
-  | ServiceOptions<M>
+  | StatelessRuntime<M>
   | StatefulRuntime<T, M>;
 
 export type Service = {
@@ -67,16 +67,34 @@ export type StatefulService<T> = Service & {
 
 export type StatelessService = Service;
 
-export type StatelessDefinition<M extends Methods, I = void> = {
+export type StatefulRef<T, M extends Methods> = {
   readonly name: string;
-  serve(node: Node, input: I): Promise<StatelessService>;
-  follow(node: Node, options?: FollowOptions): StatelessView<M>;
+  follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
+  implement<I = void>(
+    setup: (
+      options: SetupOptions,
+      input: I,
+    ) => StatefulSpec<T, M> | Promise<StatefulSpec<T, M>>,
+  ): StatefulImplementation<T, I>;
 };
 
-export type StatefulDefinition<T, M extends Methods, I = void> = {
+export type StatelessRef<M extends Methods> = {
   readonly name: string;
+  follow(node: Node, options?: FollowOptions): StatelessView<M>;
+  implement<I = void>(
+    setup: (
+      options: SetupOptions,
+      input: I,
+    ) => StatelessSpec<M> | Promise<StatelessSpec<M>>,
+  ): StatelessImplementation<I>;
+};
+
+export type StatefulImplementation<T, I = void> = {
   serve(node: Node, input: I): Promise<StatefulService<T>>;
-  follow(node: Node, options?: FollowOptions): StatefulView<T, M>;
+};
+
+export type StatelessImplementation<I = void> = {
+  serve(node: Node, input: I): Promise<StatelessService>;
 };
 
 export type StatefulSpec<T, M extends Methods> = {
@@ -89,25 +107,8 @@ export type StatelessSpec<M extends Methods> = {
   actions: () => M | Promise<M>;
 } & Partial<Disposable>;
 
-export type StatefulOptions<T, M extends Methods, I = void> = {
-  name: string;
-  requires?: string[];
-  stateless?: never;
-  stateful: (
-    options: SetupOptions,
-    input: I,
-  ) => StatefulSpec<T, M> | Promise<StatefulSpec<T, M>>;
-};
-
-export type StatelessOptions<M extends Methods, I = void> = {
-  name: string;
-  requires?: string[];
-  stateful?: never;
-  stateless: (
-    options: SetupOptions,
-    input: I,
-  ) => StatelessSpec<M> | Promise<StatelessSpec<M>>;
-};
+export type StatelessOptions = ServiceBase & { stateful: false };
+export type StatefulOptions = ServiceBase & { stateful: true };
 
 type PreparedMethods<M> = {
   methods: M;
@@ -577,10 +578,10 @@ class ServiceImpl<T, M extends Methods> implements Service {
   }
 }
 
-async function createService<M extends Methods>(
+async function createStatelessService<M extends Methods>(
   node: Node,
-  options: ServiceOptions<M>,
-): Promise<Service> {
+  options: StatelessRuntime<M>,
+): Promise<StatelessService> {
   const service = new ServiceImpl<unknown, M>(node, options);
   await service.start();
   return service;
@@ -590,73 +591,93 @@ async function createStatefulService<T, M extends Methods>(
   node: Node,
   options: StatefulRuntime<T, M>,
 ): Promise<StatefulService<T>> {
+  if (node.passive === "leaf") {
+    throw new SwarmError(
+      "rejected",
+      "STATEFUL_ON_LEAF",
+      `stateful service ${options.name} cannot attach to a leaf node`,
+      false,
+    );
+  }
+
   const service = new ServiceImpl<T, M>(node, options);
   await service.start();
   return service;
 }
 
-export function defineService<T, M extends Methods, I = void>(
-  options: StatefulOptions<T, M, I>,
-): StatefulDefinition<T, M, I>;
-export function defineService<M extends Methods, I = void>(
-  options: StatelessOptions<M, I>,
-): StatelessDefinition<M, I>;
-export function defineService<T, M extends Methods, I = void>(
-  options: StatefulOptions<T, M, I> | StatelessOptions<M, I>,
-): StatefulDefinition<T, M, I> | StatelessDefinition<M, I> {
-  const name = options.name;
-  const requires = options.requires;
+function defineStatefulService<T, M extends Methods>(
+  name: string,
+  requires?: string[],
+): StatefulRef<T, M> {
   const feeds = new WeakMap<Node, Feed<T>>();
-  const stateful = options.stateful !== undefined;
-  const stateless = options.stateless !== undefined;
-
-  if (stateful === stateless) {
-    throw new SwarmError(
-      "rejected",
-      "SETUP_FAILED",
-      `service ${name} must declare exactly one of stateful or stateless`,
-      false,
-    );
-  }
 
   return {
     name,
 
-    async serve(node: Node, input: I) {
-      if (stateful && node.passive === "leaf") {
-        throw new SwarmError(
-          "rejected",
-          "STATEFUL_ON_LEAF",
-          `stateful service ${name} cannot attach to a leaf node`,
-          false,
-        );
-      }
+    follow(node, followOptions) {
+      return createFollow<T, M>(node, followOptions, name, true, feeds);
+    },
 
-      if (!stateful) {
-        const statelessOptions = options as StatelessOptions<M, I>;
-
-        return createService<M>(node, {
-          name,
-          requires,
-          setup: (setupOptions) =>
-            statelessOptions.stateless(setupOptions, input),
-        });
-      }
-
-      const statefulOptions = options as StatefulOptions<T, M, I>;
-
-      return createStatefulService<T, M>(node, {
-        name,
-        requires,
-        stateful: {
-          setup: (setupOptions) =>
-            statefulOptions.stateful(setupOptions, input),
+    implement(setup) {
+      return {
+        async serve(node, input) {
+          return await createStatefulService<T, M>(node, {
+            name,
+            requires,
+            stateful: { setup: (setupOptions) => setup(setupOptions, input) },
+          });
         },
-      });
+      };
+    },
+  };
+}
+
+function defineStatelessService<M extends Methods>(
+  name: string,
+  requires?: string[],
+): StatelessRef<M> {
+  return {
+    name,
+
+    follow(node, followOptions) {
+      return createFollow<M>(node, followOptions, name, false);
     },
 
-    follow(node: Node, followOptions?: FollowOptions) {
-      return createFollow<T, M>(node, followOptions, name, stateful, feeds);
+    implement(setup) {
+      return {
+        async serve(node, input) {
+          return await createStatelessService<M>(node, {
+            name,
+            requires,
+            setup: (setupOptions) => setup(setupOptions, input),
+          });
+        },
+      };
     },
-  } as StatefulDefinition<T, M, I> | StatelessDefinition<M, I>;
+  };
+}
+
+export function defineService<T, M extends Methods>(
+  options: StatefulOptions,
+): StatefulRef<T, M>;
+export function defineService<M extends Methods>(
+  options: StatelessOptions,
+): StatelessRef<M>;
+export function defineService<T, M extends Methods>(
+  options: StatefulOptions | StatelessOptions,
+): StatefulRef<T, M> | StatelessRef<M> {
+  const { name, requires, stateful } = options;
+
+  if (typeof stateful !== "boolean") {
+    throw new SwarmError(
+      "rejected",
+      "SETUP_FAILED",
+      `service ${name} must declare stateful as a boolean`,
+      false,
+    );
+  }
+
+  return stateful
+    ? defineStatefulService<T, M>(name, requires)
+    : defineStatelessService<M>(name, requires);
 }

@@ -27,7 +27,7 @@ import {
 } from "./testutil.ts";
 import type { SetupOptions } from "./service.ts";
 import type { StateChange } from "./feed.ts";
-import type { CallContext } from "./nodelocal.ts";
+import type { CallContext, Methods } from "./nodelocal.ts";
 import type { PassiveMode } from "./envelope.ts";
 import type { Registry } from "./registry.ts";
 import type { CallResult } from "./router.ts";
@@ -41,10 +41,12 @@ describe("Service", () => {
 
     const db = await defineService({
       name: "db",
-      stateless: ({ node }: SetupOptions) => ({
+      stateful: false,
+    })
+      .implement(({ node }: SetupOptions) => ({
         actions: () => ({ self: () => node.nodeId }),
-      }),
-    }).serve(node);
+      }))
+      .serve(node);
 
     assert.equal(db.status, "ready");
     assert.equal(db.node, node);
@@ -59,8 +61,10 @@ describe("Service", () => {
     const api = defineService({
       name: "api",
       requires: ["db"],
-      stateless: () => ({ actions: () => ({ ping: () => "pong" }) }),
-    }).serve(node);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ ping: () => "pong" }) }))
+      .serve(node);
 
     await Promise.resolve();
 
@@ -69,8 +73,10 @@ describe("Service", () => {
 
     await defineService({
       name: "db",
-      stateless: () => ({ actions: () => ({ get: () => 1 }) }),
-    }).serve(node);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ get: () => 1 }) }))
+      .serve(node);
 
     await waitFor(() => owns(node, "api"));
 
@@ -79,12 +85,14 @@ describe("Service", () => {
     const slow = defineService({
       name: "slow",
       requires: ["db"],
-      stateless: async () => {
+      stateful: false,
+    })
+      .implement(async () => {
         await gate;
 
         return { actions: () => ({ ping: () => "pong" }) };
-      },
-    }).serve(node);
+      })
+      .serve(node);
 
     await Promise.resolve();
 
@@ -115,8 +123,10 @@ describe("Service", () => {
     const api = await defineService({
       name: "api",
       requires: ["db"],
-      stateless: () => ({ actions: () => ({ ping: () => "pong" }) }),
-    }).serve(node);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ ping: () => "pong" }) }))
+      .serve(node);
 
     assert.equal(api.status, "waiting");
     assert.equal(owns(node, "api"), false);
@@ -150,15 +160,17 @@ describe("Service", () => {
     let disposed = 0;
     let closed = false;
 
-    const dbOptions = {
-      name: "db",
-      stateless: () => ({ actions: () => ({ get: () => 1 }) }),
-    };
-    const db = defineService(dbOptions).serve(node);
+    const serveDb = () =>
+      defineService({ name: "db", stateful: false })
+        .implement(() => ({ actions: () => ({ get: () => 1 }) }))
+        .serve(node);
+    const db = serveDb();
     await defineService({
       name: "api",
       requires: ["db"],
-      stateless: () => {
+      stateful: false,
+    })
+      .implement(() => {
         calls++;
         closed = false;
 
@@ -181,8 +193,8 @@ describe("Service", () => {
             disposed++;
           },
         };
-      },
-    }).serve(node);
+      })
+      .serve(node);
 
     t.after(() => node.close());
 
@@ -202,7 +214,7 @@ describe("Service", () => {
     assert.equal(closed, true);
     assert.equal(actions, 1);
 
-    await defineService(dbOptions).serve(node);
+    await serveDb();
     await waitFor(() => owns(node, "api"));
 
     assert.equal(calls, 2);
@@ -226,13 +238,17 @@ describe("Service", () => {
 
     const db = await defineService({
       name: "db",
-      stateless: () => ({ actions: () => ({ get: () => 1 }) }),
-    }).serve(hub);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ get: () => 1 }) }))
+      .serve(hub);
     const api = await defineService({
       name: "api",
       requires: ["db"],
-      stateless: () => ({ actions: () => ({ ping: () => "pong" }) }),
-    }).serve(peer);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ ping: () => "pong" }) }))
+      .serve(peer);
 
     await waitFor(() => owns(peer, "api"));
 
@@ -244,8 +260,10 @@ describe("Service", () => {
     const resumed = await defineService({
       name: "api",
       requires: ["db"],
-      stateless: () => ({ actions: () => ({ ping: () => "pong" }) }),
-    }).serve(peer);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ ping: () => "pong" }) }))
+      .serve(peer);
 
     await waitFor(() => owns(peer, "api"));
 
@@ -259,13 +277,12 @@ describe("Service", () => {
     const node = new Node({ secret: "test", cluster: "service" });
     const disposed: string[] = [];
     const make = (name: string) =>
-      defineService({
-        name,
-        stateless: () => ({
+      defineService({ name, stateful: false })
+        .implement(() => ({
           actions: () => ({ get: () => 1 }),
           [Symbol.dispose]: () => disposed.push(name),
-        }),
-      }).serve(node);
+        }))
+        .serve(node);
     const kept = make("kept");
     const dropped = make("dropped");
 
@@ -294,13 +311,12 @@ describe("Service", () => {
     node.events.on("error", (error) => errors.push(error));
 
     const make = (name: string, dispose: () => void) =>
-      defineService({
-        name,
-        stateless: () => ({
+      defineService({ name, stateful: false })
+        .implement(() => ({
           actions: () => ({ get: () => 1 }),
           [Symbol.dispose]: dispose,
-        }),
-      }).serve(node);
+        }))
+        .serve(node);
 
     await make("bad", () => {
       throw new Error("boom");
@@ -333,8 +349,10 @@ describe("Service", () => {
     await assert.rejects(
       defineService({
         name: "db",
-        stateless: () => ({ actions: () => ({ get: () => 1 }) }),
-      }).serve(closed),
+        stateful: false,
+      })
+        .implement(() => ({ actions: () => ({ get: () => 1 }) }))
+        .serve(closed),
       (err: SwarmError) => err.code === "CLOSED",
     );
 
@@ -343,8 +361,10 @@ describe("Service", () => {
     await assert.rejects(
       defineService({
         name: "db",
-        stateless: () => ({ actions: () => ({ get: () => 1 }) }),
-      }).serve(draining),
+        stateful: false,
+      })
+        .implement(() => ({ actions: () => ({ get: () => 1 }) }))
+        .serve(draining),
       (err: SwarmError) => err.code === "CLOSED",
     );
 
@@ -352,17 +372,21 @@ describe("Service", () => {
 
     await defineService({
       name: "math",
-      stateless: () => ({ actions: () => ({ add: () => 1 }) }),
-    }).serve(node);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ add: () => 1 }) }))
+      .serve(node);
 
     await assert.rejects(
       defineService({
         name: "math",
-        stateless: () => {
+        stateful: false,
+      })
+        .implement(() => {
           duplicated += 1;
           return { actions: () => ({ add: () => 2 }) };
-        },
-      }).serve(node),
+        })
+        .serve(node),
       (err: SwarmError) => {
         return err.kind === "rejected" && err.code === "SERVICE_DUPLICATE";
       },
@@ -379,10 +403,12 @@ describe("Service", () => {
     await assert.rejects(
       defineService({
         name: "broken",
-        stateless: () => {
+        stateful: false,
+      })
+        .implement(() => {
           throw new Error("boom");
-        },
-      }).serve(node),
+        })
+        .serve(node),
       (err: SwarmError) => {
         return err.code === "SETUP_FAILED" && err.message === "boom";
       },
@@ -399,10 +425,12 @@ describe("Service", () => {
     await assert.rejects(
       defineService({
         name: "flaky",
-        stateless: () => {
+        stateful: false,
+      })
+        .implement(() => {
           throw new SwarmError("timeout", "TIMEOUT", "transient", true);
-        },
-      }).serve(node),
+        })
+        .serve(node),
       (err: SwarmError) => {
         return err.code === "TIMEOUT" && err.retriable === true;
       },
@@ -413,8 +441,10 @@ describe("Service", () => {
     const node = new Node({ secret: "test", cluster: "service" });
     const db = await defineService({
       name: "db",
-      stateless: () => ({ actions: () => ({ get: () => 1 }) }),
-    }).serve(node);
+      stateful: false,
+    })
+      .implement(() => ({ actions: () => ({ get: () => 1 }) }))
+      .serve(node);
 
     await waitFor(() => db.status === "ready");
 
@@ -435,30 +465,35 @@ function owns(node: Node, service: string) {
 }
 
 function counterService(reset?: boolean) {
-  return defineService({
+  const counter = defineService<number, Methods>({
     name: "counter",
-    stateful: () => ({
-      state: () => 0,
-      upgrade: reset ? () => 0 : undefined,
-      actions: (state) => ({
-        add: (_ctx: CallContext, delta: number) =>
-          state.update((n) => n + delta),
-        value: (_ctx: CallContext) => state.get(),
-      }),
-    }),
+    stateful: true,
   });
+  const impl = counter.implement(() => ({
+    state: () => 0,
+    upgrade: reset ? () => 0 : undefined,
+    actions: (state) => ({
+      add: (_ctx: CallContext, delta: number) => state.update((n) => n + delta),
+      value: (_ctx: CallContext) => state.get(),
+    }),
+  }));
+
+  return { follow: counter.follow, serve: impl.serve };
 }
 
 function workerService() {
-  return defineService({
-    name: "worker",
-    stateless: ({ node }: SetupOptions) => ({
-      actions: () => ({
-        id: (_ctx: CallContext) => node.nodeId,
-        echo: (_ctx: CallContext, value: number) => value,
-      }),
+  const worker = defineService<{
+    id: (_ctx: CallContext) => string;
+    echo: (_ctx: CallContext, value: number) => number;
+  }>({ name: "worker", stateful: false });
+  const impl = worker.implement(({ node }: SetupOptions) => ({
+    actions: () => ({
+      id: (_ctx: CallContext) => node.nodeId,
+      echo: (_ctx: CallContext, value: number) => value,
     }),
-  });
+  }));
+
+  return { follow: worker.follow, serve: impl.serve };
 }
 
 function bareFeedNode(
@@ -548,9 +583,12 @@ describe("defineService", () => {
 
     t.after(() => node.close());
 
-    const seeded = defineService({
+    const seeded = defineService<{ count: number }, Methods>({
       name: "seeded",
-      stateful: ({ node }: SetupOptions, seed: number) => {
+      stateful: true,
+    });
+    const seededImpl = seeded.implement(
+      ({ node }: SetupOptions, seed: number) => {
         const initial = (source: Node, seed: number) => {
           factories.push(source);
           return { count: seed };
@@ -563,15 +601,15 @@ describe("defineService", () => {
           }),
         };
       },
-    });
+    );
     const tagged = defineService({
       name: "tagged",
-      stateless: (_options: SetupOptions, tag: string) => ({
-        actions: () => ({ tag: (_ctx: CallContext) => tag }),
-      }),
-    });
+      stateful: false,
+    }).implement((_options: SetupOptions, tag: string) => ({
+      actions: () => ({ tag: (_ctx: CallContext) => tag }),
+    }));
 
-    await seeded.serve(node, 42);
+    await seededImpl.serve(node, 42);
     await tagged.serve(node, "worker-7");
 
     const view = seeded.follow(node);
@@ -597,9 +635,7 @@ describe("defineService", () => {
 
     const dep = defineService({
       name: "dep",
-      stateless: () => ({
-        actions: () => ({ ping: () => "pong" }),
-      }),
+      stateful: false,
     });
 
     const tracked = {
@@ -618,27 +654,27 @@ describe("defineService", () => {
       },
     };
 
-    const svc = defineService({
+    const svc = defineService<number, Methods>({
       name: "svc",
-      stateful: ({ node, signal }: SetupOptions) => {
-        signal.addEventListener("abort", () => {
-          aborted = true;
-        });
+      stateful: true,
+    }).implement(({ node, signal }: SetupOptions) => {
+      signal.addEventListener("abort", () => {
+        aborted = true;
+      });
 
-        const view = tracked.follow(node);
+      const view = tracked.follow(node);
 
-        return {
-          state: () => 0,
-          actions: () => ({
-            seen: (_ctx: CallContext) => follows,
-            hasView: (_ctx: CallContext) => view !== undefined,
-          }),
-          [Symbol.dispose]: () => {
-            view.unfollow();
-            disposals += 1;
-          },
-        };
-      },
+      return {
+        state: () => 0,
+        actions: () => ({
+          seen: (_ctx: CallContext) => follows,
+          hasView: (_ctx: CallContext) => view !== undefined,
+        }),
+        [Symbol.dispose]: () => {
+          view.unfollow();
+          disposals += 1;
+        },
+      };
     });
 
     const service = await svc.serve(node);
@@ -657,7 +693,7 @@ describe("defineService", () => {
     assert.equal(aborted, true);
   });
 
-  test("rejects ambiguous definitions and disposes failed setup plans", async (t) => {
+  test("rejects a non-boolean stateful flag and disposes failed setup plans", async (t) => {
     const node = new Node({ secret: "test", cluster: "setup-contract" });
 
     t.after(() => node.close());
@@ -668,35 +704,34 @@ describe("defineService", () => {
     assert.throws(
       () =>
         defineService({
-          name: "both",
+          name: "non-boolean",
           stateful: () => ({ state: () => 0 }),
-          stateless: () => ({}),
         } as never),
       { code: "SETUP_FAILED" },
     );
 
-    await defineService({
-      name: "stateless-with-undefined",
-      stateful: undefined,
-      stateless: () => ({
-        actions: () => ({ ping: (_ctx: CallContext) => "pong" }),
-      }),
-    }).serve(node);
-    assert.equal(await node.call("stateless-with-undefined", "ping"), "pong");
+    assert.throws(
+      () =>
+        defineService({
+          name: "undefined-stateful",
+          stateful: undefined,
+        } as never),
+      { code: "SETUP_FAILED" },
+    );
 
     let statefulDisposed = 0;
-    const badActions = defineService({
+    const badActions = defineService<number, Methods>({
       name: "bad-actions",
-      stateful: () => ({
-        state: () => 0,
-        actions: () => {
-          throw new Error("actions boom");
-        },
-        [Symbol.dispose]: () => {
-          statefulDisposed += 1;
-        },
-      }),
-    });
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: () => {
+        throw new Error("actions boom");
+      },
+      [Symbol.dispose]: () => {
+        statefulDisposed += 1;
+      },
+    }));
 
     await assert.rejects(badActions.serve(node), { code: "SETUP_FAILED" });
     assert.equal(statefulDisposed, 1);
@@ -777,12 +812,9 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "broken"),
     );
 
-    const broken = defineService({
+    const broken = defineService<number, Methods>({
       name: "broken",
-      stateful: () => ({
-        state: () => 0,
-        actions: () => ({}),
-      }),
+      stateful: true,
     });
     const failed = broken.follow(b, {
       onError: (error) => hooks.push(error),
@@ -797,27 +829,28 @@ describe("defineService", () => {
 
   test("a follower cannot mutate the state it receives", async (t) => {
     const { a, b } = await pair("shared-readonly");
-    const items = defineService({
+    const items = defineService<{ count: number; list: number[] }, Methods>({
       name: "items",
-      stateful: () => ({
-        state: () => ({ count: 0, list: [1, 2] }),
-        actions: (state) => ({
-          add: (_ctx: CallContext) =>
-            state.update((current) => ({
-              ...current,
-              count: current.count + 1,
-            })),
-          extensible: (_ctx: CallContext) => Object.isExtensible(state.get()),
-        }),
-      }),
+      stateful: true,
     });
+    const itemsImpl = items.implement(() => ({
+      state: () => ({ count: 0, list: [1, 2] }),
+      actions: (state) => ({
+        add: (_ctx: CallContext) =>
+          state.update((current) => ({
+            ...current,
+            count: current.count + 1,
+          })),
+        extensible: (_ctx: CallContext) => Object.isExtensible(state.get()),
+      }),
+    }));
 
     t.after(() => {
       a.close();
       b.close();
     });
 
-    await items.serve(a);
+    await itemsImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "items"),
     );
@@ -857,29 +890,33 @@ describe("defineService", () => {
       b.close();
     });
 
-    const clock = defineService({
+    const clock = defineService<
+      { count: number; at: Date; bytes: Uint8Array; buffer: Uint8Array },
+      Methods
+    >({
       name: "clock",
-      stateful: () => ({
-        state: () => ({
-          count: 0,
-          at: new Date(1000),
-          bytes: new Uint8Array([1, 2, 3]),
-          buffer: Buffer.from([1, 2, 3]),
-        }),
-        actions: (state) => ({
-          bump: (_ctx: CallContext) =>
-            state.update((current) => ({
-              ...current,
-              count: current.count + 1,
-            })),
-          stamp: (_ctx: CallContext) => state.get().at.getTime(),
-          first: (_ctx: CallContext) => state.get().bytes[0],
-          buffered: (_ctx: CallContext) => state.get().buffer[0],
-        }),
-      }),
+      stateful: true,
     });
+    const clockImpl = clock.implement(() => ({
+      state: () => ({
+        count: 0,
+        at: new Date(1000),
+        bytes: new Uint8Array([1, 2, 3]),
+        buffer: Buffer.from([1, 2, 3]),
+      }),
+      actions: (state) => ({
+        bump: (_ctx: CallContext) =>
+          state.update((current) => ({
+            ...current,
+            count: current.count + 1,
+          })),
+        stamp: (_ctx: CallContext) => state.get().at.getTime(),
+        first: (_ctx: CallContext) => state.get().bytes[0],
+        buffered: (_ctx: CallContext) => state.get().buffer[0],
+      }),
+    }));
 
-    await clock.serve(a);
+    await clockImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "clock"),
     );
@@ -941,25 +978,29 @@ describe("defineService", () => {
       b.close();
     });
 
-    const player = defineService({
+    const player = defineService<
+      { hp: number; team: { id: string; score: number }; inventory: string[] },
+      Methods
+    >({
       name: "player",
-      stateful: () => ({
-        state: () => ({
-          hp: 100,
-          team: { id: "red", score: 0 },
-          inventory: ["sword", "shield", "potion"],
-        }),
-        actions: (state) => ({
-          damage: (_ctx: CallContext, amount: number) =>
-            state.update((current) => ({
-              ...current,
-              hp: current.hp - amount,
-            })),
-        }),
-      }),
+      stateful: true,
     });
+    const playerImpl = player.implement(() => ({
+      state: () => ({
+        hp: 100,
+        team: { id: "red", score: 0 },
+        inventory: ["sword", "shield", "potion"],
+      }),
+      actions: (state) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({
+            ...current,
+            hp: current.hp - amount,
+          })),
+      }),
+    }));
 
-    await player.serve(a);
+    await playerImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "player"),
     );
@@ -989,26 +1030,30 @@ describe("defineService", () => {
       b.close();
     });
 
-    const presence = defineService({
+    const presence = defineService<
+      Record<string, { session: number }>,
+      Methods
+    >({
       name: "presence",
-      stateful: () => ({
-        state: () => ({}) as Record<string, { session: number }>,
-        actions: (state) => ({
-          enter: (_ctx: CallContext, id: string, session: number) =>
-            state.update((current) => ({ ...current, [id]: { session } })),
-          leave: (_ctx: CallContext, id: string) =>
-            state.update((current) => {
-              const next = { ...current };
-
-              delete next[id];
-
-              return next;
-            }),
-        }),
-      }),
+      stateful: true,
     });
+    const presenceImpl = presence.implement(() => ({
+      state: () => ({}) as Record<string, { session: number }>,
+      actions: (state) => ({
+        enter: (_ctx: CallContext, id: string, session: number) =>
+          state.update((current) => ({ ...current, [id]: { session } })),
+        leave: (_ctx: CallContext, id: string) =>
+          state.update((current) => {
+            const next = { ...current };
 
-    await presence.serve(a);
+            delete next[id];
+
+            return next;
+          }),
+      }),
+    }));
+
+    await presenceImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "presence"),
     );
@@ -1087,18 +1132,19 @@ describe("defineService", () => {
       b.close();
     });
 
-    const ledger = defineService({
+    const ledger = defineService<number[], Methods>({
       name: "ledger",
-      stateful: () => ({
-        state: () => [] as number[],
-        actions: (state) => ({
-          append: (_ctx: CallContext, n: number) =>
-            state.update((list) => [...list, n]),
-        }),
-      }),
+      stateful: true,
     });
+    const ledgerImpl = ledger.implement(() => ({
+      state: () => [] as number[],
+      actions: (state) => ({
+        append: (_ctx: CallContext, n: number) =>
+          state.update((list) => [...list, n]),
+      }),
+    }));
 
-    await ledger.serve(a);
+    await ledgerImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "ledger"),
     );
@@ -1139,33 +1185,34 @@ describe("defineService", () => {
       b.close();
     });
 
-    const bag = defineService({
+    const bag = defineService<{ items: string[] }, Methods>({
       name: "bag",
-      stateful: () => ({
-        state: () => ({ items: ["sword", "shield"] }),
-        actions: (state) => ({
-          add: (_ctx: CallContext, item: string) =>
-            state.update((current) => ({
-              ...current,
-              items: [...current.items, item],
-            })),
-          drop: (_ctx: CallContext) =>
-            state.update((current) => ({
-              ...current,
-              items: current.items.slice(0, -1),
-            })),
-          swap: (_ctx: CallContext, index: number, item: string) =>
-            state.update((current) => ({
-              ...current,
-              items: current.items.map((value, at) =>
-                at === index ? item : value,
-              ),
-            })),
-        }),
-      }),
+      stateful: true,
     });
+    const bagImpl = bag.implement(() => ({
+      state: () => ({ items: ["sword", "shield"] }),
+      actions: (state) => ({
+        add: (_ctx: CallContext, item: string) =>
+          state.update((current) => ({
+            ...current,
+            items: [...current.items, item],
+          })),
+        drop: (_ctx: CallContext) =>
+          state.update((current) => ({
+            ...current,
+            items: current.items.slice(0, -1),
+          })),
+        swap: (_ctx: CallContext, index: number, item: string) =>
+          state.update((current) => ({
+            ...current,
+            items: current.items.map((value, at) =>
+              at === index ? item : value,
+            ),
+          })),
+      }),
+    }));
 
-    await bag.serve(a);
+    await bagImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "bag"),
     );
@@ -1203,21 +1250,22 @@ describe("defineService", () => {
       b.close();
     });
 
-    const player = defineService({
+    const player = defineService<{ hp: number }, Methods>({
       name: "gap",
-      stateful: () => ({
-        state: () => ({ hp: 100 }),
-        actions: (state) => ({
-          damage: (_ctx: CallContext, amount: number) =>
-            state.update((current) => ({
-              ...current,
-              hp: current.hp - amount,
-            })),
-        }),
-      }),
+      stateful: true,
     });
+    const playerImpl = player.implement(() => ({
+      state: () => ({ hp: 100 }),
+      actions: (state) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({
+            ...current,
+            hp: current.hp - amount,
+          })),
+      }),
+    }));
 
-    await player.serve(a);
+    await playerImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "gap"),
     );
@@ -1250,21 +1298,24 @@ describe("defineService", () => {
 
     t.after(() => node.close());
 
-    const player = defineService({
-      name: "frame",
-      stateful: () => ({
-        state: () => ({ hp: 100, team: { id: "red" } }),
-        actions: (state) => ({
-          damage: (_ctx: CallContext, amount: number) =>
-            state.update((current) => ({
-              ...current,
-              hp: current.hp - amount,
-            })),
-        }),
+    const player = defineService<{ hp: number; team: { id: string } }, Methods>(
+      {
+        name: "frame",
+        stateful: true,
+      },
+    );
+    const playerImpl = player.implement(() => ({
+      state: () => ({ hp: 100, team: { id: "red" } }),
+      actions: (state) => ({
+        damage: (_ctx: CallContext, amount: number) =>
+          state.update((current) => ({
+            ...current,
+            hp: current.hp - amount,
+          })),
       }),
-    });
+    }));
 
-    await player.serve(node);
+    await playerImpl.serve(node);
 
     const view = player.follow(node);
 
@@ -1289,27 +1340,31 @@ describe("defineService", () => {
       b.close();
     });
 
-    const frozen = defineService({
+    const frozen = defineService<
+      { count: number; nested: { a: number }; list: number[] },
+      Methods
+    >({
       name: "frozen",
-      stateful: () => ({
-        state: () =>
-          Object.freeze({
-            count: 0,
-            nested: Object.freeze({ a: 1 }),
-            list: Object.freeze([1, 2, 3]),
-          }) as { count: number; nested: { a: number }; list: number[] },
-        actions: (state) => ({
-          add: (_ctx: CallContext) =>
-            state.update((current) => ({
-              ...current,
-              count: current.count + 1,
-            })),
-          read: (_ctx: CallContext) => state.get().nested.a,
-        }),
-      }),
+      stateful: true,
     });
+    const frozenImpl = frozen.implement(() => ({
+      state: () =>
+        Object.freeze({
+          count: 0,
+          nested: Object.freeze({ a: 1 }),
+          list: Object.freeze([1, 2, 3]),
+        }) as { count: number; nested: { a: number }; list: number[] },
+      actions: (state) => ({
+        add: (_ctx: CallContext) =>
+          state.update((current) => ({
+            ...current,
+            count: current.count + 1,
+          })),
+        read: (_ctx: CallContext) => state.get().nested.a,
+      }),
+    }));
 
-    await frozen.serve(a);
+    await frozenImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "frozen"),
     );
@@ -1362,25 +1417,29 @@ describe("defineService", () => {
 
     Object.defineProperty(hidden, "secret", { value: 2, enumerable: false });
 
-    const shaped = defineService({
+    const shaped = defineService<
+      { at: { value: number }; hidden: Record<string, unknown> },
+      Methods
+    >({
       name: "shaped",
-      stateful: () => ({
-        state: () =>
-          Object.freeze({
-            at: Object.freeze({
-              get value() {
-                return 7;
-              },
-            }),
-            hidden: Object.freeze(hidden),
-          }) as { at: { value: number }; hidden: Record<string, unknown> },
-        actions: (state) => ({
-          read: (_ctx: CallContext) => state.get().at.value,
-        }),
-      }),
+      stateful: true,
     });
+    const shapedImpl = shaped.implement(() => ({
+      state: () =>
+        Object.freeze({
+          at: Object.freeze({
+            get value() {
+              return 7;
+            },
+          }),
+          hidden: Object.freeze(hidden),
+        }) as { at: { value: number }; hidden: Record<string, unknown> },
+      actions: (state) => ({
+        read: (_ctx: CallContext) => state.get().at.value,
+      }),
+    }));
 
-    await shaped.serve(a);
+    await shapedImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "shaped"),
     );
@@ -1406,21 +1465,22 @@ describe("defineService", () => {
 
     t.after(() => node.close());
 
-    const player = defineService({
+    const player = defineService<{ hp: number }, Methods>({
       name: "player",
-      stateful: () => ({
-        state: () => ({ hp: 100 }),
-        actions: (state) => {
-          const initial = state.get().hp;
-
-          return {
-            initial: (_ctx: CallContext) => initial,
-          };
-        },
-      }),
+      stateful: true,
     });
+    const playerImpl = player.implement(() => ({
+      state: () => ({ hp: 100 }),
+      actions: (state) => {
+        const initial = state.get().hp;
 
-    const service = await player.serve(node);
+        return {
+          initial: (_ctx: CallContext) => initial,
+        };
+      },
+    }));
+
+    const service = await playerImpl.serve(node);
 
     const view = player.follow(node);
 
@@ -1469,13 +1529,13 @@ describe("defineService", () => {
 
     const pending = draining.close({ drain: 50 });
 
-    const player = defineService({
+    const player = defineService<{ hp: number }, Methods>({
       name: "player",
-      stateful: () => ({
-        state: () => ({ hp: 100 }),
-        actions: () => ({}),
-      }),
-    });
+      stateful: true,
+    }).implement(() => ({
+      state: () => ({ hp: 100 }),
+      actions: () => ({}),
+    }));
 
     await assert.rejects(player.serve(draining), {
       code: "CLOSED",
@@ -1515,10 +1575,12 @@ describe("defineService", () => {
 
     const stateless = await defineService({
       name: "leaf-worker",
-      stateless: () => ({
+      stateful: false,
+    })
+      .implement(() => ({
         actions: () => ({ id: () => "leaf" }),
-      }),
-    }).serve(leaf);
+      }))
+      .serve(leaf);
 
     assert.equal(stateless.status, "ready");
   });
@@ -1539,19 +1601,17 @@ describe("defineService", () => {
       node.close();
     });
 
-    const stateful = defineService({
+    const stateful = defineService<number, Methods>({
       name: "counter",
-      stateful: () => ({
-        state: () => 0,
-        actions: () => ({}),
-      }),
+      stateful: true,
     });
     const stateless = defineService({
       name: "worker",
-      stateless: () => ({
-        actions: () => ({ id: () => "leaf" }),
-      }),
+      stateful: false,
     });
+    const statelessImpl = stateless.implement(() => ({
+      actions: () => ({ id: () => "leaf" }),
+    }));
 
     assert.throws(() => stateful.follow(leaf), {
       code: "STATEFUL_ON_LEAF",
@@ -1561,7 +1621,7 @@ describe("defineService", () => {
     assert.doesNotThrow(() => stateful.follow(node));
     assert.doesNotThrow(() => stateless.follow(leaf));
 
-    await stateless.serve(leaf);
+    await statelessImpl.serve(leaf);
     const view = stateless.follow(leaf);
 
     await view.ready({ timeout: 500 });
@@ -1574,13 +1634,13 @@ describe("defineService", () => {
 
     t.after(() => node.close());
 
-    const bad = defineService({
+    const bad = defineService<{ map: Map<string, number> }, Methods>({
       name: "bad",
-      stateful: () => ({
-        state: () => ({ map: new Map([["a", 1]]) }),
-        actions: () => ({}),
-      }),
-    });
+      stateful: true,
+    }).implement(() => ({
+      state: () => ({ map: new Map([["a", 1]]) }),
+      actions: () => ({}),
+    }));
 
     await assert.rejects(
       bad.serve(node),
@@ -1594,25 +1654,26 @@ describe("defineService", () => {
       false,
     );
 
-    const good = defineService({
+    const good = defineService<{ count: number; extra?: unknown }, Methods>({
       name: "good",
-      stateful: () => ({
-        state: () => ({ count: 0 }) as { count: number; extra?: unknown },
-        actions: (state) => ({
-          broken: () =>
-            state.update((current) => ({ ...current, extra: new Map() })),
-          nested: () =>
-            state.update((current) => ({
-              ...current,
-              extra: { inner: new Map() },
-            })),
-          add: () => state.update((current) => ({ count: current.count + 1 })),
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const goodImpl = good.implement(() => ({
+      state: () => ({ count: 0 }) as { count: number; extra?: unknown },
+      actions: (state) => ({
+        broken: () =>
+          state.update((current) => ({ ...current, extra: new Map() })),
+        nested: () =>
+          state.update((current) => ({
+            ...current,
+            extra: { inner: new Map() },
+          })),
+        add: () => state.update((current) => ({ count: current.count + 1 })),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
 
-    await good.serve(node);
+    await goodImpl.serve(node);
 
     const view = good.follow(node);
 
@@ -1644,19 +1705,20 @@ describe("defineService", () => {
       b.close();
     });
 
-    const player = defineService({
+    const player = defineService<{ count: number; list: number[] }, Methods>({
       name: "no-diff",
-      stateful: () => ({
-        state: () => ({ count: 0, list: [1, 2] }),
-        actions: (state) => ({
-          noop: (_ctx: CallContext) => state.update((current) => current),
-          replace: (_ctx: CallContext) => state.set(state.get()),
-          copy: (_ctx: CallContext) => state.set({ ...state.get() }),
-        }),
-      }),
+      stateful: true,
     });
+    const playerImpl = player.implement(() => ({
+      state: () => ({ count: 0, list: [1, 2] }),
+      actions: (state) => ({
+        noop: (_ctx: CallContext) => state.update((current) => current),
+        replace: (_ctx: CallContext) => state.set(state.get()),
+        copy: (_ctx: CallContext) => state.set({ ...state.get() }),
+      }),
+    }));
 
-    await player.serve(a);
+    await playerImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "no-diff"),
     );
@@ -1699,26 +1761,27 @@ describe("defineService", () => {
       b.close();
     });
 
-    const player = defineService({
+    const player = defineService<{ list: number[]; count: number }, Methods>({
       name: "in-place",
-      stateful: () => ({
-        state: () => ({ list: [1, 2], count: 0 }),
-        actions: (state) => ({
-          grow: (_ctx: CallContext) => {
-            const current = state.get();
-            current.list.push(3);
-            state.set({ ...current });
-          },
-          mixed: (_ctx: CallContext) => {
-            const current = state.get();
-            current.list.push(4);
-            state.set({ ...current, count: 1 });
-          },
-        }),
-      }),
+      stateful: true,
     });
+    const playerImpl = player.implement(() => ({
+      state: () => ({ list: [1, 2], count: 0 }),
+      actions: (state) => ({
+        grow: (_ctx: CallContext) => {
+          const current = state.get();
+          current.list.push(3);
+          state.set({ ...current });
+        },
+        mixed: (_ctx: CallContext) => {
+          const current = state.get();
+          current.list.push(4);
+          state.set({ ...current, count: 1 });
+        },
+      }),
+    }));
 
-    const service = await player.serve(a);
+    const service = await playerImpl.serve(a);
 
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "in-place"),
@@ -1801,12 +1864,9 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "manual"),
     );
 
-    const manual = defineService({
+    const manual = defineService<number, Methods>({
       name: "manual",
-      stateful: () => ({
-        state: () => 0,
-        actions: () => ({}),
-      }),
+      stateful: true,
     });
     const view = manual.follow(b);
 
@@ -1845,12 +1905,9 @@ describe("defineService", () => {
       b.registrations().some((instance) => instance.service === "broken"),
     );
 
-    const broken = defineService({
+    const broken = defineService<number, Methods>({
       name: "broken",
-      stateful: () => ({
-        state: () => 0,
-        actions: () => ({}),
-      }),
+      stateful: true,
     });
 
     broken.follow(b, {
@@ -1869,49 +1926,50 @@ describe("defineService", () => {
 
   test("serves state and actions initialized asynchronously", async (t) => {
     const { a, b } = await pair("shared-async");
-    const counter = defineService({
+    const counter = defineService<number, Methods>({
       name: "counter",
-      stateful: () => ({
-        state: async () => {
-          await new Promise<void>((resolve) => setTimeout(resolve, 10));
-          return 7;
-        },
-        actions: async (state) => ({
-          add: (_ctx: CallContext, delta: number) =>
-            state.update((n) => n + delta),
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const counterImpl = counter.implement(() => ({
+      state: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        return 7;
+      },
+      actions: async (state) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
     const plain = defineService({
       name: "plain-async",
-      stateless: () => ({
-        actions: async () => ({ ping: async () => "pong" }),
-      }),
+      stateful: false,
     });
-    const lazy = defineService({
+    const plainImpl = plain.implement(() => ({
+      actions: async () => ({ ping: async () => "pong" }),
+    }));
+    const lazy = defineService<number, Methods>({
       name: "lazy-thenable",
-      stateful: () => ({
-        state: () => 3,
-        actions: () =>
-          ({
-            then(
-              resolve: (m: { value: (_ctx: CallContext) => number }) => void,
-            ) {
-              resolve({ value: (_ctx: CallContext) => 7 });
-            },
-          }) as unknown as { value: (_ctx: CallContext) => number },
-      }),
+      stateful: true,
     });
+    const lazyImpl = lazy.implement(() => ({
+      state: () => 3,
+      actions: () =>
+        ({
+          then(resolve: (m: { value: (_ctx: CallContext) => number }) => void) {
+            resolve({ value: (_ctx: CallContext) => 7 });
+          },
+        }) as unknown as { value: (_ctx: CallContext) => number },
+    }));
 
     t.after(() => {
       a.close();
       b.close();
     });
 
-    await counter.serve(a);
-    await plain.serve(a);
-    await lazy.serve(a);
+    await counterImpl.serve(a);
+    await plainImpl.serve(a);
+    await lazyImpl.serve(a);
     await waitFor(() =>
       b
         .registrations()
@@ -2087,33 +2145,34 @@ describe("defineService", () => {
       }
     });
 
-    const slow = defineService({
+    const slow = defineService<number, Methods>({
       name: "worker",
-      stateful: () => ({
-        state: async () => {
-          await pending;
-          return 0;
-        },
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-          bump: (_ctx: CallContext) => state.set(state.get() + 1),
-        }),
-        [Symbol.dispose]: () => {
-          disposed += 1;
-        },
-      }),
+      stateful: true,
     });
-    const fast = defineService({
+    const slowImpl = slow.implement(() => ({
+      state: async () => {
+        await pending;
+        return 0;
+      },
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
+        bump: (_ctx: CallContext) => state.set(state.get() + 1),
+      }),
+      [Symbol.dispose]: () => {
+        disposed += 1;
+      },
+    }));
+    const fast = defineService<number, Methods>({
       name: "worker",
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
+    }));
 
-    void slow.serve(second);
+    void slowImpl.serve(second);
 
     const winner = await fast.serve(first);
 
@@ -2174,7 +2233,9 @@ describe("defineService", () => {
       if (stateful) {
         started = defineService({
           name: "worker",
-          stateful: () => ({
+          stateful: true,
+        })
+          .implement(() => ({
             state: async () => {
               await gate;
 
@@ -2194,12 +2255,14 @@ describe("defineService", () => {
                 bound += 1;
               }
             },
-          }),
-        }).serve(node);
+          }))
+          .serve(node);
       } else {
         started = defineService({
           name: "worker",
-          stateless: async () => {
+          stateful: false,
+        })
+          .implement(async () => {
             await gate;
 
             return {
@@ -2216,8 +2279,8 @@ describe("defineService", () => {
                 }
               },
             };
-          },
-        }).serve(node);
+          })
+          .serve(node);
       }
 
       await waitFor(() =>
@@ -2250,11 +2313,13 @@ describe("defineService", () => {
 
     const started = defineService({
       name: "worker",
-      stateless: async () => {
+      stateful: false,
+    })
+      .implement(async () => {
         await gate;
         throw new Error("late failure");
-      },
-    }).serve(node);
+      })
+      .serve(node);
 
     await waitFor(() =>
       node.registrations().some((instance) => instance.service === "worker"),
@@ -2290,7 +2355,9 @@ describe("defineService", () => {
       const service = await defineService({
         name: "worker",
         requires: ["dep"],
-        stateful: () => ({
+        stateful: true,
+      })
+        .implement(() => ({
           state: async () => {
             const build = ++builds;
 
@@ -2307,8 +2374,8 @@ describe("defineService", () => {
 
             return { value: (_ctx: CallContext) => state.get() };
           },
-        }),
-      }).serve(node);
+        }))
+        .serve(node);
 
       assert.equal(await node.call("worker", "value"), 1);
 
@@ -2351,7 +2418,9 @@ describe("defineService", () => {
     const service = await defineService({
       name: "worker",
       requires: ["dep"],
-      stateful: () => ({
+      stateful: true,
+    })
+      .implement(() => ({
         state: () => {
           builds += 1;
 
@@ -2371,8 +2440,8 @@ describe("defineService", () => {
 
           return { value: (_ctx: CallContext) => state.get() };
         },
-      }),
-    }).serve(node);
+      }))
+      .serve(node);
 
     const flap = async (expected: number) => {
       unregister(node, "dep");
@@ -2405,32 +2474,35 @@ describe("defineService", () => {
     const failing = ranked[1];
     let disposed = 0;
 
-    const defs = ranked.map((node) =>
-      defineService({
+    const defs = ranked.map((node) => {
+      const counter = defineService<number, Methods>({
         name: "counter",
-        stateful: ({ node }: SetupOptions) => ({
-          state: () => {
-            if (node === failing) {
-              throw new Error("initial boom");
-            }
+        stateful: true,
+      });
+      const impl = counter.implement(({ node }: SetupOptions) => ({
+        state: () => {
+          if (node === failing) {
+            throw new Error("initial boom");
+          }
 
-            return 0;
-          },
-          upgrade:
-            node === failing
-              ? () => {
-                  throw new Error("initial boom");
-                }
-              : undefined,
-          actions: (state) => ({
-            value: (_ctx: CallContext) => state.get(),
-          }),
-          [Symbol.dispose]: () => {
-            disposed += 1;
-          },
+          return 0;
+        },
+        upgrade:
+          node === failing
+            ? () => {
+                throw new Error("initial boom");
+              }
+            : undefined,
+        actions: (state) => ({
+          value: (_ctx: CallContext) => state.get(),
         }),
-      }),
-    );
+        [Symbol.dispose]: () => {
+          disposed += 1;
+        },
+      }));
+
+      return { follow: counter.follow, serve: impl.serve };
+    });
 
     const first = `tcp://127.0.0.1:${await freePort()}`;
     const second = `tcp://127.0.0.1:${await freePort()}`;
@@ -2491,14 +2563,14 @@ describe("defineService", () => {
 
     const slow = defineService({
       name: "slow",
-      stateless: () => ({
-        actions: async () => {
-          await gate;
+      stateful: false,
+    }).implement(() => ({
+      actions: async () => {
+        await gate;
 
-          return { ping: () => "pong" };
-        },
-      }),
-    });
+        return { ping: () => "pong" };
+      },
+    }));
 
     const serving = slow.serve(a);
 
@@ -2634,16 +2706,16 @@ describe("defineService", () => {
       b.close();
     });
 
-    const blocked = defineService({
+    const blocked = defineService<number, Methods>({
       name: "db",
       requires: ["ghost"],
-      stateful: () => ({
-        state: () => 1,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => 1,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
+    }));
 
     await blocked.serve(a);
     await counterService().serve(b);
@@ -2674,10 +2746,10 @@ describe("defineService", () => {
     const { first: a, second: b } = await connect("shared-ranking-live");
     const dep = defineService({
       name: "dep",
-      stateless: () => ({
-        actions: () => ({ ping: () => "pong" }),
-      }),
-    });
+      stateful: false,
+    }).implement(() => ({
+      actions: () => ({ ping: () => "pong" }),
+    }));
 
     t.after(() => {
       a.close();
@@ -2685,37 +2757,37 @@ describe("defineService", () => {
     });
 
     let disposed = 0;
-    const owner = defineService({
+    const owner = defineService<number, Methods>({
       name: "svc",
       requires: ["dep"],
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          add: (_ctx: CallContext, delta: number) =>
-            state.update((n) => n + delta),
-          poison: (_ctx: CallContext) => {
-            state.set(42);
-            dependency.stop();
-          },
-          value: (_ctx: CallContext) => state.get(),
-        }),
-        [Symbol.dispose]: () => {
-          disposed += 1;
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        poison: (_ctx: CallContext) => {
+          state.set(42);
+          dependency.stop();
         },
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
+      [Symbol.dispose]: () => {
+        disposed += 1;
+      },
+    }));
 
-    const rival = defineService({
+    const rival = defineService<number, Methods>({
       name: "svc",
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          add: (_ctx: CallContext, delta: number) =>
-            state.update((n) => n + delta),
-          value: (_ctx: CallContext) => state.get(),
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
+    }));
 
     const dependency = await dep.serve(a);
     const served = await owner.serve(a);
@@ -2788,28 +2860,29 @@ describe("defineService", () => {
 
     let inits = 0;
     let restored: number | undefined;
-    const counter = defineService({
+    const counter = defineService<number, Methods>({
       name: "counter",
-      stateful: () => ({
-        state: () => {
-          inits += 1;
-          return 0;
-        },
-        upgrade: (previous) => {
-          restored = previous;
-          return previous;
-        },
-        actions: (state) => ({
-          add: (_ctx: CallContext, delta: number) =>
-            state.update((n) => n + delta),
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const counterImpl = counter.implement(() => ({
+      state: () => {
+        inits += 1;
+        return 0;
+      },
+      upgrade: (previous) => {
+        restored = previous;
+        return previous;
+      },
+      actions: (state) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
 
     const view = counter.follow(a);
 
-    await counter.serve(a);
+    await counterImpl.serve(a);
     await waitFor(() => owns(a, "counter"));
     const state = await view.ready();
 
@@ -2820,7 +2893,7 @@ describe("defineService", () => {
     await waitFor(() => state.get() === 5);
     await b.waitFor("counter", { timeout: 2000 });
 
-    await counter.serve(b);
+    await counterImpl.serve(b);
     await waitFor(() => owns(b, "counter"));
     await waitFor(() => !owns(a, "counter"));
 
@@ -2858,29 +2931,30 @@ describe("defineService", () => {
       f.close();
     });
 
-    const counter = defineService({
+    const counter = defineService<number, Methods>({
       name: "counter",
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          add: (_ctx: CallContext, delta: number) =>
-            state.update((n) => n + delta),
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const counterImpl = counter.implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        add: (_ctx: CallContext, delta: number) =>
+          state.update((n) => n + delta),
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
 
     const follower = counter.follow(f);
 
     const handles = new Map<Node, { stop(): void }>();
 
-    handles.set(a, await counter.serve(a));
+    handles.set(a, await counterImpl.serve(a));
     await waitFor(() => owns(a, "counter"));
     const followerState = await follower.ready();
 
     for (const node of [b, c]) {
       await node.waitFor("counter", { timeout: 2000 });
-      handles.set(node, await counter.serve(node));
+      handles.set(node, await counterImpl.serve(node));
     }
 
     const oneOwnerEverywhere = () => {
@@ -2919,7 +2993,7 @@ describe("defineService", () => {
       await waitFor(() => rest.some((node) => owns(node, "counter")));
 
       await owner.waitFor("counter", { timeout: 2000 });
-      handles.set(owner, await counter.serve(owner));
+      handles.set(owner, await counterImpl.serve(owner));
 
       await waitFor(oneOwnerEverywhere);
       await waitFor(async () => {
@@ -2949,15 +3023,15 @@ describe("defineService", () => {
     const failures: unknown[] = [];
     b.events.on("error", (error) => failures.push(error));
 
-    const db = defineService({
+    const db = defineService<{ v: number }, Methods>({
       name: "db",
-      stateful: () => ({
-        state: () => ({ v: 1 }),
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get().v,
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => ({ v: 1 }),
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get().v,
       }),
-    });
+    }));
 
     await db.serve(a);
     await waitFor(() => owns(a, "db"));
@@ -3011,34 +3085,34 @@ describe("defineService", () => {
     let setups = 0;
     let actions = 0;
     let disposals = 0;
-    const counter = defineService({
+    const counter = defineService<number, Methods>({
       name: "counter",
-      stateful: () => {
-        setups += 1;
+      stateful: true,
+    }).implement(() => {
+      setups += 1;
 
-        return {
-          state: () => {
-            inits += 1;
-            return 0;
-          },
-          upgrade: (previous) => {
-            restores += 1;
-            return previous;
-          },
-          actions: (state) => {
-            actions += 1;
+      return {
+        state: () => {
+          inits += 1;
+          return 0;
+        },
+        upgrade: (previous) => {
+          restores += 1;
+          return previous;
+        },
+        actions: (state) => {
+          actions += 1;
 
-            return {
-              add: (_ctx: CallContext, delta: number) =>
-                state.update((n) => n + delta),
-              value: (_ctx: CallContext) => state.get(),
-            };
-          },
-          [Symbol.dispose]: () => {
-            disposals += 1;
-          },
-        };
-      },
+          return {
+            add: (_ctx: CallContext, delta: number) =>
+              state.update((n) => n + delta),
+            value: (_ctx: CallContext) => state.get(),
+          };
+        },
+        [Symbol.dispose]: () => {
+          disposals += 1;
+        },
+      };
     });
 
     await counter.serve(a);
@@ -3463,20 +3537,22 @@ describe("defineService", () => {
 
     const plain = defineService({
       name: "plain",
-      stateless: () => ({
-        actions: () => ({ ping: () => "pong" }),
-      }),
+      stateful: false,
     });
+    const plainImpl = plain.implement(() => ({
+      actions: () => ({ ping: () => "pong" }),
+    }));
 
-    const shadowed = defineService({
+    const shadowed = defineService<number, Methods>({
       name: "shadowed-snapshot",
-      stateful: () => ({
-        state: () => 0,
-        actions: () => ({ $snapshot: () => 0 }),
-      }),
+      stateful: true,
     });
+    const shadowedImpl = shadowed.implement(() => ({
+      state: () => 0,
+      actions: () => ({ $snapshot: () => 0 }),
+    }));
 
-    await shadowed.serve(node);
+    await shadowedImpl.serve(node);
     await waitFor(() => owns(node, "shadowed-snapshot"));
 
     const frame = await node.call("shadowed-snapshot", snapshotMethod);
@@ -3493,12 +3569,13 @@ describe("defineService", () => {
     for (const name of ["subscribe", "remote", "call", "callTo", "callAll"]) {
       const service = defineService({
         name: `open-${name}`,
-        stateless: () => ({
-          actions: () => ({ [name]: () => name }),
-        }),
+        stateful: false,
       });
+      const serviceImpl = service.implement(() => ({
+        actions: () => ({ [name]: () => name }),
+      }));
 
-      await service.serve(node);
+      await serviceImpl.serve(node);
       assert.equal(await service.follow(node).remote()[name](), name);
     }
 
@@ -3513,7 +3590,7 @@ describe("defineService", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
     assert.equal(settled, false);
 
-    await plain.serve(node);
+    await plainImpl.serve(node);
     await view.ready();
     assert.equal(settled, true);
 
@@ -3930,26 +4007,26 @@ describe("defineService", () => {
 
     t.after(() => a.close());
 
-    const probe = defineService({
+    const probe = defineService<{ list: number[]; count: number }, Methods>({
       name: "probe",
-      stateful: ({ node }: SetupOptions) => ({
-        state: () => ({ list: [] as number[], count: 0 }),
-        actions: (state) => ({
-          seed: (_ctx: CallContext) => {
-            const value = state.get();
+      stateful: true,
+    }).implement(({ node }: SetupOptions) => ({
+      state: () => ({ list: [] as number[], count: 0 }),
+      actions: (state) => ({
+        seed: (_ctx: CallContext) => {
+          const value = state.get();
 
-            state.set({ ...value, count: 1 });
-          },
-          dirty: (_ctx: CallContext) => {
-            const value = state.get();
+          state.set({ ...value, count: 1 });
+        },
+        dirty: (_ctx: CallContext) => {
+          const value = state.get();
 
-            state.set({ ...value, list: [...value.list, 7] });
+          state.set({ ...value, list: [...value.list, 7] });
 
-            return node.call("probe", snapshotMethod, [null]);
-          },
-        }),
+          return node.call("probe", snapshotMethod, [null]);
+        },
       }),
-    });
+    }));
 
     await probe.serve(a);
     await a.call("probe", "seed", []);
@@ -3970,21 +4047,22 @@ describe("defineService", () => {
       b.close();
     });
 
-    const counter = defineService({
+    const counter = defineService<number, Methods>({
       name: "counter",
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          burst: (_ctx: CallContext) => {
-            state.update((n) => n + 1);
-            state.update((n) => n + 1);
-            state.update((n) => n + 1);
-          },
-        }),
-      }),
+      stateful: true,
     });
+    const counterImpl = counter.implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        burst: (_ctx: CallContext) => {
+          state.update((n) => n + 1);
+          state.update((n) => n + 1);
+          state.update((n) => n + 1);
+        },
+      }),
+    }));
 
-    await counter.serve(a);
+    await counterImpl.serve(a);
     await waitFor(() =>
       b.registrations().some((instance) => instance.service === "counter"),
     );
@@ -4005,37 +4083,40 @@ describe("defineService", () => {
     const { a, b } = await pair("shared-requires");
     const worker = workerService();
 
-    const counter = defineService({
+    const counter = defineService<number, Methods>({
       name: "counter",
       requires: ["worker"],
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const counterImpl = counter.implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
 
     const api = defineService({
       name: "api",
       requires: ["worker"],
-      stateless: () => ({
-        actions: () => ({
-          ping: (_ctx: CallContext) => "pong",
-        }),
-      }),
+      stateful: false,
     });
+    const apiImpl = api.implement(() => ({
+      actions: () => ({
+        ping: (_ctx: CallContext) => "pong",
+      }),
+    }));
 
-    const late = defineService({
+    const late = defineService<number, Methods>({
       name: "late",
       requires: ["worker"],
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const lateImpl = late.implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
 
     t.after(() => {
       a.close();
@@ -4047,8 +4128,8 @@ describe("defineService", () => {
       a.registrations().some((instance) => instance.service === "worker"),
     );
 
-    await counter.serve(a);
-    await api.serve(a);
+    await counterImpl.serve(a);
+    await apiImpl.serve(a);
 
     assert.equal(owns(a, "counter"), true);
     assert.equal(owns(a, "api"), true);
@@ -4056,7 +4137,7 @@ describe("defineService", () => {
     provider.stop();
     await waitFor(() => !owns(a, "counter") && !owns(a, "api"));
 
-    await late.serve(a);
+    await lateImpl.serve(a);
 
     assert.equal(owns(a, "late"), false);
 
@@ -4069,18 +4150,18 @@ describe("defineService", () => {
     assert.equal(await api.follow(a).remote().ping(), "pong");
     assert.equal(await late.follow(a).remote().value(), 0);
 
-    const slow = defineService({
+    const slow = defineService<number, Methods>({
       name: "slow",
       requires: ["worker"],
-      stateful: () => ({
-        state: () => 0,
-        actions: async () => {
-          await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
 
-          return { value: (_ctx: CallContext) => 0 };
-        },
-      }),
-    });
+        return { value: (_ctx: CallContext) => 0 };
+      },
+    }));
 
     const pending = slow.serve(a);
 
@@ -4094,44 +4175,44 @@ describe("defineService", () => {
   test("recovers the dependency chain after an owner handover", async (t) => {
     const { a, b } = await pair("shared-requires-handover");
 
-    const worker = defineService({
+    const worker = defineService<number, Methods>({
       name: "worker",
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
-    const counter = defineService({
+    }));
+    const counter = defineService<number, Methods>({
       name: "counter",
       requires: ["worker"],
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
-    const api = defineService({
+    }));
+    const api = defineService<number, Methods>({
       name: "api",
       requires: ["counter"],
-      stateful: () => ({
-        state: () => 0,
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
+      stateful: true,
+    }).implement(() => ({
+      state: () => 0,
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
       }),
-    });
+    }));
     const stateless = defineService({
       name: "stateless",
       requires: ["worker"],
-      stateless: () => ({
-        actions: () => ({
-          ping: (_ctx: CallContext) => "pong",
-        }),
+      stateful: false,
+    }).implement(() => ({
+      actions: () => ({
+        ping: (_ctx: CallContext) => "pong",
       }),
-    });
+    }));
 
     t.after(() => {
       a.close();
@@ -4199,18 +4280,19 @@ describe("defineService", () => {
       release = resolve;
     });
 
-    const worker = defineService({
+    const worker = defineService<number, Methods>({
       name: "worker",
-      stateful: () => ({
-        state: async () => {
-          await pending;
-          return initial;
-        },
-        actions: (state) => ({
-          value: (_ctx: CallContext) => state.get(),
-        }),
-      }),
+      stateful: true,
     });
+    const workerImpl = worker.implement(() => ({
+      state: async () => {
+        await pending;
+        return initial;
+      },
+      actions: (state) => ({
+        value: (_ctx: CallContext) => state.get(),
+      }),
+    }));
 
     const view = worker.follow(a);
     let seen: number | undefined;
@@ -4219,18 +4301,18 @@ describe("defineService", () => {
     const api = defineService({
       name: "api",
       requires: ["worker"],
-      stateless: () => ({
-        actions: () => ({
-          seen: (_ctx: CallContext) => seen,
-        }),
+      stateful: false,
+    }).implement(() => ({
+      actions: () => ({
+        seen: (_ctx: CallContext) => seen,
       }),
-    });
+    }));
 
     await api.serve(a);
 
     assert.equal(owns(a, "api"), false);
 
-    void worker.serve(b);
+    void workerImpl.serve(b);
 
     await waitFor(() =>
       a

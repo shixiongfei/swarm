@@ -30,19 +30,13 @@ export type LocalState<T> = {
 };
 
 export type RemoteActions<M extends Methods> = {
-  [K in keyof M]: M[K] extends (
-    ctx: CallContext,
-    ...args: infer A
-  ) => infer R
+  [K in keyof M]: M[K] extends (ctx: CallContext, ...args: infer A) => infer R
     ? (...args: A) => Promise<Awaited<R>>
     : never;
 };
 
 export type RemoteAll<M extends Methods> = {
-  [K in keyof M]: M[K] extends (
-    ctx: CallContext,
-    ...args: infer A
-  ) => infer R
+  [K in keyof M]: M[K] extends (ctx: CallContext, ...args: infer A) => infer R
     ? (...args: A) => Promise<CallResult<Awaited<R>>[]>
     : never;
 };
@@ -87,8 +81,22 @@ export function createFollow<T, M extends Methods>(
   node: Node,
   followOptions: FollowOptions | undefined,
   name: string,
-  stateful: boolean,
+  stateful: true,
   feeds: WeakMap<Node, Feed<T>>,
+): StatefulView<T, M>;
+export function createFollow<M extends Methods>(
+  node: Node,
+  followOptions: FollowOptions | undefined,
+  name: string,
+  stateful: false,
+  feeds?: WeakMap<Node, Feed<unknown>>,
+): StatelessView<M>;
+export function createFollow<T, M extends Methods>(
+  node: Node,
+  followOptions: FollowOptions | undefined,
+  name: string,
+  stateful: boolean,
+  feeds?: WeakMap<Node, Feed<T>>,
 ): StatelessView<M> | StatefulView<T, M> {
   if (stateful && node.passive === "leaf") {
     throw new SwarmError(
@@ -99,9 +107,11 @@ export function createFollow<T, M extends Methods>(
     );
   }
 
-  const feed = stateful ? obtain(node, name, feeds) : undefined;
+  const feed = stateful && feeds ? obtain(node, name, feeds) : undefined;
   const opened =
-    feed === undefined ? undefined : open(node, feed, followOptions, feeds);
+    feed === undefined || feeds === undefined
+      ? undefined
+      : open(node, feed, followOptions, feeds);
   const view = opened?.view;
 
   if (feed !== undefined && !feed.hasValue) {
